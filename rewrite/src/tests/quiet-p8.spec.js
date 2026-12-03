@@ -63,7 +63,7 @@ test("first run retains ten steps, terms, microphone ownership and download cons
   test.setTimeout(60000);
   const errors = await firstRun(page, {
     modelPatches: {
-      "sonojot-punct-v3": { state: "available", downloadedBytes: 0 },
+      "sonojot-format-head-en-v1": { state: "available", downloadedBytes: 0 },
     },
     setup: { mediaImport: { state: "missing", detail: null } },
   });

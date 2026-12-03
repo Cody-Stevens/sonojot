@@ -13,7 +13,10 @@ test("audio filename sanitizes the meeting title and stays an honest wav", () =>
   assert.equal(audioExportFilename("Release planning"), "Release planning.wav");
   assert.equal(audioExportFilename(""), "Meeting.wav");
   assert.equal(audioExportFilename("   "), "Meeting.wav");
-  assert.equal(audioExportFilename('a<b>c:d"e/f\\g|h?i*j'), "a-b-c-d-e-f-g-h-i-j.wav");
+  assert.equal(
+    audioExportFilename('a<b>c:d"e/f\\g|h?i*j'),
+    "a-b-c-d-e-f-g-h-i-j.wav",
+  );
   assert.equal(audioExportFilename("trailing. "), "trailing.wav");
   assert.ok(audioExportFilename("x".repeat(200)).length <= 104);
 });
@@ -50,19 +53,42 @@ test("audio export stays enabled while transcription or notes process", () => {
 
 test("recording, missing audio, busy and browser preview disable with clear reasons", () => {
   assert.deepEqual(
-    canExportAudio({ status: "recording", hasAudio: true, busy: false, native: true }),
-    { enabled: false, reason: "Stop the recording before exporting its audio." },
+    canExportAudio({
+      status: "recording",
+      hasAudio: true,
+      busy: false,
+      native: true,
+    }),
+    {
+      enabled: false,
+      reason: "Stop the recording before exporting its audio.",
+    },
   );
   assert.deepEqual(
-    canExportAudio({ status: "ready", hasAudio: false, busy: false, native: true }),
+    canExportAudio({
+      status: "ready",
+      hasAudio: false,
+      busy: false,
+      native: true,
+    }),
     { enabled: false, reason: "No saved audio for this meeting yet." },
   );
   assert.equal(
-    canExportAudio({ status: "ready", hasAudio: true, busy: true, native: true }).enabled,
+    canExportAudio({
+      status: "ready",
+      hasAudio: true,
+      busy: true,
+      native: true,
+    }).enabled,
     false,
   );
   assert.equal(
-    canExportAudio({ status: "ready", hasAudio: true, busy: false, native: false }).enabled,
+    canExportAudio({
+      status: "ready",
+      hasAudio: true,
+      busy: false,
+      native: false,
+    }).enabled,
     false,
   );
 });

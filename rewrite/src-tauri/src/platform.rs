@@ -3,7 +3,8 @@
 //! never displaces another foreground application or restores old clipboard data.
 //! Windows sends Ctrl+V with SendInput; macOS posts Command+V to the HID event
 //! tap once Accessibility access is granted; Linux asks Hyprland to send the
-//! paste keys. All leave the text on the clipboard.
+//! paste keys, or sends them through XTest in X11 sessions. Other Wayland
+//! desktops get the clipboard only. All leave the text on the clipboard.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -28,24 +29,41 @@ pub struct PasteTarget {
     /// without Accessibility queries, so the application is the target.
     #[cfg(target_os = "macos")]
     pid: i32,
-    /// The focused Hyprland window. Wayland exposes no focused-control
-    /// identity, so the window is the target.
+    /// The focused window: a Hyprland address, or an X11 window id in the
+    /// same `0x…` form. Neither exposes a focused-control identity, so the
+    /// window is the target.
     #[cfg(target_os = "linux")]
     address: String,
     #[cfg(target_os = "linux")]
-    pid: i64,
+    backend: LinuxBackend,
     #[cfg(target_os = "linux")]
-    terminal: bool,
-    /// Captured with the window; metadata only, never a focus safeguard.
+    pid: i64,
+    /// The keys that paste the clipboard into this window.
+    #[cfg(target_os = "linux")]
+    keys: crate::linux_desktop::PasteKeys,
+    /// Captured with the window. Metadata on Hyprland; on X11 it is part of
+    /// the client identity that must still match before focus is handed
+    /// back or keys are sent, because X11 reuses window ids.
     #[cfg(target_os = "linux")]
     class: String,
+}
+
+/// Which Linux desktop interface captured the target and delivers to it.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LinuxBackend {
+    Hyprland,
+    X11,
 }
 
 // App metadata must neither change target equality nor enter diagnostic output.
 #[cfg(target_os = "linux")]
 impl PartialEq for PasteTarget {
     fn eq(&self, other: &Self) -> bool {
-        self.address == other.address && self.pid == other.pid && self.terminal == other.terminal
+        self.address == other.address
+            && self.pid == other.pid
+            && self.keys == other.keys
+            && self.backend == other.backend
     }
 }
 
@@ -57,8 +75,9 @@ impl std::fmt::Debug for PasteTarget {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PasteTarget")
             .field("address", &self.address)
+            .field("backend", &self.backend)
             .field("pid", &self.pid)
-            .field("terminal", &self.terminal)
+            .field("keys", &self.keys)
             .finish_non_exhaustive()
     }
 }
@@ -104,10 +123,25 @@ impl FocusState {
             Self::TargetInvalid => DeliveryOutcome::copied("target_invalid", "The original text target was closed or replaced. Text is ready to paste."),
             Self::OtherApp => DeliveryOutcome::copied("external_focus_changed", "Focus changed to another application. Text is ready to paste."),
             Self::TargetFocusChanged => DeliveryOutcome::copied("target_control_changed", "The focused control in the original application changed. Text is ready to paste."),
-            Self::OwnApp => DeliveryOutcome::copied("restore_not_completed", if cfg!(target_os = "macos") { "macOS did not return focus from SonoJot to the original app. Text is ready to paste." } else if cfg!(target_os = "linux") { "Hyprland did not return focus from SonoJot to the original window. Text is ready to paste." } else { "Windows did not return focus from SonoJot to the original text target. Text is ready to paste." }),
+            Self::OwnApp => DeliveryOutcome::copied("restore_not_completed", if cfg!(target_os = "macos") { "macOS did not return focus from SonoJot to the original app. Text is ready to paste.".to_string() } else if cfg!(target_os = "linux") { format!("{} did not return focus from SonoJot to the original window. Text is ready to paste.", linux_desktop_label()) } else { "Windows did not return focus from SonoJot to the original text target. Text is ready to paste.".to_string() }),
             Self::NoForeground | Self::TargetFocusPending => DeliveryOutcome::copied("focus_not_ready", "The original text target did not regain keyboard focus. Text is ready to paste."),
             Self::Ready => DeliveryOutcome::copied("modifiers_held", "A shortcut modifier is still held. Text is ready to paste."),
         }
+    }
+}
+
+/// "Hyprland", "GNOME" and so on, for Linux delivery messages.
+fn linux_desktop_label() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        match crate::linux_desktop::desktop_name().as_str() {
+            "your desktop" => "The desktop".to_string(),
+            name => name.to_string(),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        String::new()
     }
 }
 
@@ -134,12 +168,17 @@ pub(crate) fn trust_target(target: &PasteTarget) -> crate::trust::locator::Targe
     }
     #[cfg(target_os = "linux")]
     {
-        // The Hyprland window address, so focus can be handed back to it.
-        let window = target
-            .address
-            .strip_prefix("0x")
-            .and_then(|hex| usize::from_str_radix(hex, 16).ok())
-            .unwrap_or(0);
+        // The Hyprland window address, so focus can be handed back to it. The
+        // trust layer finds word positions through Hyprland's window
+        // geometry, so an X11 target gets none and stays clipboard-safe.
+        let window = match target.backend {
+            LinuxBackend::Hyprland => target
+                .address
+                .strip_prefix("0x")
+                .and_then(|hex| usize::from_str_radix(hex, 16).ok())
+                .unwrap_or(0),
+            LinuxBackend::X11 => 0,
+        };
         crate::trust::locator::Target { focused: 0, window, process: target.pid as u32 }
     }
 }
@@ -195,10 +234,23 @@ pub fn paste_target_diagnostics(target: Option<&PasteTarget>) -> String {
     native::focus_diagnostics(target)
 }
 
+/// Whether SonoJot presses the paste keys itself on X11. Off: X11 has no way
+/// to address keys to one window. XTest keys go wherever the server routes
+/// them, so a passive grab (another app's global Ctrl+V shortcut) takes the
+/// chord, and probing for an active keyboard grab sends the editor a
+/// FocusOut that makes some toolkits move focus to another field first.
+/// Until delivery can name its recipient, X11 gets the text on the clipboard.
+#[cfg(target_os = "linux")]
+const X11_PRESSES_PASTE_KEYS: bool = false;
+
 pub fn auto_paste_available() -> bool {
     #[cfg(target_os = "linux")]
     {
-        crate::hyprland::active()
+        match crate::linux_desktop::session() {
+            crate::linux_desktop::Session::Hyprland => true,
+            crate::linux_desktop::Session::X11 => X11_PRESSES_PASTE_KEYS && crate::x11_input::available(),
+            crate::linux_desktop::Session::Wayland | crate::linux_desktop::Session::Headless => false,
+        }
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -218,9 +270,24 @@ pub fn auto_paste_unavailable_reason() -> Option<String> {
     }
     #[cfg(target_os = "linux")]
     {
-        (!crate::hyprland::active()).then(|| {
-            "Automatic paste needs Hyprland. Text is copied; press Ctrl+V to paste.".to_string()
-        })
+        use crate::linux_desktop::{desktop_name, Session};
+        match crate::linux_desktop::session() {
+            Session::Hyprland => None,
+            Session::X11 if X11_PRESSES_PASTE_KEYS && crate::x11_input::available() => None,
+            Session::X11 if !X11_PRESSES_PASTE_KEYS => Some(
+                "On X11, SonoJot can't be sure its paste keys reach the window you were typing in, so it doesn't press them. Text is copied; press Ctrl+V to paste.".into(),
+            ),
+            Session::X11 => Some(
+                "This X server has no XTest extension, so SonoJot can't press the paste keys. Text is copied; press Ctrl+V to paste.".into(),
+            ),
+            // GNOME, KDE Plasma and most Wayland compositors let no ordinary
+            // app type into, or even see, another app's window.
+            Session::Wayland => Some(format!(
+                "{} on Wayland doesn't let apps paste into other windows. Text is copied; press Ctrl+V to paste.",
+                match desktop_name().as_str() { "your desktop" => "This desktop".to_string(), name => name.to_string() }
+            )),
+            Session::Headless => Some("No desktop session is available for automatic paste. Text is copied.".into()),
+        }
     }
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
@@ -399,9 +466,9 @@ pub async fn deliver_text(
                 || ready_since.is_some_and(|since| since.elapsed() >= settle);
             if focus == FocusState::Ready && settled && !native::modifiers_pressed() {
                 let outcome = native::paste_if_current(target, sequence, text);
-                // These two codes are emitted only before any key was sent. Never
+                // These codes are emitted only before any key was sent. Never
                 // retry a successful or partially accepted input batch.
-                if !matches!(outcome.reason_code, "clipboard_busy" | "modifiers_held")
+                if !matches!(outcome.reason_code, "clipboard_busy" | "modifiers_held" | "keyboard_focus_pending" | "keyboard_changed")
                     || Instant::now() >= deadline
                 {
                     return outcome;
@@ -512,6 +579,17 @@ pub fn set_startup_enabled(enabled: bool, installed_executable: &Path) -> Result
     Ok(actual)
 }
 
+pub fn is_cargo_build_executable(path: &Path) -> bool {
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let components: Vec<_> = canonical
+        .components()
+        .map(|v| v.as_os_str().to_string_lossy().to_ascii_lowercase())
+        .collect();
+    components
+        .windows(2)
+        .any(|p| p[0] == "target" && matches!(p[1].as_str(), "debug" | "release"))
+}
+
 fn validated_startup_executable(path: &Path) -> Result<PathBuf, String> {
     if !path.is_absolute() || !path.is_file() {
         return Err(
@@ -527,14 +605,7 @@ fn validated_startup_executable(path: &Path) -> Result<PathBuf, String> {
     if raw.contains('"') || raw.chars().any(char::is_control) {
         return Err("The installed executable path contains unsupported characters.".into());
     }
-    let components: Vec<_> = canonical
-        .components()
-        .map(|v| v.as_os_str().to_string_lossy().to_ascii_lowercase())
-        .collect();
-    if components
-        .windows(2)
-        .any(|p| p[0] == "target" && matches!(p[1].as_str(), "debug" | "release"))
-    {
+    if is_cargo_build_executable(&canonical) {
         return Err(
             "Launch at login must use an installed executable, not a Cargo build output.".into(),
         );
@@ -1366,6 +1437,31 @@ fn classify_app_focus(target_pid: i32, target_running: bool, frontmost: Option<i
     }
 }
 
+/// Clipboard tools in the order they are tried: wl-clipboard on Wayland,
+/// then the X11 tools (also the XWayland clipboard, which GNOME, KDE and
+/// Hyprland pass to Wayland apps).
+#[cfg(target_os = "linux")]
+fn clipboard_tool_order(wayland: bool, x11: bool, write: bool) -> Vec<(&'static str, &'static [&'static str])> {
+    let mut tools: Vec<(&'static str, &'static [&'static str])> = Vec::new();
+    if wayland {
+        tools.push(if write {
+            ("wl-copy", &["--type", "text/plain;charset=utf-8"])
+        } else {
+            ("wl-paste", &["--no-newline", "--type", "text"])
+        });
+    }
+    if x11 {
+        if write {
+            tools.push(("xclip", &["-selection", "clipboard", "-in"]));
+            tools.push(("xsel", &["--clipboard", "--input"]));
+        } else {
+            tools.push(("xclip", &["-selection", "clipboard", "-out"]));
+            tools.push(("xsel", &["--clipboard", "--output"]));
+        }
+    }
+    tools
+}
+
 #[cfg(not(windows))]
 mod native {
     use super::*;
@@ -1478,24 +1574,55 @@ mod native {
         mac::set_pasteboard(text)
     }
 
-    // Linux delivery goes through Hyprland's IPC socket. Other Linux desktops
-    // get the clipboard only (`auto_paste_available` is false there).
+    // Linux delivery depends on the desktop (`linux_desktop`): Hyprland's IPC
+    // socket, or the X server in X11 sessions. Other Wayland compositors give
+    // ordinary apps no focus queries or synthetic input, so they get the
+    // clipboard only (`auto_paste_available` is false there).
     #[cfg(not(target_os = "macos"))]
-    use crate::hyprland;
+    use crate::{hyprland, linux_desktop, x11_input};
 
     #[cfg(not(target_os = "macos"))]
     fn own_pid(pid: i64) -> bool {
         pid == i64::from(std::process::id())
     }
+    /// The captured X11 window with the client identity it had at capture.
+    #[cfg(not(target_os = "macos"))]
+    fn x11_window(target: &PasteTarget) -> x11_input::Window {
+        x11_input::Window {
+            id: target
+                .address
+                .strip_prefix("0x")
+                .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                .unwrap_or(0),
+            pid: u32::try_from(target.pid).unwrap_or(0),
+            class: target.class.clone(),
+        }
+    }
     #[cfg(not(target_os = "macos"))]
     pub(super) fn capture_target() -> Option<PasteTarget> {
-        let window = hyprland::active_window()?;
-        (!own_pid(window.pid)).then(|| PasteTarget {
-            terminal: window.is_terminal(),
-            address: window.address,
-            pid: window.pid,
-            class: window.class,
-        })
+        match linux_desktop::session() {
+            linux_desktop::Session::Hyprland => {
+                let window = hyprland::active_window()?;
+                (!own_pid(window.pid)).then(|| PasteTarget {
+                    keys: window.paste_keys(),
+                    address: window.address,
+                    pid: window.pid,
+                    class: window.class,
+                    backend: LinuxBackend::Hyprland,
+                })
+            }
+            linux_desktop::Session::X11 => {
+                let window = x11_input::active_window()?;
+                (!own_pid(i64::from(window.pid))).then(|| PasteTarget {
+                    keys: linux_desktop::paste_keys_for_class(&window.class),
+                    address: format!("0x{:x}", window.id),
+                    pid: i64::from(window.pid),
+                    class: window.class,
+                    backend: LinuxBackend::X11,
+                })
+            }
+            linux_desktop::Session::Wayland | linux_desktop::Session::Headless => None,
+        }
     }
     #[cfg(not(target_os = "macos"))]
     pub(super) fn target_app_identity(target: &PasteTarget) -> Option<String> {
@@ -1503,12 +1630,26 @@ mod native {
     }
     #[cfg(not(target_os = "macos"))]
     pub(super) fn focus_state(target: &PasteTarget) -> FocusState {
-        match hyprland::active_window() {
-            Some(window) if window.address == target.address => FocusState::Ready,
-            Some(window) if own_pid(window.pid) => FocusState::OwnApp,
-            _ if !window_exists(&target.address) => FocusState::TargetInvalid,
-            Some(_) => FocusState::OtherApp,
-            None => FocusState::NoForeground,
+        match target.backend {
+            LinuxBackend::Hyprland => match hyprland::active_window() {
+                Some(window) if window.address == target.address => FocusState::Ready,
+                Some(window) if own_pid(window.pid) => FocusState::OwnApp,
+                _ if !window_exists(&target.address) => FocusState::TargetInvalid,
+                Some(_) => FocusState::OtherApp,
+                None => FocusState::NoForeground,
+            },
+            LinuxBackend::X11 => {
+                let captured = x11_window(target);
+                match x11_input::active_window() {
+                    Some(window) if window == captured => FocusState::Ready,
+                    // The id now belongs to another client.
+                    Some(window) if window.id == captured.id => FocusState::TargetInvalid,
+                    Some(window) if own_pid(i64::from(window.pid)) => FocusState::OwnApp,
+                    _ if x11_input::window(captured.id).as_ref() != Some(&captured) => FocusState::TargetInvalid,
+                    Some(_) => FocusState::OtherApp,
+                    None => FocusState::NoForeground,
+                }
+            }
         }
     }
     #[cfg(not(target_os = "macos"))]
@@ -1526,43 +1667,87 @@ mod native {
     /// from a third window the user switched to.
     #[cfg(not(target_os = "macos"))]
     pub(super) fn restore_from_own_app(target: &PasteTarget) -> bool {
-        hyprland::active_window().is_some_and(|window| own_pid(window.pid))
-            && hyprland::focus(&target.address)
+        match target.backend {
+            LinuxBackend::Hyprland => {
+                hyprland::active_window().is_some_and(|window| own_pid(window.pid))
+                    && hyprland::focus(&target.address)
+            }
+            LinuxBackend::X11 => {
+                x11_input::active_window().is_some_and(|window| own_pid(i64::from(window.pid)))
+                    && x11_input::activate(&x11_window(target))
+            }
+        }
     }
     #[cfg(not(target_os = "macos"))]
     pub(super) fn focus_diagnostics(target: Option<&PasteTarget>) -> String {
-        if !hyprland::active() {
-            return "platform=linux compositor=other automatic_paste=unsupported".into();
-        }
-        let observed = hyprland::active_window();
-        let status = match &observed {
-            None => "no_foreground",
-            Some(window) if own_pid(window.pid) => "own_app",
-            Some(_) => "external_target",
-        };
         let target_info = target
-            .map(|target| format!("target_pid={} target_terminal={}", target.pid, target.terminal))
+            .map(|target| format!("target_pid={} target_keys={:?}", target.pid, target.keys))
             .unwrap_or_else(|| "target=none".into());
-        format!(
-            "platform=linux compositor=hyprland lua={} {target_info} observed_pid={} capture_status={status}",
-            hyprland::lua(),
-            observed.map_or(0, |window| window.pid),
+        match linux_desktop::session() {
+            linux_desktop::Session::Hyprland => {
+                let observed = hyprland::active_window();
+                let status = match &observed {
+                    None => "no_foreground",
+                    Some(window) if own_pid(window.pid) => "own_app",
+                    Some(_) => "external_target",
+                };
+                format!(
+                    "platform=linux compositor=hyprland lua={} {target_info} observed_pid={} capture_status={status}",
+                    hyprland::lua(),
+                    observed.map_or(0, |window| window.pid),
+                )
+            }
+            linux_desktop::Session::X11 => {
+                let observed = x11_input::active_window();
+                let status = match &observed {
+                    None => "no_foreground",
+                    Some(window) if own_pid(i64::from(window.pid)) => "own_app",
+                    Some(_) => "external_target",
+                };
+                format!(
+                    "platform=linux session=x11 xtest={} {target_info} observed_pid={} capture_status={status} modifiers_held={}",
+                    x11_input::available(),
+                    observed.map_or(0, |window| window.pid),
+                    x11_input::modifiers_pressed(),
+                )
+            }
+            _ => format!("platform=linux {} automatic_paste=unsupported", linux_desktop::diagnostics()),
+        }
+    }
+    /// The captured X11 window did not report `_NET_WM_PID` and WM_CLASS, so
+    /// a reused window id could not be told from it: no keys are sent.
+    #[cfg(not(target_os = "macos"))]
+    fn unverifiable_x11_window() -> DeliveryOutcome {
+        DeliveryOutcome::copied(
+            "target_unverifiable",
+            "The original window does not identify its app, so SonoJot cannot confirm where the paste keys would go. Text is ready to paste.",
         )
     }
-    /// Wayland has no clipboard sequence number. `paste_if_current` compares
-    /// the clipboard text itself just before sending keys.
+    /// Neither Wayland nor the clipboard tools expose a clipboard sequence
+    /// number. `paste_if_current` compares the clipboard text itself just
+    /// before sending keys.
     #[cfg(not(target_os = "macos"))]
     pub(super) fn clipboard_matches(_: u32) -> bool {
         true
     }
-    /// Wayland gives clients no global keyboard state. Shortcut binds fire on
+    /// Wayland gives clients no global keyboard state; shortcut binds fire on
     /// key press or release, so modifiers are normally up by delivery time.
+    /// X11 reports the real state.
     #[cfg(not(target_os = "macos"))]
     pub(super) fn modifiers_pressed() -> bool {
-        false
+        linux_desktop::session() == linux_desktop::Session::X11 && x11_input::modifiers_pressed()
     }
     #[cfg(not(target_os = "macos"))]
     pub(super) fn paste_if_current(target: &PasteTarget, _: u32, text: &str) -> DeliveryOutcome {
+        if target.keys == linux_desktop::PasteKeys::ClipboardOnly {
+            return DeliveryOutcome::copied(
+                "terminal_paste_unsupported",
+                "SonoJot knows no paste key that works reliably in this terminal, so no keys were sent. Text is ready to paste.",
+            );
+        }
+        if target.backend == LinuxBackend::X11 && !x11_window(target).verifiable() {
+            return unverifiable_x11_window();
+        }
         let focus = focus_state(target);
         if focus != FocusState::Ready {
             return focus.fallback();
@@ -1576,14 +1761,61 @@ mod native {
         if focus_state(target) != FocusState::Ready {
             return focus_state(target).fallback();
         }
-        let window = hyprland::Window {
-            address: target.address.clone(),
-            pid: target.pid,
-            title: String::new(),
-            class: String::new(),
-            tags: if target.terminal { vec!["terminal".into()] } else { Vec::new() },
+        let (sent, rejected) = match target.backend {
+            LinuxBackend::Hyprland => {
+                (hyprland::send_paste(&target.address, target.keys), "Hyprland did not accept the paste keys. Text remains on the clipboard.")
+            }
+            LinuxBackend::X11 => {
+                if x11_input::modifiers_pressed() {
+                    return FocusState::Ready.fallback();
+                }
+                match x11_input::send_paste(&x11_window(target), target.keys) {
+                    x11_input::Paste::Sent => (true, ""),
+                    x11_input::Paste::FocusMoved => {
+                        return match focus_state(target) {
+                            FocusState::Ready => FocusState::OtherApp,
+                            state => state,
+                        }
+                        .fallback();
+                    }
+                    x11_input::Paste::FocusPending => {
+                        return DeliveryOutcome::copied(
+                            "keyboard_focus_pending",
+                            "The original window did not take keyboard focus. Text is ready to paste.",
+                        );
+                    }
+                    x11_input::Paste::KeysUnresolved => {
+                        return DeliveryOutcome::copied(
+                            "paste_key_unresolved",
+                            "No key types V in the current keyboard layout, so no keys were sent. Text is ready to paste.",
+                        );
+                    }
+                    // Retried until the delivery deadline, then clipboard only.
+                    x11_input::Paste::ModifiersHeld => return FocusState::Ready.fallback(),
+                    x11_input::Paste::ModifiersLocked => {
+                        return DeliveryOutcome::copied(
+                            "modifiers_locked",
+                            "A modifier key is latched or locked (such as a sticky Alt), so no keys were sent. Text is ready to paste.",
+                        );
+                    }
+                    x11_input::Paste::KeyboardGrabbed => {
+                        return DeliveryOutcome::copied(
+                            "keyboard_grabbed",
+                            "Another app has the keyboard (such as an open launcher or menu), so no keys were sent. Text is ready to paste.",
+                        );
+                    }
+                    x11_input::Paste::KeyboardChanged => {
+                        return DeliveryOutcome::copied(
+                            "keyboard_changed",
+                            "The keyboard layout changed just before automatic paste, so no keys were sent. Text is ready to paste.",
+                        );
+                    }
+                    x11_input::Paste::Unverifiable => return unverifiable_x11_window(),
+                    x11_input::Paste::Rejected => (false, "The X server did not accept the paste keys. Text remains on the clipboard."),
+                }
+            }
         };
-        if hyprland::send_paste(&window) {
+        if sent {
             DeliveryOutcome {
                 paste_sent: true,
                 reason: None,
@@ -1591,18 +1823,30 @@ mod native {
                 diagnostics: String::new(),
             }
         } else {
-            DeliveryOutcome::copied(
-                "input_rejected",
-                "Hyprland did not accept the paste keys. Text remains on the clipboard.",
-            )
+            DeliveryOutcome::copied("input_rejected", rejected)
         }
     }
-    /// The current clipboard text, read without focus through wl-paste.
+
+    /// Clipboard tools to try, in order. Wayland sessions use wl-clipboard,
+    /// then the XWayland clipboard (GNOME and KDE pass it to Wayland apps).
+    #[cfg(not(target_os = "macos"))]
+    fn clipboard_tools(write: bool) -> Vec<(&'static str, &'static [&'static str])> {
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        let x11 = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
+        clipboard_tool_order(wayland, x11, write)
+    }
+
+    /// The current clipboard text, read without focus.
     #[cfg(not(target_os = "macos"))]
     fn clipboard_text() -> Option<String> {
+        clipboard_tools(false).into_iter().find_map(|(program, args)| read_tool(program, args))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn read_tool(program: &str, args: &[&str]) -> Option<String> {
         use std::io::Read;
-        let mut child = Command::new("wl-paste")
-            .args(["--no-newline", "--type", "text"])
+        let mut child = Command::new(linux_desktop::helper(program))
+            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -1615,69 +1859,83 @@ mod native {
             String::from_utf8(bytes).ok()
         });
         let deadline = Instant::now() + Duration::from_secs(1);
-        while matches!(child.try_wait(), Ok(None)) {
-            if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
             }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        reader.join().ok().flatten()
+        };
+        let text = reader.join().ok().flatten();
+        // An empty clipboard is an error exit for wl-paste and xclip.
+        if status.success() { text } else { None }
     }
 
     #[cfg(not(target_os = "macos"))]
     pub(super) fn set_clipboard(text: &str) -> Result<u32, String> {
-        let candidates = if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            vec![("wl-copy", vec!["--type", "text/plain;charset=utf-8"])]
-        } else if std::env::var_os("DISPLAY").is_some() {
-            vec![
-                ("xclip", vec!["-selection", "clipboard", "-in"]),
-                ("xsel", vec!["--clipboard", "--input"]),
-            ]
-        } else {
+        let candidates = clipboard_tools(true);
+        if candidates.is_empty() {
             return Err("No desktop clipboard session is available.".into());
-        };
+        }
+        let mut last_error = None;
         for (program, args) in candidates {
-            let mut child = match Command::new(program)
-                .args(args)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-            {
-                Ok(child) => child,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(format!("Cannot open native clipboard utility: {e}")),
-            };
-            let write_result = child
-                .stdin
-                .take()
-                .ok_or("Clipboard input is unavailable.")?
-                .write_all(text.as_bytes());
-            if let Err(e) = write_result {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("Cannot write clipboard text: {e}"));
-            }
-            let deadline = std::time::Instant::now() + Duration::from_secs(2);
-            loop {
-                match child
-                    .try_wait()
-                    .map_err(|e| format!("Cannot check clipboard utility: {e}"))?
-                {
-                    Some(status) if status.success() => return Ok(0),
-                    Some(_) => return Err("The native clipboard utility rejected the text.".into()),
-                    None if std::time::Instant::now() >= deadline => {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return Err("The native clipboard utility timed out.".into());
-                    }
-                    None => std::thread::sleep(Duration::from_millis(10)),
-                }
+            match write_tool(program, args, text) {
+                Ok(()) => return Ok(0),
+                Err(None) => continue,
+                // wl-copy fails on compositors that refuse its clipboard
+                // request; the XWayland clipboard may still work.
+                Err(Some(error)) => last_error = Some(error),
             }
         }
-        Err("Clipboard support needs wl-copy on Wayland, or xclip/xsel on X11.".into())
+        Err(last_error.unwrap_or_else(|| {
+            "Copying text needs wl-clipboard (Wayland) or xclip (X11). Install it with your package manager, then try again.".into()
+        }))
+    }
+
+    /// `Err(None)` when the tool is not installed.
+    #[cfg(not(target_os = "macos"))]
+    fn write_tool(program: &str, args: &[&str], text: &str) -> Result<(), Option<String>> {
+        let mut child = match Command::new(linux_desktop::helper(program))
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(None),
+            Err(e) => return Err(Some(format!("Cannot open {program}: {e}"))),
+        };
+        let write_result = child
+            .stdin
+            .take()
+            .ok_or_else(|| Some("Clipboard input is unavailable.".to_string()))?
+            .write_all(text.as_bytes());
+        if let Err(e) = write_result {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Some(format!("Cannot write clipboard text: {e}")));
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            match child
+                .try_wait()
+                .map_err(|e| Some(format!("Cannot check {program}: {e}")))?
+            {
+                Some(status) if status.success() => return Ok(()),
+                Some(_) => return Err(Some(format!("{program} rejected the text."))),
+                None if std::time::Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(Some(format!("{program} timed out.")));
+                }
+                None => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -1939,8 +2197,9 @@ mod tests {
     fn app_identity_uses_the_captured_class_without_affecting_focus_identity() {
         let target = PasteTarget {
             address: "0x123".into(),
+            backend: LinuxBackend::Hyprland,
             pid: 200,
-            terminal: false,
+            keys: crate::linux_desktop::PasteKeys::CtrlV,
             class: "org.gnome.Notes".into(),
         };
         assert_eq!(paste_target_app_identity(&target).as_deref(), Some("org.gnome.Notes"));
@@ -1954,6 +2213,24 @@ mod tests {
         assert_eq!(paste_target_app_identity(&without_identity), None);
         without_identity.address = "0x456".into();
         assert_ne!(target, without_identity);
+        let mut x11 = target.clone();
+        x11.backend = LinuxBackend::X11;
+        assert_ne!(target, x11);
+        assert_eq!(trust_target(&x11).window, 0);
+        assert_eq!(trust_target(&target).window, 0x123);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn clipboard_tools_cover_wayland_x11_and_xwayland() {
+        let names = |w, x, write| clipboard_tool_order(w, x, write).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        assert_eq!(names(true, false, true), ["wl-copy"]);
+        // XWayland: the X11 clipboard backs up a missing or refused wl-copy.
+        assert_eq!(names(true, true, true), ["wl-copy", "xclip", "xsel"]);
+        assert_eq!(names(false, true, true), ["xclip", "xsel"]);
+        assert_eq!(names(false, true, false), ["xclip", "xsel"]);
+        assert_eq!(names(true, true, false), ["wl-paste", "xclip", "xsel"]);
+        assert!(names(false, false, true).is_empty());
     }
 
     #[test]
@@ -1975,7 +2252,11 @@ mod tests {
             auto_paste_available(),
             cfg!(windows) || cfg!(target_os = "macos") || {
                 #[cfg(target_os = "linux")]
-                { crate::hyprland::active() }
+                {
+                    crate::hyprland::active()
+                        || (crate::linux_desktop::session() == crate::linux_desktop::Session::X11
+                            && crate::x11_input::available())
+                }
                 #[cfg(not(target_os = "linux"))]
                 { false }
             }

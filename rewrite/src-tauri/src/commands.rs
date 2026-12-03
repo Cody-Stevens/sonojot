@@ -259,7 +259,8 @@ pub async fn save_settings(
             snapshot.settings = settings.clone();
             snapshot.error = None;
             if shortcut_changed {
-                snapshot.capabilities.global_shortcut = !crate::flavor::SYNC_TEST;
+                snapshot.capabilities.global_shortcut = crate::app::global_shortcut_live();
+                snapshot.capabilities.shortcut_help = crate::app::shortcut_help();
             }
         }
         Ok(())
@@ -793,9 +794,14 @@ pub async fn start_meeting(
             snapshot.meeting_system_audio = None;
             snapshot.active_meeting_id = Some(meeting.id.clone());
             snapshot.error = None;
+            let was_hidden = !snapshot.tab_visible
+                || (snapshot.tab_temporary && !runtime.tab_lip_reveal.load(Ordering::Acquire));
             snapshot.tab_visible = true;
             snapshot.tab_expanded = true;
-            snapshot.tab_temporary = false;
+            snapshot.tab_temporary = was_hidden;
+            if was_hidden {
+                runtime.tab_lip_reveal.store(false, Ordering::Release);
+            }
         }
         drop(recorder);
         drop(_control);
@@ -940,6 +946,7 @@ fn finish_meeting_capture(
     }
     // Neither the UI snapshot nor the control mutex waits on a device driver.
     drop(_control);
+    runtime.on_capture_finished(app);
     runtime.emit(app);
     let finish = {
         let app = app.clone();
@@ -1373,11 +1380,14 @@ pub async fn export_dictation(state: AppStateHandle<'_>, id: String, path: Strin
 
 #[tauri::command]
 pub async fn copy_shortcut_command() -> Result<(), String> {
+    // The installed executable's full path: the outer AppImage, or the
+    // package's /usr/bin/SonoJot (Debian and RPM packages have no lowercase
+    // name). `toggle` suits desktop keybindings, which report presses only.
     #[cfg(target_os = "linux")]
-    if let Some(image) = crate::executable::appimage() {
-        return platform::copy_text(&format!("{} --shortcut press", crate::hyprland::shell_quote(&image))).await;
+    if let Ok(executable) = crate::executable::installed() {
+        return platform::copy_text(&format!("{} --shortcut toggle", crate::hyprland::shell_quote(&executable))).await;
     }
-    platform::copy_text(&format!("{} --shortcut press", crate::flavor::SLUG)).await
+    platform::copy_text(&format!("{} --shortcut toggle", crate::flavor::SLUG)).await
 }
 
 #[tauri::command]

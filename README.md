@@ -30,7 +30,7 @@ Install Git, Node.js 22 LTS with npm, and stable Rust through rustup. Follow the
 
 - Windows: Visual Studio Build Tools with Desktop development with C++, the Windows SDK, and Microsoft Edge WebView2.
 - macOS 14 or newer: Xcode Command Line Tools (`xcode-select --install`). Apple Silicon is the primary macOS target. The local Whisper backend builds with Metal.
-- Linux (alpha): `webkit2gtk-4.1`, `gtk3`, `libayatana-appindicator`, `librsvg`, `alsa-lib`, `pipewire-alsa` and `wl-clipboard`. On Arch Linux, including Omarchy, `rewrite/scripts/linux/install.sh` installs these with pacman, builds a pacman package from `rewrite/packaging/arch/PKGBUILD` and installs it. The global shortcut and automatic paste need Hyprland; other Wayland desktops get clipboard delivery.
+- Linux (alpha): `webkit2gtk-4.1`, `gtk3`, `libayatana-appindicator`, `librsvg`, `alsa-lib`, `pipewire-alsa` and `wl-clipboard`. On Arch Linux, including Omarchy, `rewrite/scripts/linux/install.sh` installs these with pacman, builds a pacman package from `rewrite/packaging/arch/PKGBUILD` and installs it. The dictation shortcut works on Hyprland and in X11 sessions (GNOME on Xorg, Cinnamon, MATE, Xfce, KDE Plasma on X11). Automatic paste works on Hyprland; in X11 sessions SonoJot copies the text for you to paste with Ctrl+V, which needs `xclip` or `xsel`. On Wayland, KDE Plasma and GNOME 48 or newer run the dictation shortcut through the desktop's shortcut portal, which may ask you to confirm it. On Wayland desktops other than Hyprland, SonoJot copies the dictation for you to paste.
 
 From a terminal:
 

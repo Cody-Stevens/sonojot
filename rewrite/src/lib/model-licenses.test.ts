@@ -40,7 +40,11 @@ test("every model license has an exact catalog lookup and HTTPS details", () => 
 });
 
 test("punctuation ShareAlike terms remain visible for every version", () => {
-  for (const id of ["sonojot-punct-v1", "sonojot-punct-v2", "sonojot-punct-v3"]) {
+  for (const id of [
+    "sonojot-punct-v1",
+    "sonojot-punct-v2",
+    "sonojot-punct-v3",
+  ]) {
     assert.match(modelLicense(id)?.name ?? "", /CC[ -]BY[ -]SA[ -]4\.0/);
   }
 });

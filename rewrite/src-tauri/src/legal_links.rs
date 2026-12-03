@@ -1,6 +1,8 @@
 fn checked_url(url: &str) -> Result<&str, String> {
     match url {
-        "https://sonojot.com/privacy" | "https://sonojot.com/trademarks" => Ok(url),
+        "https://sonojot.com/privacy"
+        | "https://sonojot.com/trademarks"
+        | "https://sonojot.com/research" => Ok(url),
         _ => Err("Unknown legal link.".into()),
     }
 }
@@ -41,7 +43,11 @@ pub async fn open_legal_link(url: String) -> Result<(), String> {
 mod tests {
     #[test]
     fn only_bundled_legal_destinations_open() {
-        for url in ["https://sonojot.com/privacy", "https://sonojot.com/trademarks"] {
+        for url in [
+            "https://sonojot.com/privacy",
+            "https://sonojot.com/trademarks",
+            "https://sonojot.com/research",
+        ] {
             assert!(super::checked_url(url).is_ok());
         }
         for url in ["file:///C:/Windows", "--help", "javascript:alert(1)", "https://sonojot.com.evil/privacy", "http://sonojot.com/privacy"] {

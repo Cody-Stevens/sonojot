@@ -110,8 +110,14 @@
     white-space: nowrap;
   }
   .label-extra {
-    margin-left: 6px;
+    margin-left: 8px;
     vertical-align: middle;
+  }
+  .row-copy .label-extra :global(.stamp),
+  .row-copy .label-extra :global(.quiet-tag) {
+    display: inline-flex;
+    margin-top: 0;
+    font-size: 11px;
   }
   :global(.ui-card) .row-help {
     display: block;

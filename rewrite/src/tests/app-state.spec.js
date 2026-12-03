@@ -1,14 +1,30 @@
 import { expect, test } from "@playwright/test";
 
-test("the final meeting update in a burst is delivered without another event", async ({ page }) => {
+test("the final meeting update in a burst is delivered without another event", async ({
+  page,
+}) => {
   await page.clock.install();
-  await page.evaluate(() => window.fixture.apply({ ...window.fixture.snapshot, revision: 20, meetingsRevision: 20 }));
+  await page.evaluate(() =>
+    window.fixture.apply({
+      ...window.fixture.snapshot,
+      revision: 20,
+      meetingsRevision: 20,
+    }),
+  );
   const first = await page.evaluate(() => window.fixture.meetingRevision);
   await page.clock.fastForward(100);
-  await page.evaluate(() => window.fixture.apply({ ...window.fixture.snapshot, revision: 21, meetingsRevision: 21 }));
+  await page.evaluate(() =>
+    window.fixture.apply({
+      ...window.fixture.snapshot,
+      revision: 21,
+      meetingsRevision: 21,
+    }),
+  );
   expect(await page.evaluate(() => window.fixture.meetingRevision)).toBe(first);
   await page.clock.fastForward(1500);
-  expect(await page.evaluate(() => window.fixture.meetingRevision)).toBe(first + 1);
+  expect(await page.evaluate(() => window.fixture.meetingRevision)).toBe(
+    first + 1,
+  );
 });
 
 test.beforeEach(async ({ page }) => {
@@ -115,9 +131,7 @@ test("manual review copy carries its result session and reports stale rejection"
     });
     void window.fixture.copy(false);
   });
-  await expect
-    .poll(() => page.evaluate(() => window.requests.length))
-    .toBe(1);
+  await expect.poll(() => page.evaluate(() => window.requests.length)).toBe(1);
   expect(
     await page.evaluate(() => ({
       command: window.requests[0].command,
@@ -177,9 +191,15 @@ test("older snapshots cannot overwrite a newer session or hidden tab", async ({
   ).toEqual([9, "listening", false]);
 });
 
-test("restart does not discard edits or interrupt a pending action", async ({ page }) => {
+test("restart does not discard edits or interrupt a pending action", async ({
+  page,
+}) => {
   await page.evaluate(async () => {
-    window.fixture.snapshot.update.status = { state: "ready", version: "0.23.0", notes: null };
+    window.fixture.snapshot.update.status = {
+      state: "ready",
+      version: "0.23.0",
+      notes: null,
+    };
     window.fixture.dirty = true;
     await window.fixture.restartToUpdate();
     window.fixture.dirty = false;
@@ -192,5 +212,9 @@ test("restart does not discard edits or interrupt a pending action", async ({ pa
     void window.fixture.restartToUpdate();
     void window.fixture.restartToUpdate();
   });
-  expect(await page.evaluate(() => window.requests.map((request) => request.command))).toEqual(["restart_to_update"]);
+  expect(
+    await page.evaluate(() =>
+      window.requests.map((request) => request.command),
+    ),
+  ).toEqual(["restart_to_update"]);
 });

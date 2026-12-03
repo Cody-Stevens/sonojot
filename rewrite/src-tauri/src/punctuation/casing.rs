@@ -139,7 +139,11 @@ pub(crate) fn model_case(word: &str, probs: [f32; 3], positional: bool, run: boo
     if let Some(form) = mixed_case(&lower.replace('’', "'")) {
         return (form != word && form.to_lowercase() == lower).then(|| form.into());
     }
-    if !run && class(word) == Some(1) && word.chars().count() > 1 && function_word(&lower) {
+    if (!run || (positional && probs[0] >= t.lower_positional))
+        && class(word) == Some(1)
+        && word.chars().count() > 1
+        && function_word(&lower)
+    {
         return Some(lower);
     }
     let letters = word.chars().filter(|c| c.is_alphabetic()).count();
@@ -233,6 +237,10 @@ mod tests {
         assert_eq!(model_case("Nasa", [0.0, 0.01, 0.99], false, false, &T).as_deref(), Some("NASA"));
         assert_eq!(model_case("Because", [0.3, 0.7, 0.0], false, false, &T).as_deref(), Some("because"));
         assert_eq!(model_case("The", [0.3, 0.7, 0.0], false, true, &T), None);
+        // A positional function word right before a proper noun ("play testing. In Bryan") lowers
+        // when the model agrees; a mid-sentence title run ("The New York Times") stays.
+        assert_eq!(model_case("In", [0.95, 0.05, 0.0], true, true, &T).as_deref(), Some("in"));
+        assert_eq!(model_case("In", [0.3, 0.7, 0.0], true, true, &T), None);
         assert_eq!(model_case("Will", [0.3, 0.7, 0.0], false, false, &T), None);
         assert_eq!(model_case("A", [0.999, 0.001, 0.0], false, false, &T), None);
         assert_eq!(model_case("A", [0.999, 0.001, 0.0], true, false, &T).as_deref(), Some("a"));

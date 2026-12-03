@@ -36,6 +36,14 @@ export type SpeechMeasurement = {
 const observations: Record<string, SpeechMeasurement> = measurements;
 /** SonoJot's fine-tune of Parakeet TDT 0.6B v2 (`ft2`). */
 export const SONOJOT_PARAKEET = "parakeet-tdt-0.6b-v2-sonojot-ft2";
+/** SonoJot's own v1 speech models (sonojot_models.rs). */
+export const SONOJOT_DESKTOP = "sonojot-desktop-en-v1";
+export const SONOJOT_MOBILE = "sonojot-mobile-en-v1";
+export const SONOJOT_MICRO = "sonojot-micro-en-v1";
+/** The catalog family of SonoJot's own speech models. */
+export function sonojotModel(model: Pick<ModelEntry, "family">): boolean {
+  return model.family === "SonoJot";
+}
 export function speechMeasurement(id: string): SpeechMeasurement | undefined {
   return observations[id];
 }
@@ -83,12 +91,21 @@ export function shortSpeechName(id: string, fallback: string): string {
   if (id.startsWith("qwen3-asr"))
     return `Qwen ${id.includes("0.6b") ? "0.6B" : "1.7B"} ${id.includes("q4") ? "Q4" : "Q8"}`;
   if (id === SONOJOT_PARAKEET) return "SonoJot Parakeet";
+  if (id === SONOJOT_DESKTOP) return "SonoJot Desktop";
+  if (id === SONOJOT_MOBILE) return "SonoJot Mobile";
+  if (id === SONOJOT_MICRO) return "SonoJot Micro";
   if (id.startsWith("parakeet")) return "Parakeet";
   if (id.startsWith("granite")) return "Granite";
   if (id === "moonshine-medium") return "Moonshine";
   if (id === "whisper-small-metal") return "Whisper Small";
   return fallback;
 }
+/**
+ * The speech cards: the computer's main choices, the model in use and the
+ * other-languages choice, or every model when expanded. When SonoJot's own
+ * models lead the main choices, third-party models (the other-languages one
+ * included) wait under More models. SonoJot's models always list first.
+ */
 export function speechChoices(
   models: ModelEntry[],
   frontier: string[],
@@ -96,13 +113,22 @@ export function speechChoices(
   other: string,
   all: boolean,
 ): ModelEntry[] {
-  const visible = new Set([...frontier, selected, other]);
-  return models.filter(
-    (model) =>
-      model.kind === "asr" &&
-      model.roles.includes("asr") &&
-      (visible.has(model.id) || (all && discoverable(model))),
+  const sonojotLeads = models.some(
+    (model) => sonojotModel(model) && frontier.includes(model.id),
   );
+  const visible = new Set([
+    ...frontier,
+    selected,
+    ...(sonojotLeads ? [] : [other]),
+  ]);
+  return models
+    .filter(
+      (model) =>
+        model.kind === "asr" &&
+        model.roles.includes("asr") &&
+        (visible.has(model.id) || (all && discoverable(model))),
+    )
+    .sort((a, b) => Number(sonojotModel(b)) - Number(sonojotModel(a)));
 }
 export function memoryObservation(
   model: ModelEntry,
@@ -183,7 +209,9 @@ export function viewScore(
   const data = observations[id];
   if (mac)
     return view === "talks" &&
-      [data?.mac?.source ?? []].flat().some((source) => source.includes(MAC_RUN))
+      [data?.mac?.source ?? []]
+        .flat()
+        .some((source) => source.includes(MAC_RUN))
       ? (data?.mac ?? null)
       : null;
   return data?.views?.[view] ?? null;
@@ -295,7 +323,9 @@ export function waitTicks(min: number, max: number): number[] {
     (tick) => tick >= min && tick <= max,
   );
   if (coarse.length >= 3) return coarse;
-  return [0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.5, 2, 3, 5]
+  return [
+    0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.5, 2, 3, 5,
+  ]
     .filter((tick) => tick >= min && tick <= max)
     .filter((_, index, all) => all.length <= 6 || index % 2 === 0);
 }
@@ -341,6 +371,11 @@ export function speechLine(
   context: { mac: boolean },
 ): string {
   if (model.id === SONOJOT_PARAKEET) return "English only. Fast and small.";
+  if (model.id === SONOJOT_DESKTOP)
+    return "English. Tuned by SonoJot for live dictation.";
+  if (model.id === SONOJOT_MOBILE) return "English. Lighter on the processor.";
+  if (model.id === SONOJOT_MICRO)
+    return "English. Smallest download, punctuation built in.";
   if (model.id.startsWith("qwen3-asr")) {
     if (context.mac)
       return model.id.includes("q4")
@@ -362,6 +397,10 @@ export function speechLine(
 export function speechDetail(model: ModelEntry): string {
   if (model.id === SONOJOT_PARAKEET)
     return "Parakeet, tuned by SonoJot for English dictation and meetings. Faster and smaller than Qwen3-ASR.";
+  if (sonojotModel(model))
+    return model.guidance.includes("not in this build")
+      ? model.guidance
+      : "SonoJot's own English model. Punctuation, capitals and written numbers come with it, so there is no separate punctuation download.";
   if (model.id.startsWith("qwen3-asr"))
     return gpuModel(model)
       ? "Qwen3-ASR understands many languages. It runs on the graphics card."
@@ -370,8 +409,7 @@ export function speechDetail(model: ModelEntry): string {
     return "NVIDIA Parakeet, English only. It runs on the processor and leaves the graphics card free.";
   if (model.id.startsWith("moonshine"))
     return "A very small English model with more measured word errors.";
-  if (model.id.startsWith("whisper"))
-    return "OpenAI Whisper, an older model.";
+  if (model.id.startsWith("whisper")) return "OpenAI Whisper, an older model.";
   return model.guidance || model.name;
 }
 

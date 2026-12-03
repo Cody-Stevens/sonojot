@@ -29,8 +29,11 @@
     <div class="band-head">
       {#if icon}{@render icon()}{/if}
       {#if status}
-        <span class="band-status" role="status" aria-live="polite" data-text-surface="flat"
-          >{status}</span
+        <span
+          class="band-status"
+          role="status"
+          aria-live="polite"
+          data-text-surface="flat">{status}</span
         >
       {/if}
       {#if actions}

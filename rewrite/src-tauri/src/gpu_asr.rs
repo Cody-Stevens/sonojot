@@ -1031,7 +1031,10 @@ fn unpack_wheel_dlls(
         let mut entry = archive
             .by_index(index)
             .map_err(|e| format!("The NVIDIA package could not be read: {e}"))?;
-        let name = entry.name().replace('\\', "/");
+        let name = entry
+            .name()
+            .map_err(|e| format!("The NVIDIA package could not be read: {e}"))?
+            .replace('\\', "/");
         let Some(rest) = name.strip_prefix(member_prefix) else {
             continue;
         };
@@ -1403,9 +1406,84 @@ impl CudaApi {
     }
 }
 
+struct GpuBusy<'a>(&'a std::sync::atomic::AtomicBool);
+impl Drop for GpuBusy<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
+struct CudaRecognizer {
+    api: std::sync::Arc<CudaApi>,
+    handle: *const OfflineRecognizer,
+    decode_lock: std::sync::Mutex<()>,
+    primary_busy: std::sync::atomic::AtomicBool,
+    preview_busy: std::sync::atomic::AtomicBool,
+}
+
+// SAFETY: GPU decoding is serialized by `decode_lock` while `api` keeps the
+// CUDA sherpa library alive for the recognizer's lifetime.
+unsafe impl Send for CudaRecognizer {}
+unsafe impl Sync for CudaRecognizer {}
+
+impl Drop for CudaRecognizer {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            unsafe { (self.api.destroy_offline)(self.handle) };
+        }
+    }
+}
+
+impl CudaRecognizer {
+    fn preview(&self, samples: &[f32], qwen: bool) -> Option<String> {
+        use std::sync::atomic::Ordering;
+        if self.primary_busy.load(Ordering::Acquire)
+            || self
+                .preview_busy
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+        {
+            return None;
+        }
+        let _preview = GpuBusy(&self.preview_busy);
+        if self.primary_busy.load(Ordering::Acquire) {
+            return None;
+        }
+        let Ok(_lock) = self.decode_lock.try_lock() else {
+            return None;
+        };
+        unsafe {
+            let stream = (self.api.create_stream)(self.handle);
+            if stream.is_null() {
+                return None;
+            }
+            (self.api.accept)(stream, 16_000, samples.as_ptr(), samples.len() as i32);
+            (self.api.decode)(self.handle, stream);
+            let result = (self.api.get_result)(stream);
+            let text = if result.is_null() {
+                None
+            } else {
+                let text = (!(*result).text.is_null())
+                    .then(|| CStr::from_ptr((*result).text).to_string_lossy().into_owned());
+                (self.api.destroy_result)(result);
+                text
+            };
+            (self.api.destroy_stream)(stream);
+            text.and_then(|raw| {
+                let clean = if qwen {
+                    crate::sherpa::strip_qwen_preview(&raw)
+                } else {
+                    raw.trim().to_owned()
+                };
+                (!clean.is_empty()).then_some(clean)
+            })
+        }
+    }
+}
+
 pub struct Engine {
-    api: CudaApi,
-    recognizer: *const OfflineRecognizer,
+    api: std::sync::Arc<CudaApi>,
+    recognizer: std::sync::Arc<CudaRecognizer>,
     vad: *const VoiceActivityDetector,
     _keep: Vec<CString>,
     pub model_id: String,
@@ -1424,7 +1502,7 @@ impl Engine {
         if !model_ready(models_root, m.id) {
             return Err(format!("{requested} is not installed"));
         }
-        let api = CudaApi::open(models_root)?;
+        let api = std::sync::Arc::new(CudaApi::open(models_root)?);
         let dir = model_dir(models_root, m.id);
         let mut keep = Vec::new();
         let path = |keep: &mut Vec<CString>, value: PathBuf| -> Result<*const c_char, String> {
@@ -1509,8 +1587,14 @@ impl Engine {
             );
         }
         Ok(Self {
+            recognizer: std::sync::Arc::new(CudaRecognizer {
+                api: api.clone(),
+                handle: recognizer,
+                decode_lock: std::sync::Mutex::new(()),
+                primary_busy: std::sync::atomic::AtomicBool::new(false),
+                preview_busy: std::sync::atomic::AtomicBool::new(false),
+            }),
             api,
-            recognizer,
             vad,
             _keep: keep,
             model_id: m.id.to_owned(),
@@ -1523,6 +1607,7 @@ impl Engine {
         unsafe { (self.api.vad_reset)(self.vad) };
         Ok(Stream {
             engine: self,
+            preview: None,
             pending: Vec::new(),
             ledger: std::collections::BTreeMap::new(),
             original_text: None,
@@ -1542,13 +1627,22 @@ impl Engine {
 
     fn decode_once(&self, samples: &[f32]) -> Result<(String, i32), String> {
         use std::ptr;
-        let stream = unsafe { (self.api.create_stream)(self.recognizer) };
+        use std::sync::atomic::Ordering;
+        self.recognizer.primary_busy.store(true, Ordering::Release);
+        let _primary = GpuBusy(&self.recognizer.primary_busy);
+        let _lock = self
+            .recognizer
+            .decode_lock
+            .lock()
+            .map_err(|_| "GPU recognition is unavailable after an earlier failure.".to_string())?;
+        let handle = self.recognizer.handle;
+        let stream = unsafe { (self.api.create_stream)(handle) };
         if stream.is_null() {
             return Err("Cannot start GPU recognition.".into());
         }
         unsafe {
             (self.api.accept)(stream, 16_000, samples.as_ptr(), samples.len() as i32);
-            (self.api.decode)(self.recognizer, stream);
+            (self.api.decode)(handle, stream);
         }
         let result = unsafe { (self.api.get_result)(stream) };
         let text = if result.is_null() {
@@ -1635,10 +1729,6 @@ impl Drop for Engine {
                 (self.api.destroy_vad)(self.vad);
                 self.vad = ptr::null();
             }
-            if !self.recognizer.is_null() {
-                (self.api.destroy_offline)(self.recognizer);
-                self.recognizer = ptr::null();
-            }
         }
     }
 }
@@ -1658,6 +1748,7 @@ const QWEN_MAX_NEW_TOKENS: u32 = 1024;
 
 pub struct Stream<'a> {
     engine: &'a mut Engine,
+    preview: Option<crate::parakeet_preview::Preview>,
     pending: Vec<f32>,
     ledger: std::collections::BTreeMap<u64, crate::asr::Segment>,
     original_text: Option<String>,
@@ -1675,6 +1766,31 @@ pub struct Stream<'a> {
 }
 
 impl Stream<'_> {
+    pub(crate) fn allow_preview(&mut self, allowed: bool) {
+        if allowed
+            && self.preview.is_none()
+            && crate::parakeet_preview::supported(&self.engine.model_id)
+        {
+            let recognizer = self.engine.recognizer.clone();
+            let qwen = self.engine.model_id == QWEN_FP16_CUDA_ID;
+            let origin = self.vad_samples + self.pending.len() as u64;
+            self.preview = crate::parakeet_preview::Preview::start(origin, move |audio| {
+                recognizer.preview(audio, qwen)
+            });
+        }
+        if let Some(preview) = &mut self.preview {
+            preview.allow(allowed);
+        }
+    }
+
+    pub(crate) fn preview_text(&mut self) -> String {
+        let committed = (f64::from(self.committed_seconds().unwrap_or(0.0)) * 16_000.0).round() as u64;
+        let speaking = unsafe { (self.engine.api.vad_detected)(self.engine.vad) } != 0;
+        self.preview
+            .as_mut()
+            .map_or_else(String::new, |preview| preview.poll(committed, speaking).to_owned())
+    }
+
     /// See `sherpa::Stream::assist_quiet_speech`.
     pub(crate) fn assist_quiet_speech(&mut self) {
         if self.vad_samples != 0 { return; }
@@ -1695,8 +1811,11 @@ impl Stream<'_> {
         if sample_rate == 0 || sample_rate > 384_000 {
             return Err("Invalid input sample rate.".into());
         }
-        self.pending
-            .extend(crate::sherpa::resample(samples, sample_rate, 16_000));
+        let samples = crate::sherpa::resample(samples, sample_rate, 16_000);
+        if let Some(preview) = &mut self.preview {
+            preview.push(&samples);
+        }
+        self.pending.extend(samples);
         self.drain_vad(false)
     }
 

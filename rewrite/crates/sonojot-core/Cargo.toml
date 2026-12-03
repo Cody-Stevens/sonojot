@@ -1,0 +1,16 @@
+[package]
+name = "sonojot-core"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Shared local dictation cleanup and punctuation decoding"
+
+[dependencies]
+regex = "=1.13.1"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.151"
+sha2 = "=0.10.9"
+# Local tokenizer JSON only: no hub/HTTP, progress UI, or C++ trainer.
+tokenizers = { version = "=0.22.2", default-features = false, features = ["fancy-regex"] }
+# Match the desktop lockfile and enabled features.
+zip = { version = "=9.8.1", default-features = false, features = ["deflate"] }

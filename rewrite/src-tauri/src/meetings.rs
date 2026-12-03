@@ -275,6 +275,12 @@ mod clean {
             let settings = self.store.load_settings()?;
             let (vocabulary, confirmed) = self.store.cleanup_vocabulary()?;
             let pieces = self.recognizer_pieces(id);
+            // The meeting's speech model decides which punctuation model runs.
+            crate::punctuation::set_speech_model(if settings.meeting_asr_model.is_empty() {
+                &settings.asr_model
+            } else {
+                &settings.meeting_asr_model
+            });
             // A punctuation package with a casing label reads the pieces itself.
             let casing = settings.sonojot_punctuation
                 && crate::punctuation::casing_package_selected(&self.store.models_dir());

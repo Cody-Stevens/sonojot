@@ -43,10 +43,12 @@ test("each one-sided source warns about the missing side", () => {
 });
 
 test("only a missing permission is fixable", () => {
-  assert.deepEqual(
-    statuses.map(systemAudioFixable),
-    [false, true, true, false],
-  );
+  assert.deepEqual(statuses.map(systemAudioFixable), [
+    false,
+    true,
+    true,
+    false,
+  ]);
 });
 
 test("both sides with working system audio start without a dialog", () => {
@@ -62,7 +64,10 @@ test("every start that would miss the other people needs an explicit choice", ()
       assert.equal(prompt.cancelLabel, "Cancel");
       // A missing other side is always named; a system-only source names your voice.
       if (source !== "system" || status === "unsupported")
-        assert.ok(prompt.detail.includes(copy.microphone), `${source}/${status}`);
+        assert.ok(
+          prompt.detail.includes(copy.microphone),
+          `${source}/${status}`,
+        );
     }
 });
 
@@ -84,7 +89,10 @@ test("microphone only offers both sides, or the fix when permission is missing",
     assert.equal(prompt?.alternativeLabel, "Record microphone only");
     assert.equal(prompt?.alternative, "start");
   }
-  const unsupported = meetingStartPrompt(acknowledged("microphone"), "unsupported");
+  const unsupported = meetingStartPrompt(
+    acknowledged("microphone"),
+    "unsupported",
+  );
   assert.equal(unsupported?.label, "Record microphone only");
   assert.equal(unsupported?.alternativeLabel, undefined);
   assert.ok(unsupported?.detail.includes(copy.systemUnsupported));
@@ -112,8 +120,14 @@ test("system only without permission can record the microphone until it is allow
   assert.equal(prompt?.detail, copy.systemOnlyBlocked);
   assert.equal(prompt?.primary, "fix");
   assert.equal(prompt?.alternative, "both");
-  assert.equal(meetingStartPrompt(acknowledged("system"), "ready")?.alternativeLabel, "Record system audio only");
-  assert.equal(meetingStartPrompt(acknowledged("system"), "unsupported")?.primary, "microphone");
+  assert.equal(
+    meetingStartPrompt(acknowledged("system"), "ready")?.alternativeLabel,
+    "Record system audio only",
+  );
+  assert.equal(
+    meetingStartPrompt(acknowledged("system"), "unsupported")?.primary,
+    "microphone",
+  );
 });
 
 test("first meeting combines consent and any source warning in one prompt", () => {
@@ -307,7 +321,8 @@ test("a dismissed page or intervening capture invalidates a pending start", asyn
 });
 
 test("the screen tab never holds a both-sides quick start", () => {
-  for (const status of statuses) assert.equal(tabMeetingWarning("both", status), null);
+  for (const status of statuses)
+    assert.equal(tabMeetingWarning("both", status), null);
 });
 
 test("the screen tab offers the fix instead of an option that cannot work", () => {
@@ -352,7 +367,10 @@ test("permission states are distinct and only fixable ones offer an action", () 
     states.map((state) => state.action),
     [null, "Allow system audio", "Open System Settings", null],
   );
-  assert.match(systemAudioState("ready", "windows").detail, /needs no permission/);
+  assert.match(
+    systemAudioState("ready", "windows").detail,
+    /needs no permission/,
+  );
 });
 
 test("Linux names its own requirement and never mentions macOS or Windows", () => {
@@ -366,8 +384,11 @@ test("Linux names its own requirement and never mentions macOS or Windows", () =
   ].filter((text): text is string => Boolean(text));
   for (const text of texts) assert.doesNotMatch(text, /macOS|Windows/);
   assert.ok(
-    meetingStartPrompt(acknowledged("microphone"), "unsupported", "linux")
-      ?.detail.includes(copy.systemUnsupportedLinux),
+    meetingStartPrompt(
+      acknowledged("microphone"),
+      "unsupported",
+      "linux",
+    )?.detail.includes(copy.systemUnsupportedLinux),
   );
   assert.equal(
     tabMeetingWarning("system", "unsupported", "linux")?.text,
@@ -382,7 +403,10 @@ test("Linux names its own requirement and never mentions macOS or Windows", () =
     "Meetings record the other people on your calls.",
   );
   // A Mac before 14.2 keeps its version requirement.
-  assert.equal(recordingSystemNotice("unsupported", "macos")?.text, copy.recordingUnsupported);
+  assert.equal(
+    recordingSystemNotice("unsupported", "macos")?.text,
+    copy.recordingUnsupported,
+  );
 });
 
 test("legacy snapshots default to an unsupported, never ready, system audio status", () => {

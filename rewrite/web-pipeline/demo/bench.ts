@@ -10,7 +10,9 @@ function create(device: "auto" | "webgpu" | "wasm"): Transcriber {
   // ?models=hf downloads from the pinned Hugging Face commits instead of the local folder.
   const hosted = new URLSearchParams(location.search).get("models") === "hf";
   const wasmPaths = import.meta.env.VITE_WASM_PATHS as WasmPaths | undefined; // see vite.config.ts
-  return createTranscriber({ modelUrl: hosted ? undefined : "/model-files/{model}/{name}", device, wasmPaths });
+  // ?speech=micro runs SonoJot Micro instead of SonoJot Parakeet.
+  const speechModel = new URLSearchParams(location.search).get("speech") === "micro" ? "micro" : "parakeet";
+  return createTranscriber({ modelUrl: hosted ? undefined : "/model-files/{model}/{name}", device, wasmPaths, speechModel });
 }
 
 async function load(device: "auto" | "webgpu" | "wasm") {

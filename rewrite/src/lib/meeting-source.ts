@@ -38,11 +38,7 @@ export type MeetingStartChoice = boolean | "alternative";
  * audio fix and starts nothing.
  */
 export type MeetingStartAction =
-  | "start"
-  | "both"
-  | "microphone"
-  | "system"
-  | "fix";
+  "start" | "both" | "microphone" | "system" | "fix";
 
 export interface MeetingStartPrompt {
   title: string;
@@ -149,8 +145,7 @@ export function meetingStartPrompt(
 }
 
 export type MeetingStartPlan =
-  | { action: "start"; source: MeetingSource }
-  | { action: "fix" };
+  { action: "start"; source: MeetingSource } | { action: "fix" };
 
 /** No save on dismissal; a failed save must never fall through to capture. */
 export async function prepareMeetingStart(

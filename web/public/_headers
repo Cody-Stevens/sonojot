@@ -22,6 +22,9 @@
 /brand/*
   Cache-Control: public, max-age=604800
 
+/audio/*
+  Cache-Control: public, max-age=604800
+
 # Unversioned page furniture: a day spares repeat visits and link-preview
 # crawlers without pinning an old image for long.
 /og.jpg

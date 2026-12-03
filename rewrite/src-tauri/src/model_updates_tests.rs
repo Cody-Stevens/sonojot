@@ -357,13 +357,13 @@ fn run_cleanup(root: &Path, from: &[Package], probe_error: Option<&'static str>,
 #[test]
 fn cleanup_updates_by_itself_and_only_from_published_older_packages() {
     let to = Package::offered();
-    assert_eq!(to, Package::P4);
-    let installed = [Package::V3, Package::V4];
+    assert_eq!(to, Package::FormatHead);
+    let installed = [Package::P4, Package::V3, Package::V4];
     let plan = cleanup_plan_with(&|package| installed.contains(&package)).unwrap();
     match &plan {
         Plan::Cleanup { to: target, from } => {
-            assert_eq!(*target, Package::P4);
-            assert_eq!(from, &[Package::V3], "the local test package is left alone");
+            assert_eq!(*target, Package::FormatHead);
+            assert_eq!(from, &[Package::P4, Package::V3], "the local test package is left alone");
         }
         _ => unreachable!(),
     }
@@ -384,7 +384,7 @@ fn cleanup_swap_removes_the_old_package_only_after_the_new_one_loads() {
     assert_eq!(pauses, 2, "removal waited for idle");
     assert!(!old.exists(), "old version removed");
     assert!(local.exists(), "local test package untouched");
-    assert!(Package::P4.path(&root).is_dir());
+    assert!(Package::FormatHead.path(&root).is_dir());
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -396,7 +396,7 @@ fn cleanup_that_cannot_load_is_removed_and_the_old_package_stays() {
     let (result, _) = run_cleanup(&root, &[Package::V3], Some("Load"), 0);
     assert!(matches!(result, Err(Failure::Rejected(_))));
     assert!(old.exists());
-    assert!(!Package::P4.path(&root).exists());
+    assert!(!Package::FormatHead.path(&root).exists());
     let _ = fs::remove_dir_all(&root);
 }
 

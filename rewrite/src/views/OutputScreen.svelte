@@ -113,7 +113,8 @@
     />
   </SettingRow>
   {#if !app.snapshot.capabilities.autoPaste}<p class="field-help row-note">
-      Automatic paste is unavailable in this environment.
+      {app.snapshot.capabilities.pasteHelp ??
+        "Automatic paste is unavailable in this environment."}
     </p>{/if}
   {#if app.native && app.snapshot.capabilities.platform === "macos"}<MacPasteAccess
       variant="settings"
@@ -123,8 +124,7 @@
       label="Ring at the text cursor"
       checked={settings.cursorIndicator}
       disabled={!app.native || app.busy("settings")}
-      onchange={(cursorIndicator) =>
-        void app.saveSettings({ cursorIndicator })}
+      onchange={(cursorIndicator) => void app.saveSettings({ cursorIndicator })}
     />
   </SettingRow>
   <SettingRow

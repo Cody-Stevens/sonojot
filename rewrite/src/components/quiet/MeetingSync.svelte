@@ -30,7 +30,9 @@
   </p>
   {#if status}
     {#if status.audioAvailable && !hasAudio}<div class="sync-row">
-        <span data-text-surface="flat">The recording isn’t on this computer yet.</span>
+        <span data-text-surface="flat"
+          >The recording isn’t on this computer yet.</span
+        >
         <button
           class="button small"
           disabled={disabled || busy}
@@ -59,8 +61,7 @@
           : status.audioOverride
             ? "on"
             : "off"}
-        onchange={(next) =>
-          upload(next === "default" ? null : next === "on")}
+        onchange={(next) => upload(next === "default" ? null : next === "on")}
       />
     </div>
     {#if status.conflicts.length}

@@ -17,7 +17,9 @@
 </script>
 
 <div class="search-bar" class:disabled>
-  <span class="search-icon" aria-hidden="true"><Icon name="search" size={16} /></span>
+  <span class="search-icon" aria-hidden="true"
+    ><Icon name="search" size={16} /></span
+  >
   <input
     bind:this={inputEl}
     type="search"

@@ -47,7 +47,9 @@
 
 <MeetingSyncNotice />
 {#if sync.error && sync.status?.signedIn}<p role="alert">{sync.error}</p>{/if}
-{#each conflicts as conflict}<div class="stock paper-card ui-card sync-conflict">
+{#each conflicts as conflict}<div
+    class="stock paper-card ui-card sync-conflict"
+  >
     <p>
       Edited on two devices: {conflict.heard}. Your version: {conflict.written}
     </p>

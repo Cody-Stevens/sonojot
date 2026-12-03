@@ -84,16 +84,22 @@ pub struct Window {
 }
 
 impl Window {
-    /// Terminals paste with Shift+Insert. Omarchy tags them `terminal`; other
-    /// setups fall back to well-known terminal classes.
-    pub fn is_terminal(&self) -> bool {
-        const CLASSES: &[&str] = &[
-            "alacritty", "kitty", "foot", "footclient", "com.mitchellh.ghostty",
-            "org.wezfurlong.wezterm", "org.gnome.console", "org.gnome.terminal",
-            "konsole", "xterm", "st", "urxvt", "tilix", "terminator", "warp",
-        ];
-        self.tags.iter().any(|tag| tag.trim_end_matches('*') == "terminal")
-            || CLASSES.contains(&self.class.to_ascii_lowercase().as_str())
+    /// The keys that paste the clipboard here, from the window class and
+    /// the compositor's tags. A window tagged `terminal` is a terminal
+    /// whatever its class (Omarchy opens its terminals under ids such as
+    /// `org.omarchy.agent`), so it never receives Ctrl+V. It gets
+    /// Ctrl+Shift+V, the chord Omarchy's own universal paste sends to tagged
+    /// terminals, unless its class is one listed as having no clipboard
+    /// paste key. Caps Lock cannot change the chord here: `sendshortcut`
+    /// sends exactly the modifiers it names.
+    pub fn paste_keys(&self) -> crate::linux_desktop::PasteKeys {
+        use crate::linux_desktop::{listed_clipboard_only, paste_keys_for_class, PasteKeys};
+        let tagged = self.tags.iter().any(|tag| tag.trim_end_matches('*') == "terminal");
+        match paste_keys_for_class(&self.class) {
+            PasteKeys::CtrlShiftV => PasteKeys::CtrlShiftV,
+            _ if tagged && !listed_clipboard_only(&self.class) => PasteKeys::CtrlShiftV,
+            keys => keys,
+        }
     }
 }
 
@@ -125,12 +131,20 @@ pub fn focus(address: &str) -> bool {
 
 /// Send the paste chord to the focused window, the way Omarchy's universal
 /// paste does: an explicit key-down and key-up, so the synthetic key state
-/// cannot stick. Ctrl+V, or Shift+Insert in terminals.
-pub fn send_paste(target: &Window) -> bool {
-    let (mods, key) = if target.is_terminal() { ("SHIFT", "Insert") } else { ("CTRL", "V") };
+/// cannot stick. Ctrl+V, or Ctrl+Shift+V in terminals; nothing when no chord
+/// pastes the clipboard there. Hyprland sends the key with exactly these
+/// modifiers and no latched or locked ones (`sendKeyboardMods(mods, 0, 0, 0)`
+/// in its `pass` action), so Caps Lock or a sticky Alt cannot change the chord.
+pub fn send_paste(address: &str, keys: crate::linux_desktop::PasteKeys) -> bool {
+    use crate::linux_desktop::PasteKeys;
+    let (mods, key) = match keys {
+        PasteKeys::CtrlV => ("CTRL", "V"),
+        PasteKeys::CtrlShiftV => ("CTRL SHIFT", "V"),
+        PasteKeys::ClipboardOnly => return false,
+    };
     if !lua() {
-        return address_ok(&target.address)
-            && request(&format!("dispatch sendshortcut {mods},{key},address:{}", target.address))
+        return address_ok(address)
+            && request(&format!("dispatch sendshortcut {mods},{key},address:{address}"))
                 .is_ok_and(|reply| reply.trim() == "ok");
     }
     let state = |state: &str| {
@@ -307,6 +321,8 @@ struct Client {
     pid: i64,
     title: String,
     at: [i32; 2],
+    #[serde(default)]
+    size: [i32; 2],
 }
 
 fn own_client(title: &str) -> Option<Client> {
@@ -440,22 +456,45 @@ pub fn window_position(title: &str) -> Option<(i32, i32)> {
     own_client(title).map(|client| (client.at[0], client.at[1]))
 }
 
+/// Position and size of one of SonoJot's windows in layout pixels: (x, y, w, h).
+pub fn window_geometry(title: &str) -> Option<(i32, i32, i32, i32)> {
+    own_client(title).map(|client| (client.at[0], client.at[1], client.size[0], client.size[1]))
+}
+
 /// Move one of SonoJot's own windows, found by title, to a layout position.
 /// A window shown a moment ago may not be mapped yet; the latest requested
 /// position is then applied from a helper thread once it appears (up to 1 s).
 pub fn move_window(title: &str, x: i32, y: i32) -> Result<(), String> {
+    place_window_inner(title, x, y, None)
+}
+
+/// Resize and move one of SonoJot's own windows, found by title, in layout pixels.
+pub fn place_window(title: &str, x: i32, y: i32, width: i32, height: i32) -> Result<(), String> {
+    place_window_inner(title, x, y, Some((width, height)))
+}
+
+fn place_window_inner(
+    title: &str,
+    x: i32,
+    y: i32,
+    size: Option<(i32, i32)>,
+) -> Result<(), String> {
     use std::collections::HashMap;
     use std::sync::Mutex;
-    static PENDING: Mutex<Option<HashMap<String, (i32, i32)>>> = Mutex::new(None);
+    type PendingPlacement = (i32, i32, Option<(i32, i32)>);
+    static PENDING: Mutex<Option<HashMap<String, PendingPlacement>>> = Mutex::new(None);
     if let Some(address) = own_window(title) {
         if let Ok(mut pending) = PENDING.lock() {
             pending.get_or_insert_with(HashMap::new).remove(title);
         }
-        return move_address(&address, title, x, y);
+        return place_address(&address, title, x, y, size);
     }
     let first = {
         let mut pending = PENDING.lock().map_err(|_| "Window moves are unavailable.")?;
-        pending.get_or_insert_with(HashMap::new).insert(title.to_owned(), (x, y)).is_none()
+        pending
+            .get_or_insert_with(HashMap::new)
+            .insert(title.to_owned(), (x, y, size))
+            .is_none()
     };
     if first {
         let title = title.to_owned();
@@ -468,8 +507,8 @@ pub fn move_window(title: &str, x: i32, y: i32) -> Result<(), String> {
                         .lock()
                         .ok()
                         .and_then(|mut pending| pending.get_or_insert_with(HashMap::new).remove(&title));
-                    if let Some((x, y)) = target {
-                        let _ = move_address(&address, &title, x, y);
+                    if let Some((x, y, size)) = target {
+                        let _ = place_address(&address, &title, x, y, size);
                     }
                     return;
                 }
@@ -482,18 +521,34 @@ pub fn move_window(title: &str, x: i32, y: i32) -> Result<(), String> {
     Ok(())
 }
 
-/// Move a window. The screen tab's moves are checked: Hyprland 0.56 can get
-/// that pinned window into a state where it answers "ok" to every move and
-/// leaves the window where it is, so the tab stops dropping below the bar and
-/// stops following a drag. Unpinning and pinning it again clears that, so a
-/// move that did not land is retried that way. Other windows (the cursor ring
-/// follows the pointer and may be clamped at an edge) are not checked.
-fn move_address(address: &str, title: &str, x: i32, y: i32) -> Result<(), String> {
+/// Resize (when given) and move a window. The screen tab's moves are checked:
+/// Hyprland 0.56 can get that pinned window into a state where it answers "ok"
+/// to every move and leaves the window where it is, so the tab stops dropping
+/// below the bar and stops following a drag. Unpinning and pinning it again
+/// clears that, so a placement that did not land is retried that way. Other
+/// windows (the cursor ring follows the pointer and may be clamped at an edge)
+/// are not checked.
+fn place_address(
+    address: &str,
+    title: &str,
+    x: i32,
+    y: i32,
+    size: Option<(i32, i32)>,
+) -> Result<(), String> {
+    if let Some((w, h)) = size {
+        dispatch_resize(address, w, h)?;
+    }
     dispatch_move(address, x, y)?;
     if !lua() || title != "SonoJot screen tab" {
         return Ok(());
     }
-    let landed = |client: &Placed| (client.at[0] - x).abs() <= 1 && (client.at[1] - y).abs() <= 1;
+    let landed = |client: &Placed| {
+        let pos_ok = (client.at[0] - x).abs() <= 1 && (client.at[1] - y).abs() <= 1;
+        let size_ok = size.is_none_or(|(w, h)| {
+            (client.size[0] - w).abs() <= 1 && (client.size[1] - h).abs() <= 1
+        });
+        pos_ok && size_ok
+    };
     let Some(client) = placed(address) else { return Ok(()) };
     if landed(&client) {
         return Ok(());
@@ -505,10 +560,15 @@ fn move_address(address: &str, title: &str, x: i32, y: i32) -> Result<(), String
             request(&format!("dispatch hl.dsp.window.pin({{action=\"{action}\", window=\"address:{address}\"}})"))
         };
         let _ = pin("off");
+        let resized = size.map_or(Ok(()), |(w, h)| dispatch_resize(address, w, h));
         let moved = dispatch_move(address, x, y);
         let _ = pin("on");
+        resized?;
         moved?;
     } else {
+        if let Some((w, h)) = size {
+            dispatch_resize(address, w, h)?;
+        }
         dispatch_move(address, x, y)?;
     }
     let fixed = placed(address).is_some_and(|client| landed(&client));
@@ -528,12 +588,28 @@ struct Placed {
     address: String,
     at: [i32; 2],
     #[serde(default)]
+    size: [i32; 2],
+    #[serde(default)]
     pinned: bool,
 }
 
 fn placed(address: &str) -> Option<Placed> {
     let clients: Vec<Placed> = serde_json::from_str(&request("j/clients").ok()?).ok()?;
     clients.into_iter().find(|client| client.address == address)
+}
+
+fn dispatch_resize(address: &str, width: i32, height: i32) -> Result<(), String> {
+    let command = if lua() {
+        format!(
+            "dispatch hl.dsp.window.resize({{x={width}, y={height}, relative=false, window=\"address:{address}\"}})"
+        )
+    } else {
+        format!("dispatch resizewindowpixel exact {width} {height},address:{address}")
+    };
+    match request(&command)?.trim() {
+        "ok" => Ok(()),
+        reply => Err(format!("Hyprland could not resize the window: {reply}")),
+    }
 }
 
 fn dispatch_move(address: &str, x: i32, y: i32) -> Result<(), String> {
@@ -588,6 +664,19 @@ fn parse_hotkey(hotkey: &str) -> Result<Keys, String> {
     }
     let key = key.ok_or_else(|| format!("The shortcut needs a main key: {hotkey}"))?;
     Ok(Keys { mods, key })
+}
+
+/// The shortcut in the XDG shortcuts notation the GlobalShortcuts portal
+/// takes as `preferred_trigger`, for example `CTRL+space` or `LOGO+SHIFT+d`.
+pub(crate) fn portal_trigger(hotkey: &str) -> Result<String, String> {
+    let keys = parse_hotkey(hotkey)?;
+    let mut parts: Vec<String> = keys
+        .mods
+        .iter()
+        .map(|m| if *m == "SUPER" { "LOGO".to_string() } else { (*m).to_string() })
+        .collect();
+    parts.push(keys.key);
+    Ok(parts.join("+"))
 }
 
 fn keysym(key: &str) -> Result<String, String> {
@@ -697,7 +786,7 @@ sonojot_overlay({ match = { class = "^SonoJot$", title = "^SonoJot doubtful word
   tag = "-default-opacity", float = true, pin = true, no_initial_focus = true,
   border_size = 0, no_shadow = true, no_blur = true, no_anim = true, no_dim = true })
 hl.window_rule({ match = { class = "^SonoJot$", title = "^SonoJot screen tab$" },
-  size = { 600, 104 }, move = { "(monitor_w-window_w)/2", "-200" } })
+  size = { 50, 26 }, move = { "(monitor_w-window_w)/2", "-200" } })
 hl.window_rule({ match = { class = "^SonoJot$", title = "^SonoJot cursor status$" }, size = { 48, 48 } })
 "#;
 
@@ -705,7 +794,7 @@ const CONF_RULES: &str = r#"
 windowrule = border_size 0, no_shadow on, no_blur on, match:class ^SonoJot$
 windowrule = float on, pin on, no_initial_focus on, border_size 0, no_shadow on, no_blur on, no_anim on, no_dim on, opacity 1 1, match:class ^SonoJot$, match:title ^SonoJot (screen tab|cursor status)$
 windowrule = float on, pin on, no_initial_focus on, border_size 0, no_shadow on, no_blur on, no_anim on, no_dim on, match:class ^SonoJot$, match:title ^SonoJot doubtful words$
-windowrule = size 600 104, move ((monitor_w-window_w)/2) -200, match:class ^SonoJot$, match:title ^SonoJot screen tab$
+windowrule = size 50 26, move ((monitor_w-window_w)/2) -200, match:class ^SonoJot$, match:title ^SonoJot screen tab$
 windowrule = size 48 48, match:class ^SonoJot$, match:title ^SonoJot cursor status$
 "#;
 
@@ -960,8 +1049,23 @@ mod tests {
             class: class.into(),
             tags: tags.iter().map(|tag| tag.to_string()).collect(),
         };
-        assert!(window("Alacritty", &[]).is_terminal());
-        assert!(window("custom", &["terminal*"]).is_terminal());
-        assert!(!window("chromium", &["chromium-based-browser*"]).is_terminal());
+        use crate::linux_desktop::PasteKeys;
+        assert_eq!(window("Alacritty", &[]).paste_keys(), PasteKeys::CtrlShiftV);
+        assert_eq!(window("xfce4-terminal", &[]).paste_keys(), PasteKeys::CtrlShiftV);
+        assert_eq!(window("org.wezfurlong.wezterm", &["terminal*"]).paste_keys(), PasteKeys::CtrlShiftV);
+        assert_eq!(window("chromium", &["chromium-based-browser*"]).paste_keys(), PasteKeys::CtrlV);
+        // A tagged terminal never receives Ctrl+V.
+        // Tagged by the compositor: Omarchy's terminals under their own ids.
+        assert_eq!(window("custom", &["terminal*"]).paste_keys(), PasteKeys::CtrlShiftV);
+        assert_eq!(window("org.omarchy.agent", &["terminal*", "transparent-window*"]).paste_keys(), PasteKeys::CtrlShiftV);
+        assert_eq!(window("org.omarchy.terminal", &["terminal*"]).paste_keys(), PasteKeys::CtrlShiftV);
+        // The same ids untagged are unknown: a terminal-like name gets the clipboard, others Ctrl+V.
+        assert_eq!(window("org.omarchy.terminal", &[]).paste_keys(), PasteKeys::ClipboardOnly);
+        assert_eq!(window("XTerm", &["terminal*"]).paste_keys(), PasteKeys::ClipboardOnly);
+        assert_eq!(window("URxvt", &["terminal*"]).paste_keys(), PasteKeys::ClipboardOnly);
+        // st matches Ctrl+Shift+V only without Caps Lock, and sendshortcut sends no lock state.
+        assert_eq!(window("st-256color", &["terminal*"]).paste_keys(), PasteKeys::CtrlShiftV);
+        assert_eq!(window("st-256color", &[]).paste_keys(), PasteKeys::ClipboardOnly);
+        assert_eq!(window("Wave", &[]).paste_keys(), PasteKeys::ClipboardOnly);
     }
 }

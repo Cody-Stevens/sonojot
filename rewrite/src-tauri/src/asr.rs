@@ -825,6 +825,9 @@ impl Stream<'_> {
         match self {
             Stream::Remote(stream) => stream.allow_preview(allowed),
             Stream::Sherpa(stream) => stream.allow_preview(allowed),
+            Stream::Gpu(stream) => stream.allow_preview(allowed),
+            #[cfg(target_os = "macos")]
+            Stream::Metal(stream) => stream.allow_preview(allowed),
             _ => {}
         }
     }
@@ -833,6 +836,9 @@ impl Stream<'_> {
         match self {
             Stream::Remote(stream) => stream.preview_text().to_owned(),
             Stream::Sherpa(stream) => stream.preview_text(),
+            Stream::Gpu(stream) => stream.preview_text(),
+            #[cfg(target_os = "macos")]
+            Stream::Metal(stream) => stream.preview_text(),
             _ => String::new(),
         }
     }
@@ -923,14 +929,13 @@ impl Stream<'_> {
     /// End of the newest recognized segment on the stream's own audio
     /// timeline (seconds of input from the first sample). Text from `update`
     /// covers audio up to here; a live preview shows only what comes after.
-    /// Metal reports none; its models do not use the Parakeet preview.
     pub(crate) fn committed_seconds(&self) -> Option<f32> {
         match self {
             Stream::Remote(stream) => stream.committed_seconds(),
             Stream::Sherpa(stream) => stream.committed_seconds(),
             Stream::Gpu(stream) => stream.committed_seconds(),
             #[cfg(target_os = "macos")]
-            Stream::Metal(_) => None,
+            Stream::Metal(stream) => stream.committed_seconds(),
             Stream::Moonshine(stream) => ledger_end(&stream.ledger),
         }
     }

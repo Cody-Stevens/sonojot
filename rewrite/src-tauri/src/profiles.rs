@@ -46,6 +46,15 @@ const PARAKEET_FT2: &str = crate::optional_asr::PARAKEET_FT2_ID;
 /// Recommendations only apply when a profile is applied (first run or a preset);
 /// saved choices never change.
 const FT2_REASON: &str = "SonoJot Parakeet is tuned by SonoJot for English dictation and meetings. It is smaller and faster than Qwen and finishes moments after you stop speaking.";
+/// SonoJot's own v1 models (owner decision, December 1, 2026): on English
+/// systems Balanced recommends SonoJot Desktop Live on every supported
+/// computer and Light recommends SonoJot Micro. Third-party models stay one
+/// tap away under More models; Accurate keeps Qwen until SonoJot Ultra's CUDA
+/// runtime lands. Desktop Live runs on the Granite CTC runtime (`granite_ctc`).
+const SONOJOT_DESKTOP: &str = crate::sonojot_models::DESKTOP_EN_V1;
+const SONOJOT_MICRO: &str = crate::sonojot_models::MICRO_EN_V1;
+const SONOJOT_REASON: &str = "SonoJot Desktop Live is SonoJot's own English model. Punctuation, capitals and written numbers come with it, so there is no separate punctuation download.";
+const SONOJOT_MICRO_REASON: &str = "SonoJot Micro is SonoJot's smallest English model and brings its own punctuation.";
 const MOONSHINE_SMALL: &str = "moonshine-small";
 const WHISPER_SMALL_METAL: &str = "whisper-small-metal";
 const QWEN_NOTES: &str = "qwen3-4b-instruct-2507";
@@ -125,6 +134,18 @@ fn ft2_default(hardware: &HardwareProfile) -> bool {
     ft2_offered(hardware) && english(hardware)
 }
 
+/// SonoJot's own models lead on English systems wherever SonoJot runs ONNX
+/// Runtime (Windows and Linux x64, Apple Silicon).
+fn sonojot_default(hardware: &HardwareProfile) -> bool {
+    let platform = match hardware.platform.as_str() {
+        "windows" | "linux" => true,
+        "macos" => hardware.apple_silicon,
+        _ => false,
+    };
+    platform && english(hardware)
+        && [SONOJOT_DESKTOP, SONOJOT_MICRO].iter().all(|id| crate::optional_asr::find(id).is_some_and(crate::optional_asr::obtainable))
+}
+
 /// November 2026 product-model tiers, constrained by the existing RAM guard.
 /// This is display policy; it does not restrict installation through the CLI.
 /// When SonoJot Parakeet is offered, the main choice is SonoJot Parakeet
@@ -161,6 +182,12 @@ fn speech_frontier_with(hardware: &HardwareProfile, ft2: bool, ft2_default: bool
         else if supported && hardware.total_ram_bytes.is_some_and(|ram| ram > 8 * GIB) { QWEN_CPU }
         else if supported { QWEN_SMALL_CPU } else { "" };
     let other_languages = if !other.is_empty() && fits(other) { other.into() } else { String::new() };
+    // On English systems the main choices are SonoJot's own models; every
+    // third-party model (including the multilingual one) is under More models.
+    if sonojot_default(hardware) {
+        candidates = [SONOJOT_DESKTOP, SONOJOT_MICRO].into_iter().filter(|id| fits(id)).collect();
+        if !recommended.is_empty() && !candidates.contains(&recommended.as_str()) { candidates.push(&recommended); }
+    }
     let dictation: Vec<String> = candidates.into_iter().map(String::from).collect();
     let mut meetings = dictation.clone();
     if cuda { meetings.push(crate::granite_model::GRANITE_ID.into()); }
@@ -235,6 +262,14 @@ fn recommend_with(hardware: &HardwareProfile, profile: SetupProfile, ft2_default
         reasons.push("Apple Silicon shares memory between speech and the rest of the app.".into());
         match profile {
             SetupProfile::Accurate => QWEN_Q8_METAL,
+            SetupProfile::Light if sonojot_default(hardware) => {
+                reasons.push(SONOJOT_MICRO_REASON.into());
+                SONOJOT_MICRO
+            }
+            SetupProfile::Balanced if sonojot_default(hardware) => {
+                reasons.push(SONOJOT_REASON.into());
+                SONOJOT_DESKTOP
+            }
             SetupProfile::Light => {
                 // Moonshine is unavailable on Mac; Whisper Small keeps the
                 // fast-start option with the lowest speech planning range.
@@ -251,7 +286,15 @@ fn recommend_with(hardware: &HardwareProfile, profile: SetupProfile, ft2_default
         let cuda_speech = hardware.platform == "windows" && hardware.cuda_ok
             && hardware.total_vram_bytes.is_some_and(|vram| vram >= CUDA_SPEECH_MIN_VRAM);
         let strong = strong_cpu(hardware);
-        if cuda_speech {
+        if sonojot_default(hardware) && profile != SetupProfile::Accurate {
+            if profile == SetupProfile::Light {
+                reasons.push(SONOJOT_MICRO_REASON.into());
+                SONOJOT_MICRO
+            } else {
+                reasons.push(SONOJOT_REASON.into());
+                SONOJOT_DESKTOP
+            }
+        } else if cuda_speech {
             if profile == SetupProfile::Light {
                 MOONSHINE_MEDIUM
             } else if ft2_default && profile == SetupProfile::Balanced {
@@ -351,10 +394,21 @@ fn memory_plan(selection: &Selection) -> Option<MemoryPlan> {
     Some(MemoryPlan {
         dictation: peak(&selection.asr_model)?
             .saturating_add(peak(&selection.cleanup_model)?)
-            .saturating_add(crate::punctuation_model::RAM_ESTIMATE_BYTES)
+            .saturating_add(punctuation_ram(&selection.asr_model))
             .saturating_add(overhead),
         notes: peak(&selection.notes_model)?.saturating_add(overhead),
     })
+}
+
+/// The warm punctuation helper. A SonoJot model loads only its own 6 MB head;
+/// a third-party model keeps the older packages' larger estimate, since an
+/// existing install may still use one of them.
+fn punctuation_ram(speech_model: &str) -> u64 {
+    if crate::sonojot_models::is_sonojot(speech_model) {
+        crate::punctuation_model::FORMAT_HEAD_RAM_ESTIMATE_BYTES
+    } else {
+        crate::punctuation_model::RAM_ESTIMATE_BYTES
+    }
 }
 
 fn exceeds_memory_budget(peak: u64, ram: u64) -> bool {
@@ -369,6 +423,7 @@ fn dictation_exceeds(selection: &Selection, ram: u64) -> bool {
 /// down within its family before leaving it.
 fn lighter_speech(id: &str, ft2_default: bool, mac: bool) -> Option<(&'static str, &'static str)> {
     match id {
+        SONOJOT_DESKTOP => Some((SONOJOT_MICRO, "SonoJot Micro replaces SonoJot Desktop Live")),
         // Moonshine does not run on a Mac; Whisper Small is its light model.
         PARAKEET | PARAKEET_FT2 if mac => Some((WHISPER_SMALL_METAL, "Whisper Small replaces Parakeet")),
         QWEN_CPU => Some((QWEN_SMALL_CPU, "Qwen 0.6B replaces Qwen 1.7B")),
@@ -560,15 +615,37 @@ mod profiles_tests {
             let mac = HardwareProfile { system_language: language.map(String::from), ..apple(16) };
             assert_eq!(recommend(&mac, SetupProfile::Balanced).asr_model, QWEN_Q4_METAL, "{language:?}");
         }
-        // With the weights published, an English NVIDIA PC and Mac get SonoJot Parakeet.
-        for hardware in [english(nvidia()), english(apple(16))] {
-            assert!(ft2_offered(&hardware), "{hardware:?}");
-            assert_eq!(recommend(&hardware, SetupProfile::Balanced).asr_model, PARAKEET_FT2, "{hardware:?}");
+        // English systems get SonoJot's own models (December 1, 2026): Desktop
+        // Live for Balanced, Micro for Light; Accurate keeps Qwen.
+        let linux = HardwareProfile { platform: "linux".into(), ..windows(16, Some(4), Some(8)) };
+        for hardware in [english(nvidia()), english(apple(16)), english(windows(16, Some(4), Some(8))), english(linux)] {
+            assert!(sonojot_default(&hardware), "{hardware:?}");
+            assert_eq!(recommend(&hardware, SetupProfile::Balanced).asr_model, SONOJOT_DESKTOP, "{hardware:?}");
+            assert_eq!(recommend(&hardware, SetupProfile::Light).asr_model, SONOJOT_MICRO, "{hardware:?}");
+            let accurate = recommend(&hardware, SetupProfile::Accurate).asr_model;
+            assert!(!crate::sonojot_models::is_sonojot(&accurate), "{hardware:?}");
         }
-        // With the weights published, an English CPU-only computer gets SonoJot Parakeet.
-        let english_cpu = english(windows(16, Some(4), Some(8)));
-        let expected = if ft2_offered(&english_cpu) { PARAKEET_FT2 } else { PARAKEET };
-        assert_eq!(recommend(&english_cpu, SetupProfile::Balanced).asr_model, expected);
+        assert!(!sonojot_default(&english(HardwareProfile { platform: "macos".into(), apple_silicon: false, ..windows(16, Some(4), Some(8)) })));
+    }
+
+    #[test]
+    fn english_main_choices_are_sonojot_models_and_third_party_models_are_under_more() {
+        for hardware in [english(nvidia()), english(apple(16)), english(windows(16, Some(4), Some(8)))] {
+            let frontier = speech_frontier(&hardware);
+            assert_eq!(frontier.dictation, [SONOJOT_DESKTOP, SONOJOT_MICRO], "{hardware:?}");
+            assert!(!frontier.other_languages.is_empty(), "the multilingual choice stays one tap away");
+        }
+        // Non-English systems keep today's frontier.
+        let german = HardwareProfile { system_language: Some("de".into()), ..nvidia() };
+        assert!(!speech_frontier(&german).dictation.iter().any(|id| crate::sonojot_models::is_sonojot(id)));
+    }
+
+    #[test]
+    fn sonojot_desktop_steps_down_to_micro_under_memory_pressure() {
+        let small = english(windows(2, Some(4), Some(8)));
+        let selection = recommend(&small, SetupProfile::Balanced);
+        assert_ne!(selection.asr_model, SONOJOT_DESKTOP);
+        assert!(selection.reasons.iter().any(|reason| reason.contains("SonoJot Micro replaces SonoJot Desktop Live")), "{:?}", selection.reasons);
     }
 
     fn apple(ram_gib: u64) -> HardwareProfile {

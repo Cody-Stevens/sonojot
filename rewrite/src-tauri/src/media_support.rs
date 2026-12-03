@@ -393,7 +393,10 @@ fn unpack(archive: &Path, staging: &Path, pin: &Package) -> Result<(), String> {
         let mut entry = package
             .by_index(index)
             .map_err(|e| format!("The media package could not be read: {e}"))?;
-        let Some(relative) = safe_member_name(entry.name()) else {
+        let entry_name = entry
+            .name()
+            .map_err(|e| format!("The media package could not be read: {e}"))?;
+        let Some(relative) = safe_member_name(&entry_name) else {
             return Err("The media package contains an unsafe path.".into());
         };
         if !member_within_package(&relative, pin.folder) {

@@ -92,7 +92,8 @@ export type ModelsTarget =
   | "punctuation"
   | "speakers"
   | "livePreview"
-  | "dictationAudio";
+  | "dictationAudio"
+  | "disk";
 export const GRANITE_SPEECH_MODEL = "granite-speech-4.1-2b-nar-q8";
 // These are the dictation/profile roles. Meeting speech is selected separately.
 export const modelRoles = [

@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "0123456789abcdef0123456789abcdef",
+  "createdAt": "2026-11-08T15:00:00Z",
+  "updatedAt": "2026-11-08T15:01:00Z",
+  "durationSeconds": 60.0,
+  "source": "iphone-mic",
+  "stems": ["mixed"],
+  "title": "Sunday meeting",
+  "titleUserEdited": true,
+  "transcriptionModel": "Parakeet v2",
+  "recognitionCompleteness": "incomplete",
+  "audioOutages": [{"source":"mic","startSeconds":30.0,"endSeconds":35.0,"reason":"interruption"}],
+  "segments": [
+    {"startSeconds":0.0,"endSeconds":30.0,"speaker":null,"raw":"hello everyone","text":"Hello everyone."},
+    {"startSeconds":35.0,"endSeconds":60.0,"speaker":null,"raw":"we are back","text":"We are back."}
+  ],
+  "speakers": [],
+  "notes": null,
+  "audio": {"codec":"aac","bytes":240000,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","durationSeconds":60.0},
+  "deleted": false,
+  "groupUpdatedAt": {"title":"2026-11-08T15:01:00Z","speakers":"2026-11-08T15:00:00Z","notes":"2026-11-08T15:00:00Z","text":"2026-11-08T15:01:00Z"}
+}

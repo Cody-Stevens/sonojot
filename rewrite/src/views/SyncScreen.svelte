@@ -192,7 +192,9 @@
                 e.preventDefault();
                 await runSync("recovery_use", { code: entered });
                 entered = "";
-                await reload();
+                // reload() starts new requests, which clear the error; a
+                // refused code must stay on screen.
+                if (!sync.error) await reload();
               }}
             >
               <label
@@ -363,7 +365,8 @@
                 disabled={sync.busy}
                 onclick={async () => {
                   const r = await runSync("recovery_show", { confirmed: true });
-                  if (r) recovery = z.object({ code: z.string() }).parse(r).code;
+                  if (r)
+                    recovery = z.object({ code: z.string() }).parse(r).code;
                 }}>Save recovery code</button
               >
             {/if}

@@ -98,6 +98,9 @@ fn default_cut(model_id: &str) -> Option<DictationCut> {
         let gpu = crate::llama_asr::find(model_id).is_some_and(|m| m.runtime.provider() != "cpu");
         return gpu.then_some(QWEN_GPU_CUT);
     }
+    if crate::sonojot_models::find(model_id).is_some_and(|model| model.runtime.in_this_build()) {
+        return Some(PARAKEET_CUT);
+    }
     (model_id.starts_with("parakeet-") && !model_id.ends_with("-cuda")).then_some(PARAKEET_CUT)
 }
 
@@ -414,6 +417,12 @@ mod tests {
         assert_eq!(default_cut("parakeet-tdt-0.6b-v2-sonojot-ft2"), Some(CUT));
         assert_eq!(default_cut("parakeet-tdt-0.6b-v2"), Some(CUT));
         assert_eq!(default_cut("parakeet-tdt-0.6b-v2-fp16-cuda"), None, "GPU Parakeet keeps 20 s sections");
+        assert_eq!(default_cut(crate::sonojot_models::MICRO_EN_V1), Some(CUT));
+        if crate::sonojot_models::Runtime::GraniteCtc.in_this_build() {
+            assert_eq!(default_cut(crate::sonojot_models::DESKTOP_EN_V1), Some(CUT));
+            assert_eq!(default_cut(crate::sonojot_models::MOBILE_EN_V1), Some(CUT));
+        }
+        assert_eq!(default_cut(crate::sonojot_models::ULTRA_EN_V1), None);
         let qwen = default_cut(crate::llama_asr::MODEL_ID).unwrap();
         assert_eq!((qwen.target, qwen.max), (40, 60));
         assert_eq!(default_cut(crate::llama_asr::METAL_Q8_MODEL_ID).map(|c| c.max), Some(60));

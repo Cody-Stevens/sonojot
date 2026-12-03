@@ -11,6 +11,7 @@
   import { app } from "../lib/app.svelte";
   import { ai } from "../lib/ai.svelte";
   import { library } from "../lib/model-library.svelte";
+  import { modelStorage } from "../lib/model-storage.svelte";
   import { profiles } from "../lib/setup-profiles.svelte";
   import { profileChanges } from "../lib/setup-profiles";
   import { speechChoice } from "../lib/speech-choice.svelte";
@@ -31,6 +32,8 @@
     otherRunScore,
     meetingPathScore,
   } from "../lib/speech-chart";
+  import { researchEntryForAppModel } from "../lib/research-benchmarks";
+  import { researchBenchmarks } from "../lib/research-benchmarks.svelte";
   import {
     checking,
     discoverable,
@@ -40,22 +43,24 @@
     formatBytes,
     GRANITE_SPEECH_MODEL,
     type ModelEntry,
+    type ModelsTarget,
   } from "../lib/model-library";
   import { openRouter } from "../lib/openrouter.svelte";
   import { call, chooseModelsFolder } from "../lib/api";
-  import {
-    LIVE_PREVIEW_MODEL,
-    LIVE_PREVIEW_SUMMARY,
-    PARAKEET_PREVIEW_MODEL,
-    previewBuiltIn,
-  } from "../lib/live-preview";
+  import { LIVE_PREVIEW_SUMMARY } from "../lib/live-preview";
   import {
     systemAudioState,
     systemAudioFixable,
     meetingSourceWarning,
   } from "../lib/meeting-source";
   import { fixSystemAudio, watchSystemAudio } from "../lib/system-audio.svelte";
-  let { meeting = false }: { meeting?: boolean } = $props();
+  let {
+    meeting = false,
+    onmanage,
+  }: {
+    meeting?: boolean;
+    onmanage?: (target: ModelsTarget) => void;
+  } = $props();
   let all = $state(false);
   let force = $state<ModelEntry | null>(null);
   let compare = $state(false);
@@ -125,22 +130,12 @@
     ),
   );
   const helper = $derived(
-    models.find(
-      (model) =>
-        model.id === (meeting ? "nemotron-3-diarization" : LIVE_PREVIEW_MODEL),
-    ),
+    meeting
+      ? models.find((model) => model.id === "nemotron-3-diarization")
+      : undefined,
   );
-  // SonoJot Parakeet drafts live text itself, so the switch needs no helper.
-  const builtInPreview = $derived(!meeting && previewBuiltIn(settings.asrModel));
-  const parakeetHere = $derived(
-    models.some(
-      (model) =>
-        model.id === PARAKEET_PREVIEW_MODEL &&
-        model.supported &&
-        !modelUnavailableReason(model),
-    ),
-  );
-  const locked = $derived(speechChoice.locked);
+  const locked = $derived(speechChoice.locked || !!modelStorage.pending);
+  const removeLocked = $derived(speechChoice.locked || modelStorage.locked);
   const changes = $derived(
     hardware
       ? profileChanges(
@@ -180,6 +175,7 @@
     const release = library.acquire();
     void profiles.check();
     void ai.refresh();
+    void researchBenchmarks.ensure();
     const stop = meeting ? watchSystemAudio() : () => {};
     return () => {
       release();
@@ -204,6 +200,17 @@
     )
       force = model;
     else void speechChoice.use(model, meeting ? "meeting" : "dictation");
+  }
+  function canRemove(model: ModelEntry): boolean {
+    if (
+      !installed(model) ||
+      !model.removable ||
+      checking(model) ||
+      installing(model)
+    )
+      return false;
+    if (modelStorage.pending === model.id) return true;
+    return !modelStorage.removal(model).blocked;
   }
   function status(model: ModelEntry): string {
     return checking(model)
@@ -241,17 +248,36 @@
 </script>
 
 {#snippet details(model: ModelEntry, meetingScore: boolean)}
+  {@const research = researchEntryForAppModel(
+    researchBenchmarks.data,
+    model.id,
+  )}
   <p>{speechDetail(model)}</p>
   <dl>
     <dt>Languages</dt>
     <dd>{languageText(model)}</dd>
     {#if meetingScore}<dt>Word errors</dt>
-      <dd>{errorsText(model, true)}</dd>{:else}{#each speechViews(mac) as view}{@const score =
+      <dd>
+        {errorsText(model, true)}
+      </dd>{:else if research}{#if research.fast5 != null}<dt>Fast-5</dt>
+        <dd>
+          {research.fast5.toFixed(2)} per 100 words (same-harness)
+        </dd>{/if}{#if research.oa7 != null}<dt>OpenASR-7</dt>
+        <dd>
+          {research.oa7.toFixed(2)} per 100 words
+        </dd>{/if}{#if research.edacc != null}<dt>Accented</dt>
+        <dd>
+          {research.edacc.toFixed(2)} per 100 words (EDACC)
+        </dd>{/if}{#if research.amiSdm != null}<dt>Meetings</dt>
+        <dd>
+          {research.amiSdm.toFixed(2)} per 100 words (AMI-SDM)
+        </dd>{/if}{:else}{#each speechViews(mac) as view}{@const score =
           viewScore(model.id, mac, view)}{@const other = otherRunScore(
           model.id,
           mac,
           view,
-        )}<dt>{viewName(view)}</dt>
+        )}
+        <dt>{viewName(view)}</dt>
         <dd>
           {score
             ? `${score.value} per 100 words (${viewTestShort(view, mac)})`
@@ -259,23 +285,28 @@
               ? `${other.value} per 100 words (12 TED talks, another run)`
               : "Not measured"}
         </dd>{/each}{/if}
-    {#if meetingPathScore(model.id, mac)}<dt>Meetings</dt>
+    {#if !research && meetingPathScore(model.id, mac)}<dt>Meetings</dt>
       <dd>
         {meetingPathScore(model.id, mac)?.value} per 100 words (AMI, NOTSOFAR, DiPCo,
         pooled)
       </dd>{/if}
-    <dt>Wait</dt>
-    <dd>
-      {waitText(model.id, mac) === "not measured"
-        ? "Not measured on this kind of computer"
-        : `${waitText(model.id, mac)} after you stop`}
-    </dd>
+    {#if research?.speed}<dt>Speed</dt>
+      <dd>{research.speed}</dd>{:else}<dt>Wait</dt>
+      <dd>
+        {waitText(model.id, mac) === "not measured"
+          ? "Not measured on this kind of computer"
+          : `${waitText(model.id, mac)} after you stop`}
+      </dd>{/if}
     <dt>Memory</dt>
     <dd>{memoryText(model)}</dd>
     <dt>Download</dt>
     <dd>{formatBytes(model.diskBytes)}</dd>
   </dl>
-  {#if speechSources(model.id, mac).length}<small
+  {#if research}<small
+      >Source: SonoJot Open ASR Research{research.src
+        ? ` · ${research.src}`
+        : ""}</small
+    >{:else if speechSources(model.id, mac).length}<small
       >Source: {speechSources(model.id, mac).join(" · ")}</small
     >{/if}
 {/snippet}
@@ -323,8 +354,7 @@
     aria-label="Speech models"
   >
     {#if meeting}
-      {@const same =
-        current === settings.asrModel && !settings.meetingAsrModel}
+      {@const same = current === settings.asrModel && !settings.meetingAsrModel}
       <div class="option-row model-card" class:chosen={same}>
         <button
           class="card-choose"
@@ -372,8 +402,18 @@
             ></span
           >{#if granite && !modelUnavailableReason(granite)}{@const meta =
               status(granite)}{#if meta}<span class="option-meta">{meta}</span
-              >{/if}{:else}<span class="option-meta">Unavailable</span>{/if}</button
-        >{#if granite}<InfoTip label="About Granite Speech 4.1"
+              >{/if}{:else}<span class="option-meta">Unavailable</span
+            >{/if}</button
+        >{#if granite && canRemove(granite)}<button
+            type="button"
+            class="text-action row-remove"
+            aria-label="Remove {granite.name}"
+            disabled={removeLocked}
+            onclick={() => void modelStorage.remove(granite)}
+            >{modelStorage.pending === granite.id
+              ? "Removing…"
+              : "Remove"}</button
+          >{/if}{#if granite}<InfoTip label="About Granite Speech 4.1"
             ><p>
               Measured on AMI meeting room recordings. Your own voice may still
               favor Qwen.
@@ -395,7 +435,8 @@
             ><span class="title-line"
               ><strong data-text-surface="emboss">Online · OpenRouter</strong
               ></span
-            ><small>{ai.data?.speechModel || "Audio leaves this computer."}</small
+            ><small
+              >{ai.data?.speechModel || "Audio leaves this computer."}</small
             ></span
           ><span class="option-meta" aria-hidden="true">›</span></button
         ><InfoTip label="About online speech"
@@ -439,6 +480,16 @@
               ></span
             >{#if meta}<span class="option-meta">{meta}</span>{/if}
           </button>
+          {#if canRemove(model)}<button
+              type="button"
+              class="text-action row-remove"
+              aria-label="Remove {model.name}"
+              disabled={removeLocked}
+              onclick={() => void modelStorage.remove(model)}
+              >{modelStorage.pending === model.id
+                ? "Removing…"
+                : "Remove"}</button
+            >{/if}
           <InfoTip label="About {model.name}"
             >{@render details(model, false)}</InfoTip
           >
@@ -453,8 +504,12 @@
         class="text-action"
         aria-expanded={all}
         onclick={() => (all = !all)}
-        >{all ? "Best here only" : "All models"}</button
-      >{#if current !== recommended && recommended}<button
+        >{all ? "Fewer models" : "More models"}</button
+      >{#if onmanage}<button
+          type="button"
+          class="text-action"
+          onclick={() => onmanage("disk")}>Manage on disk</button
+        >{/if}{#if current !== recommended && recommended}<button
           class="text-action back-recommended"
           disabled={locked}
           onclick={() => {
@@ -464,6 +519,10 @@
           >Back to {models.find((m) => m.id === recommended)?.name ??
             "recommended speech"}</button
         >{/if}
+    </div>{:else if onmanage}<div class="list-actions">
+      <button type="button" class="text-action" onclick={() => onmanage("disk")}
+        >Manage on disk</button
+      >
     </div>{/if}
   {#if download && (installing(download) || checking(download))}<p
       class="field-help"
@@ -494,24 +553,31 @@
       }}>Retry</button
     >{/if}
   <section class="stock paper-card ui-card row-card helper-card">
-    <SettingRow label={meeting ? "Speaker names" : "Live preview"} layout="action">
+    <SettingRow
+      label={meeting ? "Speaker names" : "Live preview"}
+      layout="action"
+    >
       {#snippet info()}
         <p>
           {meeting ? "Labels voices in the transcript." : LIVE_PREVIEW_SUMMARY}
         </p>
-        {#if builtInPreview}<p>
-            Uses SonoJot Parakeet, with no extra download.
+        {#if !meeting}<p>
+            Uses your speech model, with no extra download.
           </p>{:else if helper}<p>
             Uses {helper.name}, a {formatBytes(helper.diskBytes)} download.
           </p>{/if}
       {/snippet}
-      {#if builtInPreview || (helper && installed(helper))}<Toggle
+      {#if !meeting || (helper && installed(helper))}<Toggle
           label={meeting ? "Speaker names" : "Live preview"}
-          checked={meeting ? settings.meetingSpeakerLabels : settings.livePreview}
+          checked={meeting
+            ? settings.meetingSpeakerLabels
+            : settings.livePreview}
           disabled={locked}
           onchange={(value) =>
             app.saveSettings(
-              meeting ? { meetingSpeakerLabels: value } : { livePreview: value },
+              meeting
+                ? { meetingSpeakerLabels: value }
+                : { livePreview: value },
             )}
         />{:else if helper && !modelUnavailableReason(helper)}<button
           class="button small"
@@ -520,8 +586,6 @@
           >{checking(helper)
             ? "Checking…"
             : `Install · ${formatBytes(helper.diskBytes)}`}</button
-        >{:else if !meeting && parakeetHere}<small class="field-help"
-          >Choose SonoJot Parakeet to use it</small
         >{:else}<small class="field-help">Not available on this computer</small
         >{/if}
     </SettingRow>
@@ -617,6 +681,23 @@
   }
   .list-actions .text-action {
     font-size: 14px;
+  }
+  .row-remove {
+    flex: none;
+    font-size: 13px;
+    line-height: 1.3;
+    color: var(--soft-ink);
+    white-space: nowrap;
+    padding: 4px;
+    border-radius: 5px;
+  }
+  .row-remove:hover:not(:disabled) {
+    color: var(--danger);
+  }
+  .row-remove:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+    color: var(--danger);
   }
   .permission {
     font-size: 14px;

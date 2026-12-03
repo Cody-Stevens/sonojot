@@ -84,7 +84,9 @@ async function checkInk(page, locator, dark, label, testInfo, scroll = true) {
   return result;
 }
 
-test("theme toggle repaints ink without a scroll or reload", async ({ page }, testInfo) => {
+test("theme toggle repaints ink without a scroll or reload", async ({
+  page,
+}, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("http://127.0.0.1:4321");
   await page.waitForSelector(".window-text[data-grain-ready]");
@@ -93,7 +95,14 @@ test("theme toggle repaints ink without a scroll or reload", async ({ page }, te
     await page.locator("[data-theme-toggle]").click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     await page.waitForTimeout(250);
-    await checkInk(page, page.locator(".window-text"), theme === "basalt", `toggle-${theme}`, testInfo, false);
+    await checkInk(
+      page,
+      page.locator(".window-text"),
+      theme === "basalt",
+      `toggle-${theme}`,
+      testInfo,
+      false,
+    );
   }
 });
 

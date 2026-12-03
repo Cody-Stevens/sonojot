@@ -55,7 +55,7 @@ test("first-run: ten screens, dwell, one Downloads step and finish", async ({
   await open(page, {
     firstRun: true,
     modelPatches: {
-      "sonojot-punct-v3": { state: "available", downloadedBytes: 0 },
+      "sonojot-format-head-en-v1": { state: "available", downloadedBytes: 0 },
     },
     setup: { mediaImport: { state: "missing", detail: null } },
   });
@@ -100,6 +100,10 @@ test("first-run: ten screens, dwell, one Downloads step and finish", async ({
       "When you finish speaking, SonoJot pastes the text where your cursor is.",
     ),
   ).toBeVisible();
+  await expect(page.locator(".startup-card .stamp")).toHaveText("Recommended");
+  await expect(
+    page.getByRole("switch", { name: "Start at login", exact: true }),
+  ).toHaveAttribute("aria-checked", "true");
   await screenshot(page, "04-dictation");
   await next(page);
   await expect(
@@ -112,9 +116,7 @@ test("first-run: ten screens, dwell, one Downloads step and finish", async ({
     /benchmark|2026|b10964|576|CC BY|\.md/i,
   );
   await expect(
-    page.getByText(
-      "You can change models later in Settings.",
-    ),
+    page.getByText("You can change models later in Settings."),
   ).toBeVisible();
   await screenshot(page, "05-models");
   await next(page, "Use Balanced");
@@ -125,11 +127,7 @@ test("first-run: ten screens, dwell, one Downloads step and finish", async ({
     .getByRole("list", { name: "Setup downloads" })
     .getByRole("listitem");
   await expect(rows).toHaveCount(5);
-  for (const name of [
-    "SonoJot Punctuation v3",
-    "Nemotron 3 Diarization",
-    "FFmpeg",
-  ])
+  for (const name of ["SonoJot Formatting", "Nemotron 3 Diarization", "FFmpeg"])
     await expect(
       page.getByRole("checkbox", { name, exact: true }),
     ).toBeChecked();
@@ -151,7 +149,7 @@ test("first-run: ten screens, dwell, one Downloads step and finish", async ({
     (await calls(page, "get_download_requirements")).at(-1).args.ids,
   ).toEqual(
     expect.arrayContaining([
-      "sonojot-punct-v3",
+      "sonojot-format-head-en-v1",
       "nemotron-3-diarization",
       "ffmpeg",
     ]),
@@ -161,7 +159,7 @@ test("first-run: ten screens, dwell, one Downloads step and finish", async ({
     skip: [],
   });
   const queue = await page.evaluate(() => window.__testOnboarding().queue);
-  expect(queue[1]).toBe("sonojot-punct-v3");
+  expect(queue[1]).toBe("sonojot-format-head-en-v1");
   expect(queue).toContain("nemotron-3-diarization");
   expect(await calls(page, "install_media_support")).toHaveLength(1);
   expect(await calls(page, "start_model_install")).toHaveLength(0);
@@ -188,7 +186,7 @@ test("first-run: ten screens, dwell, one Downloads step and finish", async ({
     page.locator('[data-model-id="nemotron-3-diarization"]'),
   ).toContainText("Queued");
   await expect(
-    page.locator('[data-model-id="sonojot-punct-v3"]'),
+    page.locator('[data-model-id="sonojot-format-head-en-v1"]'),
   ).toContainText("Queued");
   await screenshot(page, "09-ready");
   await next(page, "Go to SonoJot");
@@ -196,9 +194,41 @@ test("first-run: ten screens, dwell, one Downloads step and finish", async ({
     page.getByRole("navigation", { name: "Main navigation" }),
   ).toBeVisible();
   expect((await state(page)).settings.setupProfile).toBe("balanced");
+  expect((await state(page)).settings.launchAtLogin).toBe(true);
   expect(await calls(page, "finish_onboarding")).toHaveLength(1);
+  expect((await calls(page, "finish_onboarding"))[0].args).toEqual({
+    launchAtLogin: true,
+  });
   expect(await calls(page, "start_dictation")).toHaveLength(0);
   expect(await calls(page, "test_microphone")).toHaveLength(0);
+});
+
+test("first-run setup honors turning Start at login off", async ({ page }) => {
+  test.setTimeout(60000);
+  await open(page, { firstRun: true });
+  await next(page);
+  await agree(page);
+  await next(page);
+  await next(page);
+  await heading(page, "Dictation");
+  const startup = page.getByRole("switch", {
+    name: "Start at login",
+    exact: true,
+  });
+  await expect(startup).toHaveAttribute("aria-checked", "true");
+  await startup.click();
+  await expect(startup).toHaveAttribute("aria-checked", "false");
+  await next(page);
+  await next(page, "Use Balanced");
+  await next(page, "Download and continue");
+  await heading(page, "Meetings");
+  await next(page);
+  await next(page);
+  await next(page, "Go to SonoJot");
+  expect((await state(page)).settings.launchAtLogin).toBe(false);
+  expect((await calls(page, "finish_onboarding"))[0].args).toEqual({
+    launchAtLogin: false,
+  });
 });
 
 test("Mac permissions: one step, the same helper flow, never a trap", async ({
@@ -364,7 +394,7 @@ test("Downloads: unchecked rows are skipped and left for Models", async ({
   await open(page, {
     firstRun: true,
     modelPatches: {
-      "sonojot-punct-v3": { state: "available", downloadedBytes: 0 },
+      "sonojot-format-head-en-v1": { state: "available", downloadedBytes: 0 },
     },
   });
   await next(page);
@@ -376,7 +406,7 @@ test("Downloads: unchecked rows are skipped and left for Models", async ({
   await next(page, "Use Balanced");
   await heading(page, "Downloads");
   await page
-    .getByRole("checkbox", { name: "SonoJot Punctuation v3", exact: true })
+    .getByRole("checkbox", { name: "SonoJot Formatting", exact: true })
     .uncheck();
   await page
     .getByRole("checkbox", { name: "Nemotron 3 Diarization", exact: true })
@@ -393,20 +423,20 @@ test("Downloads: unchecked rows are skipped and left for Models", async ({
   await heading(page, "Meetings");
   expect((await calls(page, "confirm_onboarding_profile"))[0].args).toEqual({
     profile: "balanced",
-    skip: ["sonojot-punct-v3"],
+    skip: ["sonojot-format-head-en-v1"],
   });
   const queue = await page.evaluate(() => window.__testOnboarding().queue);
-  expect(queue).not.toContain("sonojot-punct-v3");
+  expect(queue).not.toContain("sonojot-format-head-en-v1");
   expect(queue).not.toContain("nemotron-3-diarization");
   expect(await calls(page, "queue_onboarding_download")).toHaveLength(0);
   // Unchecked rows stay pending; Continue skips them without asking again.
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await heading(page, "Downloads");
   await expect(
-    page.getByRole("status", { name: "SonoJot Punctuation v3 download" }),
+    page.getByRole("status", { name: "SonoJot Formatting download" }),
   ).toHaveText("Not installed");
   await page
-    .getByRole("checkbox", { name: "SonoJot Punctuation v3", exact: true })
+    .getByRole("checkbox", { name: "SonoJot Formatting", exact: true })
     .uncheck();
   await expect(
     page.getByRole("button", { name: "Continue", exact: true }),
@@ -414,6 +444,147 @@ test("Downloads: unchecked rows are skipped and left for Models", async ({
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await heading(page, "Meetings");
   expect(await calls(page, "confirm_onboarding_profile")).toHaveLength(1);
+});
+
+test("Downloads never offers the retired live preview helper beside any profile", async ({
+  page,
+}) => {
+  // Every speech model handles live preview natively, so Setup never offers
+  // Moonshine Tiny Streaming beside Balanced or Accurate.
+  const ft2 = "parakeet-tdt-0.6b-v2-sonojot-ft2";
+  const helper = "moonshine-tiny-streaming";
+  const catalogModel = (id, name, bytes, patch = {}) => ({
+    id,
+    name,
+    kind: "asr",
+    roles: ["asr"],
+    family: name,
+    languages: ["en"],
+    older: false,
+    diskBytes: bytes,
+    ramMinBytes: null,
+    ramMaxBytes: null,
+    vramMinBytes: 0,
+    vramMaxBytes: 0,
+    memoryBasis: "Fixture",
+    guidance: "Fixture",
+    evidence: "Fixture",
+    backend: "CPU",
+    compatibility: "Fixture",
+    state: "available",
+    downloadedBytes: 0,
+    totalBytes: bytes,
+    error: null,
+    installable: true,
+    removable: false,
+    usedBy: [],
+    revision: "fixture",
+    quantization: "int8",
+    contextTokens: null,
+    ...patch,
+  });
+  const GB = 1024 ** 3;
+  await open(page, {
+    firstRun: true,
+    libraryModels: [
+      catalogModel(ft2, "SonoJot Parakeet", 661_190_591),
+      catalogModel(helper, "Moonshine Tiny Streaming", 45_233_659, {
+        roles: ["livePreview"],
+      }),
+    ],
+    // The fixture's Windows profile with SonoJot Parakeet as Balanced.
+    hardwareProfile: {
+      frontier: {
+        dictation: [ft2, "mock-whisper-small-cuda"],
+        meetings: [ft2, "mock-whisper-small-cuda"],
+        otherLanguages: "mock-whisper-small-cuda",
+      },
+      hardware: {
+        platform: "windows",
+        appleSilicon: false,
+        totalRamBytes: 32 * GB,
+        physicalCores: 8,
+        logicalCores: 16,
+        gpuName: "NVIDIA test GPU",
+        gpuDriverVersion: "fixture",
+        gpuComputeCapability: "8.6",
+        totalVramBytes: 8 * GB,
+        cudaOk: true,
+      },
+      recommendations: {
+        accurate: {
+          asrModel: "mock-whisper-small-cuda",
+          cleanupModel: "local-rules",
+          notesModel: "mock-cleanup-2b-cuda",
+          reasons: ["Fictional accuracy profile"],
+        },
+        balanced: {
+          asrModel: ft2,
+          cleanupModel: "local-rules",
+          notesModel: "mock-cleanup-2b-cuda",
+          reasons: ["Fictional balanced profile"],
+        },
+        light: {
+          asrModel: "moonshine-medium",
+          cleanupModel: "local-rules",
+          notesModel: "qwen3-4b-instruct-2507",
+          reasons: ["Fictional light profile"],
+        },
+      },
+    },
+  });
+  await next(page);
+  await agree(page);
+  await dwell(page);
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await next(page);
+  await next(page);
+  const rows = page
+    .getByRole("list", { name: "Setup downloads" })
+    .getByRole("listitem");
+  // Balanced is SonoJot Parakeet: no helper row.
+  await next(page, "Use Balanced");
+  await heading(page, "Downloads");
+  await expect(rows.filter({ hasText: "SonoJot Parakeet" })).toHaveCount(1);
+  await expect(
+    rows.filter({ hasText: "Moonshine Tiny Streaming" }),
+  ).toHaveCount(0);
+  // Accurate also uses its own speech model for preview: still no helper row.
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await heading(page, "Models");
+  await page.getByRole("button", { name: "Accurate", exact: true }).click();
+  await next(page, "Use Accurate");
+  await heading(page, "Downloads");
+  await expect(
+    rows.filter({ hasText: "Moonshine Tiny Streaming" }),
+  ).toHaveCount(0);
+  // Back on Balanced, downloading queues no helper.
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await heading(page, "Models");
+  await page
+    .getByRole("button", { name: "Balanced Recommended", exact: true })
+    .click();
+  await next(page, "Use Balanced");
+  await heading(page, "Downloads");
+  await expect(
+    rows.filter({ hasText: "Moonshine Tiny Streaming" }),
+  ).toHaveCount(0);
+  await next(page, "Download and continue");
+  const consent = page.getByRole("dialog", { name: "Before downloading" });
+  await page.waitForTimeout(300);
+  if (await consent.isVisible()) {
+    for (const box of await consent.getByRole("checkbox").all())
+      await box.check();
+    await consent.getByRole("button", { name: "Agree and continue" }).click();
+  }
+  await heading(page, "Meetings");
+  const queued = (await calls(page, "queue_onboarding_download")).map(
+    (call) => call.args.id,
+  );
+  expect(queued).not.toContain(helper);
+  const queue = await page.evaluate(() => window.__testOnboarding().queue);
+  expect(queue).toContain(ft2);
+  expect(queue).not.toContain(helper);
 });
 
 test("Mac permission helper: drag icon, copy from the spec and the reset offer", async ({
@@ -562,7 +733,7 @@ test("completed Custom users see the app; an unchanged replay writes nothing", a
   }
 });
 
-test("early close applies recommended defaults and queues v3 after an edited choice", async ({
+test("early close applies recommended defaults and queues v4 after an edited choice", async ({
   page,
 }) => {
   await open(page, { firstRun: true });
@@ -590,7 +761,7 @@ test("early close applies recommended defaults and queues v3 after an edited cho
     microphoneActive: false,
   });
   expect((await page.evaluate(() => window.__testOnboarding())).queue[1]).toBe(
-    "sonojot-punct-v3",
+    "sonojot-format-head-en-v1",
   );
 });
 

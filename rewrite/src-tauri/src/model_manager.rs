@@ -469,16 +469,17 @@ fn moonshine_entries(models_root: &Path, settings: &Settings) -> Vec<ModelEntry>
     out
 }
 
-/// The live-preview helper. Its role is "preview": never a Speech choice.
+/// Retired live-preview helper. Kept so existing copies stay visible and
+/// removable on disk; every speech model now drafts live preview itself.
 fn live_preview_entry(models_root: &Path) -> ModelEntry {
     let id = crate::live_preview::MODEL_ID;
     let status = if MOONSHINE_AVAILABLE { crate::asr::model_status(models_root, id, Check::Background) } else { Status::Missing };
     let ready = status.ready();
     let package_bytes: u64 = crate::live_preview::FILES.iter().map(|(_, bytes, _)| bytes).sum();
-    let installable = MOONSHINE_AVAILABLE && !ready;
+    let installable = false;
     let disk = if ready { folder_size(&crate::optional_asr::model_dir(models_root, id)) } else { package_bytes };
-    let (mut state, downloaded, total, error) = status_entry_state(id, status, installable);
-    if !MOONSHINE_AVAILABLE {
+    let (mut state, downloaded, total, error) = status_entry_state(id, status, ready);
+    if !ready {
         state = "unavailable".into();
     }
     let (ram_min, ram_max, vram_min, vram_max) = estimate_pair(id);
@@ -489,24 +490,18 @@ fn live_preview_entry(models_root: &Path) -> ModelEntry {
         roles: vec!["preview".into()],
         family: "Moonshine".into(),
         languages: vec!["en".into()],
-        older: false,
-        deprecated: false,
+        older: true,
+        deprecated: true,
         disk_bytes: disk,
         ram_min_bytes: ram_min,
         ram_max_bytes: ram_max,
         vram_min_bytes: vram_min,
         vram_max_bytes: vram_max,
         memory_basis: resource_manager::estimate_basis(id),
-        guidance: "Live preview: a quick English draft of your words while your speech model works. Runs beside it on one CPU thread. The draft never reaches your text.".into(),
+        guidance: "Older live-preview helper. Speech models now draft live previews themselves, so this package is no longer needed and can be removed.".into(),
         evidence: resource_manager::estimate_evidence(id).into(),
         backend: "moonshine-ort-cpu".into(),
-        compatibility: if linux_runtime::AVAILABLE {
-            "Linux x64 CPU via the pinned Moonshine runtime, one thread. No GPU."
-        } else if MOONSHINE_AVAILABLE {
-            "Windows x64 CPU via the bundled Moonshine runtime, one thread, below-normal priority. No GPU."
-        } else {
-            "Live preview requires Windows x64 in this build."
-        }.into(),
+        compatibility: "Replaced by built-in live preview in every speech model.".into(),
         state,
         downloaded_bytes: if ready { disk } else { downloaded },
         total_bytes: if ready { disk } else { total.max(package_bytes + linux_runtime::moonshine_download_bytes(models_root)) },
@@ -517,7 +512,7 @@ fn live_preview_entry(models_root: &Path) -> ModelEntry {
         revision: MOONSHINE_REVISION.into(),
         quantization: "bundled-ort".into(),
         context_tokens: None,
-        supported: MOONSHINE_AVAILABLE,
+        supported: ready,
         stage: None,
     }
 }
@@ -548,11 +543,17 @@ fn optional_asr_entries(models_root: &Path, settings: &Settings) -> Vec<ModelEnt
             (dl, total)
         };
         let fine_tune = model.id == crate::optional_asr::PARAKEET_FT2_ID;
-        let (family, languages) = if model.id.contains("parakeet") {
+        let sonojot = crate::sonojot_models::find(model.id);
+        let (family, languages) = if let Some(sonojot) = sonojot {
+            (crate::sonojot_models::FAMILY, vec![sonojot.language.into()])
+        } else if model.id.contains("parakeet") {
             ("Parakeet", vec!["en".into()])
         } else {
             ("Qwen3-ASR", vec!["multilingual".into()])
         };
+        // A SonoJot model whose runtime is not in this build downloads and
+        // verifies normally, but says so instead of failing at dictation.
+        let runtime_note = crate::sonojot_models::runtime_unavailable(model.id);
         let (ram_min, ram_max, vram_min, vram_max) = estimate_pair(model.id);
         out.push(ModelEntry {
             id: model.id.into(),
@@ -573,13 +574,21 @@ fn optional_asr_entries(models_root: &Path, settings: &Settings) -> Vec<ModelEnt
                 resource_manager::estimate_basis(model.id),
                 model.files.len()
             ),
-            guidance: if fine_tune {
+            guidance: if let Some(note) = runtime_note {
+                note
+            } else if sonojot.is_some() {
+                "English only. SonoJot's own model with its own punctuation, casing and written forms, so no separate punctuation download. Loads on dictation start and releases per retention.".into()
+            } else if fine_tune {
                 "English only. SonoJot's fine-tune of Parakeet TDT 0.6B v2: same size, speed and runtime as Parakeet, with fewer word errors on dictation. Loads on dictation start and releases per retention.".into()
             } else {
                 "Provisional estimate in SonoJot. Install only for its language need; it loads on dictation start and releases per retention.".into()
             },
             evidence: resource_manager::estimate_evidence(model.id).into(),
-            backend: "sherpa-onnx-cpu".into(),
+            backend: if crate::optional_asr::transducer_encoder(model.id).is_some() || sonojot.is_none() {
+                "sherpa-onnx-cpu".into()
+            } else {
+                "onnxruntime-cpu".into()
+            },
             compatibility: crate::optional_asr::COMPATIBILITY.into(),
             state,
             downloaded_bytes: downloaded,
@@ -741,7 +750,7 @@ fn diarization_entries(models_root: &Path) -> Vec<ModelEntry> {
         evidence: "Pinned int8 ONNX export of NVIDIA Nemotron 3 Diarization (100M parameters), OpenMDW-1.1. File sizes and SHA-256 checksums are verified on installation.".into(),
         backend: "onnxruntime-cpu".into(),
         compatibility: if !available {
-            "Not available on this platform. Requires Windows x64 or an Apple Silicon Mac."
+            "Not available on this platform. Requires Windows x64, Linux x64 or an Apple Silicon Mac."
         } else if diarization_model::MAC {
             "Apple Silicon Mac CPU via ONNX Runtime 1.28.2. Runs in a separate process after transcription."
         } else {
@@ -794,20 +803,23 @@ fn punctuation_entry_with_status(models_root: &Path, model: crate::punctuation_m
         name: model.name().into(),
         kind: "punctuation".into(),
         roles: vec!["punctuation".into()],
-        family: "Token classifier".into(),
+        family: if model.is_format_head() { "Format head" } else { "Token classifier" }.into(),
         languages: vec!["English".into()],
         older: false,
         deprecated: false,
         disk_bytes: package,
-        ram_min_bytes: Some(crate::punctuation_model::RAM_ESTIMATE_BYTES),
-        ram_max_bytes: Some(crate::punctuation_model::RAM_ESTIMATE_BYTES),
+        ram_min_bytes: Some(model.ram_estimate_bytes()),
+        ram_max_bytes: Some(model.ram_estimate_bytes()),
         vram_min_bytes: Some(0),
         vram_max_bytes: Some(0),
         memory_basis: format!(
-            "CPU only. Estimated resident memory: about 400 MB; model and tokenizer download about {} MB, plus the shared runtime when missing.",
+            "CPU only. Estimated resident memory: about {} MB; model download about {} MB, plus the shared runtime when missing.",
+            model.ram_estimate_bytes() / 1_000_000,
             match model.pinned_bytes() { 0 => 303, bytes => (bytes + 500_000) / 1_000_000 },
         ),
-        guidance: if model != Package::V1 && !model.released() {
+        guidance: if model.is_format_head() {
+            "Punctuation, capitals, written numbers and filler removal for speech models that do not bring their own; English only. SonoJot's own speech models include it already."
+        } else if model != Package::V1 && !model.released() {
             "Fixes punctuation and helps write numbers and symbols in Clean dictation; runs on CPU. Download is not available yet."
         } else if model != Package::V1 {
             "Fixes punctuation and helps write numbers and symbols in Clean dictation; runs on CPU."
@@ -817,6 +829,7 @@ fn punctuation_entry_with_status(models_root: &Path, model: crate::punctuation_m
             "Fixes sentence breaks and commas in dictation; runs on CPU. Download is unavailable until the model upload is complete."
         }.into(),
         evidence: match model {
+            Package::FormatHead => "Apache-2.0. Phase 10 clean-room format head (6-layer RoPE transformer, 8,192-word vocabulary, INT8): punctuation, casing, 13 written-form types and filler removal in one pass, run text-only. Downloads verify pinned sizes and SHA-256 checksums. Preferred over every older punctuation package when ready. Model, source and license: https://huggingface.co/SonoJot/sonojot-format-head-en-v1",
             Package::P4 => "CC BY-SA 4.0. Downloads verify pinned sizes and SHA-256 checksums; existing local manifests remain supported. Adds casing that works with every speech model: it can capitalise names and acronyms and only lowers a capital when it is very sure. Keeps v3's punctuation and written numbers, money and dates, and removes fillers, repeats and restarts in Clean dictation. 8-bit weights make it a smaller download than v3. Preferred over v3, v2 and v1 when ready. Model, source and license: https://huggingface.co/SonoJot/sonojot-punct-v4",
             Package::V4 => "CC BY-SA 4.0. Local test package only. Earnings-21/22, AMI and ICSI attribution is included beside the weights. Removes fillers, repeats and restarts in Clean dictation.",
             Package::V1 => "CC BY-SA 4.0. Downloads verify pinned sizes and SHA-256 checksums; existing local manifests remain supported. Model, source and license: https://huggingface.co/SonoJot/sonojot-punct-v1",
@@ -825,11 +838,11 @@ fn punctuation_entry_with_status(models_root: &Path, model: crate::punctuation_m
         }.into(),
         backend: "onnxruntime-cpu".into(),
         compatibility: if diarization_model::AVAILABLE && !model.released() {
-            "Windows x64 and Apple Silicon CPU. Requires the shared ONNX Runtime; removal keeps it."
+            "Windows x64, Linux x64 and Apple Silicon CPU. Requires the shared ONNX Runtime; removal keeps it."
         } else if diarization_model::AVAILABLE {
-            "Windows x64 and Apple Silicon CPU. Installs the shared ONNX Runtime when needed; removal keeps it."
+            "Windows x64, Linux x64 and Apple Silicon CPU. Installs the shared ONNX Runtime when needed; removal keeps it."
         } else {
-            "Not available on this platform. Requires Windows x64 or an Apple Silicon Mac."
+            "Not available on this platform. Requires Windows x64, Linux x64 or an Apple Silicon Mac."
         }.into(),
         state,
         downloaded_bytes: downloaded,
@@ -1134,8 +1147,10 @@ const MAC_SHERPA: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"))
 fn mac_supported(id: &str) -> bool {
     crate::mac_speech::find(id).is_some()
         || crate::llama_asr::is_metal(id)
-        // Parakeet runs on the Mac CPU through the sherpa-onnx osx-arm64 runtime.
+        // Parakeet runs on the Mac CPU through the sherpa-onnx osx-arm64 runtime,
+        // and so does SonoJot Micro; the other SonoJot tiers use ONNX Runtime too.
         || crate::optional_asr::is_parakeet(id)
+        || crate::sonojot_models::is_sonojot(id)
         || matches!(
             id,
             "lfm2.5-1.2b" | "lfm2.5-2.6b" | "qwen3-4b-instruct-2507" | "local-rules"
@@ -1247,7 +1262,7 @@ pub fn build_library(models_root: &Path, settings: &Settings) -> ModelLibrary {
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         models.splice(0..0, mac_entries(models_root, settings));
         for model in &mut models {
-            if crate::optional_asr::is_parakeet(&model.id) {
+            if crate::optional_asr::is_parakeet(&model.id) || crate::sonojot_models::is_sonojot(&model.id) {
                 if model.state == "not-installed" { model.total_bytes += crate::optional_asr::runtime_download_bytes(models_root); }
             } else if !mac_supported(&model.id) {
                 // Files may exist (removable), but this Mac cannot run them.
@@ -1351,7 +1366,7 @@ fn describe_target(models_root: &Path, id: &str) -> Result<InstallTarget, String
             return Err(package.unreleased_error());
         }
         if !diarization_model::AVAILABLE {
-            return Err("SonoJot Punctuation requires Windows x64 or an Apple Silicon Mac.".into());
+            return Err("SonoJot formatting requires Windows x64, Linux x64 or an Apple Silicon Mac.".into());
         }
         return Ok(InstallTarget {
             id: id.into(),
@@ -1429,7 +1444,7 @@ fn describe_target(models_root: &Path, id: &str) -> Result<InstallTarget, String
     if id == diarization_model::ID {
         if !diarization_model::AVAILABLE {
             return Err(
-                "Speaker labels are not available on this platform. Use Windows x64 or an Apple Silicon Mac.".into(),
+                "Speaker labels are not available on this platform. Use Windows x64, Linux x64 or an Apple Silicon Mac.".into(),
             );
         }
         return Ok(InstallTarget {
@@ -2232,7 +2247,10 @@ fn install_bonsai(models_root: &Path, id: &str, cancel: &AtomicBool) -> Result<(
             if entry.is_dir() {
                 continue;
             }
-            let name = entry.name().replace('\\', "/");
+            let name = entry
+                .name()
+                .map_err(|e| format!("Cannot read Prism runtime entry: {e}"))?
+                .replace('\\', "/");
             let relative = std::path::Path::new(&name);
             if relative
                 .components()
@@ -2259,7 +2277,10 @@ fn install_bonsai(models_root: &Path, id: &str, cancel: &AtomicBool) -> Result<(
             if entry.is_dir() {
                 continue;
             }
-            let name = entry.name().replace('\\', "/");
+            let name = entry
+                .name()
+                .map_err(|e| format!("Cannot read Prism CUDA entry: {e}"))?
+                .replace('\\', "/");
             let relative = std::path::Path::new(&name);
             if relative
                 .components()
@@ -2995,7 +3016,7 @@ mod tests {
         let root = isolated_root("punctuation-catalog");
         let entries = punctuation_entries(&root);
         assert_eq!(entries.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>(),
-            ["sonojot-punct-v1", "sonojot-punct-v2", "sonojot-punct-v3", "sonojot-cleanup-v4", "sonojot-punct-v4"]);
+            ["sonojot-punct-v1", "sonojot-punct-v2", "sonojot-punct-v3", "sonojot-cleanup-v4", "sonojot-punct-v4", "sonojot-format-head-en-v1"]);
         let entry = &entries[0];
         assert_eq!(entry.id, "sonojot-punct-v1");
         assert_eq!(entry.kind, "punctuation");
@@ -3279,7 +3300,7 @@ mod tests {
     }
 
     #[test]
-    fn live_preview_model_is_a_pinned_optional_download_never_a_speech_choice() {
+    fn retired_live_preview_helper_is_not_offered_and_never_a_speech_choice() {
         let _gate = test_gate();
         let root = isolated_root("live-preview");
         let id = crate::live_preview::MODEL_ID;
@@ -3288,19 +3309,9 @@ mod tests {
         assert_eq!(entry.kind, "asr");
         assert!(entry.used_by.is_empty());
         assert!(!entry.removable);
-        assert_eq!(entry.installable, MOONSHINE_AVAILABLE);
-        assert_eq!(entry.total_bytes, 45_233_659 + linux_runtime::moonshine_download_bytes(&root));
+        assert!(entry.deprecated);
+        assert!(!entry.installable);
         assert_eq!(entry.vram_max_bytes, Some(0));
-        if MOONSHINE_AVAILABLE {
-            let target = describe_target(&root, id).unwrap();
-            assert_eq!(target.files.len(), 8);
-            assert_eq!(target.dest_dir, crate::optional_asr::optional_root(&root).join(id));
-            assert!(!target.needs_runtime, "uses the bundled Moonshine runtime");
-            for file in &target.files {
-                assert_eq!(file.url, format!("{}/{}", crate::live_preview::CDN_BASE, file.relative));
-                assert_eq!(file.sha256.len(), 64);
-            }
-        }
         let library = build_library(&root, &Settings::default());
         assert!(library.models.iter().filter(|m| m.roles.iter().any(|r| r == "asr")).all(|m| m.id != id));
         fs::remove_dir_all(root).ok();

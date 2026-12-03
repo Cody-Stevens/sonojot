@@ -1,41 +1,961 @@
 ---
-import Section from "./Section.astro";
-import Facts from "./Facts.astro";
-import Shot from "./Shot.astro";
+import Icon from "./Icon.astro";
 
-const facts = [
-  "Notes are assembled from sentences that were actually said.",
-  "Import a recording you already have and transcribe it.",
-  "Export to HTML, PDF, Markdown or plain text.",
+interface Passage {
+  id: string;
+  speakerKey: "s1" | "s2";
+  time: string;
+  text: string;
+  isEcho?: boolean;
+}
+
+const initialPassages: Passage[] = [
+  {
+    id: "p1",
+    speakerKey: "s1",
+    time: "00:14",
+    text: "Let’s lock the autumn community garden dates before Friday so we can print flyers.",
+  },
+  {
+    id: "p2",
+    speakerKey: "s2",
+    time: "00:26",
+    text: "Saturday the 19th works best. I already confirmed compost delivery for 9:30 a.m.",
+  },
+  {
+    id: "p3",
+    speakerKey: "s1",
+    time: "00:27",
+    text: "Saturday the 19th works best… compost delivery for 9:30.",
+    isEcho: true,
+  },
+  {
+    id: "p4",
+    speakerKey: "s1",
+    time: "00:41",
+    text: "Great, I’ll bring the rain-barrel sketches and the budget sheet for the raised beds.",
+  },
+  {
+    id: "p5",
+    speakerKey: "s2",
+    time: "00:58",
+    text: "Send me the rich-text summary right after this call and I’ll share it with the neighborhood committee.",
+  },
+];
+
+const noteItems = [
+  {
+    bullet: "Community garden workday set for Saturday, Sep 19; compost delivery arrives at 9:30 a.m.",
+    sourceId: "p2",
+    cite: "00:26",
+  },
+  {
+    bullet: "Lock dates by Friday so flyers can go to print.",
+    sourceId: "p1",
+    cite: "00:14",
+  },
+  {
+    bullet: "Bring rain-barrel sketches and the raised-bed budget sheet.",
+    sourceId: "p4",
+    cite: "00:41",
+  },
+  {
+    bullet: "Export the rich-text summary (.rtf) for the neighborhood committee after the call.",
+    sourceId: "p5",
+    cite: "00:58",
+  },
 ];
 ---
 
-<Section
-  id="meetings"
-  title="Meeting transcription."
-  lede="Your microphone and your computer’s audio, captured together and transcribed."
->
-  <div class="meeting-grid">
-    <Shot
-      name="meetings-demo"
-      alt="The Meetings page listing transcribed recordings with their dates and durations."
-    />
+<section id="meetings" class="band meetings-band">
+  <div class="column">
+    <header class="meetings-head">
+      <div>
+        <h2 class="section-title text-grain" data-text-surface="emboss">
+          Meetings, without a bot in the call.
+        </h2>
+        <p class="lede" data-text-surface="flat">
+          Captures your microphone and your computer’s audio together on Windows, macOS, and Linux. Click any speaker below to rename them across every passage, or flip echo removal on and off.
+        </p>
+      </div>
 
-    <Facts items={facts} />
+      <div class="meetings-highlights">
+        <div class="m-chip stock" style="--grain-x:-90px;--grain-y:-40px">
+          <strong>Click-to-rename speakers</strong>
+          <span class="small quiet" data-text-surface="flat">Rename a speaker once, everywhere.</span>
+        </div>
+        <div class="m-chip stock" style="--grain-x:-220px;--grain-y:-70px">
+          <strong>One-click rich text export</strong>
+          <span class="small quiet" data-text-surface="flat">RTF, Markdown, HTML, PDF, plain text, or WAV.</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Interactive Quiet-redesign app recreation (authentic to Nov 16 DesignBible) -->
+    <div class="stock sheet app-shell" data-meeting-desk style="--grain-x:-200px;--grain-y:-110px">
+      <aside class="app-rail" aria-hidden="true">
+        <span class="rail-item">
+          <Icon name="microphone" size={18} stroke={1.55} />
+          <span>Dictation</span>
+        </span>
+        <span class="rail-item is-selected dyed">
+          <Icon name="users" size={18} stroke={1.55} />
+          <span>Meetings</span>
+        </span>
+        <span class="rail-item">
+          <Icon name="vocabulary" size={18} stroke={1.55} />
+          <span>Words</span>
+        </span>
+        <span class="rail-item">
+          <Icon name="settings" size={18} stroke={1.55} />
+          <span>Settings</span>
+        </span>
+      </aside>
+
+      <div class="stock stock--card app-main" style="--grain-x:-320px;--grain-y:-180px">
+        <div class="meeting-bar">
+          <div class="meeting-title-group">
+            <h3 data-text-surface="emboss">Autumn planning</h3>
+            <p class="small quiet num" data-text-surface="flat">Sep 9, 2026 · 34:12 · 2 speakers</p>
+          </div>
+
+          <div class="meeting-controls">
+            <label class="echo-toggle">
+              <input type="checkbox" checked data-echo-toggle />
+              <span class="echo-slot" aria-hidden="true"><span class="echo-knob"></span></span>
+              <span class="small" data-text-surface="flat">Remove speaker echo</span>
+            </label>
+
+            <div class="export-wrap">
+              <button
+                type="button"
+                class="export-btn"
+                data-export-trigger
+                aria-expanded="false"
+                aria-label="Export meeting"
+              >
+                <Icon name="export" size={16} stroke={1.65} />
+                <span>Export</span>
+              </button>
+
+              <div class="stock stock--card export-menu" data-export-menu hidden>
+                <button type="button" class="exp-item is-primary" data-export-choice="Rich text (.rtf)">
+                  <span>Export as rich text</span>
+                  <span class="small quiet">.rtf</span>
+                </button>
+                <div class="exp-divider"></div>
+                <button type="button" class="exp-item" data-export-choice="Markdown (.md)">Markdown (.md)</button>
+                <button type="button" class="exp-item" data-export-choice="Web page (.html)">Web page (.html)</button>
+                <button type="button" class="exp-item" data-export-choice="PDF (.pdf)">PDF (.pdf)</button>
+                <button type="button" class="exp-item" data-export-choice="Plain text (.txt)">Plain text (.txt)</button>
+                <button type="button" class="exp-item" data-export-choice="Original recording (.wav)">Original recording (.wav)</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="meeting-tabs-row">
+          <div class="impression mtabs" role="tablist" aria-label="Meeting view">
+            <button type="button" role="tab" class="mtab" aria-selected="true" data-mtab="transcript">Transcript</button>
+            <button type="button" role="tab" class="mtab" aria-selected="false" data-mtab="notes">Notes</button>
+          </div>
+          <span class="export-toast small" data-export-toast aria-live="polite"></span>
+        </div>
+
+        <!-- Transcript panel -->
+        <div class="passages" data-panel="transcript">
+          {
+            initialPassages.map((p) => (
+              <article
+                class:list={["passage", p.isEcho && "is-echo is-echo-hidden"]}
+                data-passage-id={p.id}
+                data-speaker-key={p.speakerKey}
+                data-is-echo={p.isEcho ? "true" : undefined}
+              >
+                <div class="passage-meta">
+                  <button
+                    type="button"
+                    class="speaker-btn"
+                    data-rename-speaker={p.speakerKey}
+                    title="Click to rename speaker across passages"
+                  >
+                    <span data-speaker-name={p.speakerKey}>{p.speakerKey === "s1" ? "Speaker 1" : "Speaker 2"}</span>
+                    <Icon name="pencil" size={11} stroke={1.8} />
+                  </button>
+                  <span class="small quiet num" data-text-surface="flat">{p.time}</span>
+                  {p.isEcho && <span class="echo-tag small">Speaker echo</span>}
+                </div>
+                <p class="passage-text">{p.text}</p>
+              </article>
+            ))
+          }
+        </div>
+
+        <!-- Notes panel -->
+        <div class="notes-panel" data-panel="notes" hidden>
+          <p class="small quiet notes-lead" data-text-surface="flat">
+            Generated with the Summary preset on your chosen notes model. Click a timestamp to inspect that passage.
+          </p>
+          <ul class="notes-list">
+            {
+              noteItems.map((n) => (
+                <li>
+                  <span>{n.bullet}</span>
+                  <button type="button" class="cite-btn num" data-jump-passage={n.sourceId}>
+                    {n.cite}
+                  </button>
+                </li>
+              ))
+            }
+          </ul>
+        </div>
+
+        <!-- Inline Rename Speaker Popover (matches Nov 16 DesignBible spec) -->
+        <div class="stock stock--card rename-sheet" data-rename-sheet hidden role="dialog" aria-label="Rename speaker">
+          <div class="rs-head">
+            <strong data-rs-title>Rename “Speaker 1”</strong>
+            <button type="button" class="rs-close" data-rs-close aria-label="Close">
+              <Icon name="close" size={14} stroke={1.8} />
+            </button>
+          </div>
+          <form class="rs-form" data-rs-form>
+            <input type="text" class="impression rs-input" data-rs-input maxlength="28" aria-label="Speaker name" />
+            <div class="rs-quick">
+              <button type="button" class="rs-chip" data-rs-pick="Maya">Maya</button>
+              <button type="button" class="rs-chip" data-rs-pick="Devon">Devon</button>
+              <button type="button" class="rs-chip" data-rs-pick="Priya">Priya</button>
+              <button type="button" class="rs-chip" data-rs-pick="You">You</button>
+            </div>
+            <div class="rs-actions">
+              <button type="submit" class="action action--ink rs-save">Rename everywhere</button>
+              <button type="button" class="action action--stock rs-cancel" data-rs-close>Cancel</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
   </div>
-</Section>
+</section>
+
+<script>
+  const desk = document.querySelector<HTMLElement>("[data-meeting-desk]");
+  if (desk) {
+    const names: Record<string, string> = { s1: "Speaker 1", s2: "Speaker 2" };
+    let editingKey: string | null = null;
+
+    const tabs = Array.from(desk.querySelectorAll<HTMLButtonElement>("[data-mtab]"));
+    const transcriptPanel = desk.querySelector<HTMLElement>("[data-panel='transcript']")!;
+    const notesPanel = desk.querySelector<HTMLElement>("[data-panel='notes']")!;
+    const echoToggle = desk.querySelector<HTMLInputElement>("[data-echo-toggle]")!;
+    const echoRows = Array.from(desk.querySelectorAll<HTMLElement>("[data-is-echo='true']"));
+
+    const renameSheet = desk.querySelector<HTMLElement>("[data-rename-sheet]")!;
+    const rsTitle = desk.querySelector<HTMLElement>("[data-rs-title]")!;
+    const rsInput = desk.querySelector<HTMLInputElement>("[data-rs-input]")!;
+    const rsForm = desk.querySelector<HTMLFormElement>("[data-rs-form]")!;
+    const rsCloses = Array.from(desk.querySelectorAll<HTMLButtonElement>("[data-rs-close]"));
+    const rsPicks = Array.from(desk.querySelectorAll<HTMLButtonElement>("[data-rs-pick]"));
+
+    const exportTrigger = desk.querySelector<HTMLButtonElement>("[data-export-trigger]")!;
+    const exportMenu = desk.querySelector<HTMLElement>("[data-export-menu]")!;
+    const exportToast = desk.querySelector<HTMLElement>("[data-export-toast]")!;
+
+    function switchTab(name: "transcript" | "notes") {
+      tabs.forEach((t) => t.setAttribute("aria-selected", t.dataset.mtab === name ? "true" : "false"));
+      transcriptPanel.hidden = name !== "transcript";
+      notesPanel.hidden = name !== "notes";
+    }
+
+    tabs.forEach((t) => {
+      t.addEventListener("click", () => switchTab(t.dataset.mtab as "transcript" | "notes"));
+    });
+
+    // Jump from note citation straight to highlighted transcript passage
+    desk.querySelectorAll<HTMLButtonElement>("[data-jump-passage]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.dataset.jumpPassage;
+        switchTab("transcript");
+        const target = desk.querySelector<HTMLElement>(`[data-passage-id="${id}"]`);
+        if (target) {
+          target.classList.remove("is-flash");
+          void target.offsetWidth;
+          target.classList.add("is-flash");
+        }
+      });
+    });
+
+    // Speaker echo toggle
+    echoToggle.addEventListener("change", () => {
+      echoRows.forEach((row) => row.classList.toggle("is-echo-hidden", echoToggle.checked));
+    });
+
+    // Rename speaker sheet
+    function applySpeakerName(key: string, nextName: string) {
+      const clean = nextName.trim();
+      if (!clean) return;
+      names[key] = clean;
+      desk!.querySelectorAll<HTMLElement>(`[data-speaker-name="${key}"]`).forEach((el) => {
+        el.textContent = clean;
+        const row = el.closest(".passage");
+        if (row) {
+          row.classList.remove("is-flash");
+          void (row as HTMLElement).offsetWidth;
+          row.classList.add("is-flash");
+        }
+      });
+    }
+
+    const appMain = desk.querySelector<HTMLElement>(".app-main")!;
+    let lastRenameTrigger: HTMLButtonElement | null = null;
+
+    function closeRename(restoreFocus = false) {
+      if (renameSheet.hidden) return;
+      renameSheet.hidden = true;
+      if (restoreFocus && lastRenameTrigger) lastRenameTrigger.focus();
+    }
+
+    function closeExport(restoreFocus = false) {
+      if (exportMenu.hidden) return;
+      exportMenu.hidden = true;
+      exportTrigger.setAttribute("aria-expanded", "false");
+      if (restoreFocus) exportTrigger.focus();
+    }
+
+    function positionRenameSheet(trigger: HTMLButtonElement) {
+      const mainRect = appMain.getBoundingClientRect();
+      const btnRect = trigger.getBoundingClientRect();
+      const sheetW = Math.min(320, mainRect.width - 24);
+      const sheetH = renameSheet.offsetHeight || 200;
+      let left = btnRect.left - mainRect.left;
+      left = Math.max(12, Math.min(left, mainRect.width - sheetW - 12));
+      let top = btnRect.bottom - mainRect.top + 8;
+      if (top + sheetH > mainRect.height - 12) {
+        const above = btnRect.top - mainRect.top - sheetH - 8;
+        if (above >= 12) top = above;
+      }
+      renameSheet.style.left = `${Math.round(left)}px`;
+      renameSheet.style.top = `${Math.round(top)}px`;
+    }
+
+    desk.querySelectorAll<HTMLButtonElement>("[data-rename-speaker]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        editingKey = btn.dataset.renameSpeaker ?? null;
+        if (!editingKey) return;
+        lastRenameTrigger = btn;
+        closeExport(false);
+        rsTitle.textContent = `Rename “${names[editingKey]}”`;
+        rsInput.value = names[editingKey];
+        renameSheet.hidden = false;
+        positionRenameSheet(btn);
+        rsInput.focus();
+        rsInput.select();
+      });
+    });
+
+    rsPicks.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!editingKey) return;
+        applySpeakerName(editingKey, btn.dataset.rsPick ?? "");
+        closeRename(true);
+      });
+    });
+
+    rsForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (editingKey) applySpeakerName(editingKey, rsInput.value);
+      closeRename(true);
+    });
+
+    rsCloses.forEach((b) => b.addEventListener("click", () => closeRename(true)));
+
+    // Export menu with edge-aware horizontal alignment
+    exportTrigger.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const open = exportMenu.hidden;
+      closeRename(false);
+      exportMenu.hidden = !open;
+      exportTrigger.setAttribute("aria-expanded", String(open));
+      if (open) {
+        const mainRect = appMain.getBoundingClientRect();
+        const trigRect = exportTrigger.getBoundingClientRect();
+        const alignLeft = trigRect.right - 236 < mainRect.left + 8;
+        exportMenu.classList.toggle("align-left", alignLeft);
+      }
+    });
+
+    desk.querySelectorAll<HTMLButtonElement>("[data-export-choice]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const fmt = btn.dataset.exportChoice;
+        closeExport(true);
+        exportToast.textContent = `Exported Autumn planning as ${fmt}`;
+        setTimeout(() => (exportToast.textContent = ""), 2800);
+      });
+    });
+
+    document.addEventListener("click", (e) => {
+      const target = e.target as Node;
+      if (!exportMenu.hidden && !exportMenu.contains(target) && !exportTrigger.contains(target)) {
+        closeExport(false);
+      }
+      if (!renameSheet.hidden && !renameSheet.contains(target)) {
+        closeRename(false);
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      if (!exportMenu.hidden) {
+        e.preventDefault();
+        closeExport(true);
+      } else if (!renameSheet.hidden) {
+        e.preventDefault();
+        closeRename(true);
+      }
+    });
+  }
+</script>
 
 <style>
-  .meeting-grid {
+  .meetings-head {
     display: grid;
-    gap: clamp(1.5rem, 3vw, 2.5rem);
-    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-    align-items: center;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.85fr);
+    gap: clamp(1.3rem, 3vw, 2.6rem);
+    align-items: end;
+    margin-bottom: clamp(1.6rem, 3vw, 2.3rem);
   }
 
-  @media (max-width: 54rem) {
-    .meeting-grid {
+  .meetings-head > div:first-child {
+    display: grid;
+    gap: 0.85rem;
+  }
+
+  .meetings-highlights {
+    display: grid;
+    gap: 0.7rem;
+  }
+
+  .m-chip {
+    display: grid;
+    gap: 0.15rem;
+    padding: 0.8rem 1rem;
+    border-radius: 15px 14px 15px 16px;
+    box-shadow: var(--raise-sm);
+  }
+
+  .m-chip strong {
+    font-size: 0.96rem;
+    font-weight: 630;
+  }
+
+  /* ---- Quiet app shell -------------------------------------------------- */
+  .app-shell {
+    display: grid;
+    grid-template-columns: 5.5rem minmax(0, 1fr);
+    overflow: visible;
+    padding: 0.7rem 0.7rem 0.7rem 0;
+  }
+
+  .app-rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.5rem 0.45rem 1rem;
+  }
+
+  .rail-item {
+    display: grid;
+    justify-items: center;
+    gap: 0.22rem;
+    width: 4.3rem;
+    padding: 0.55rem 0.25rem;
+    border-radius: 13px;
+    font-size: 0.68rem;
+    color: var(--soft-ink);
+  }
+
+  .rail-item.is-selected {
+    color: var(--dye-ink);
+    font-weight: 600;
+  }
+
+  .app-main {
+    position: relative;
+    border-radius: 20px;
+    padding: clamp(1.1rem, 2.4vw, 1.85rem);
+    display: grid;
+    gap: 1.1rem;
+    box-shadow:
+      inset 1px 1.2px 1px var(--surface-highlight-color),
+      0 -1px 0 var(--edge),
+      -2px 0 6px -2px var(--contact);
+  }
+
+  .meeting-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+
+  .meeting-title-group {
+    display: grid;
+    gap: 0.25rem;
+  }
+
+  .meeting-title-group h3 {
+    font-size: clamp(1.35rem, 2.1vw, 1.85rem);
+  }
+
+  .meeting-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.85rem;
+  }
+
+  .echo-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .echo-toggle input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .echo-slot {
+    position: relative;
+    width: 2.3rem;
+    height: 1.28rem;
+    border-radius: 999px;
+    background: var(--well);
+    box-shadow: var(--press);
+    transition: background-color 180ms var(--ease-settle);
+  }
+
+  .echo-knob {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: calc(1.28rem - 4px);
+    height: calc(1.28rem - 4px);
+    border-radius: 50%;
+    background-color: var(--sheet);
+    background-image: var(--paper-image);
+    background-size: var(--paper-tile);
+    background-blend-mode: multiply;
+    box-shadow: var(--raise-sm);
+    transition: transform 220ms var(--ease-spring);
+  }
+
+  :global([data-theme="basalt"]) .echo-knob {
+    background-blend-mode: soft-light;
+  }
+
+  .echo-toggle input:checked + .echo-slot {
+    background: color-mix(in srgb, var(--dye) 45%, var(--well));
+  }
+
+  .echo-toggle input:checked + .echo-slot .echo-knob {
+    transform: translateX(1rem);
+  }
+
+  :global([data-theme="basalt"]) .echo-toggle input:checked + .echo-slot .echo-knob {
+    background-color: var(--dye);
+    background-blend-mode: multiply;
+  }
+
+  .echo-toggle input:focus-visible + .echo-slot {
+    outline: 2.5px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  .export-wrap {
+    position: relative;
+  }
+
+  .export-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.42rem 0.82rem 0.46rem;
+    border: 0.5px solid transparent;
+    border-radius: 11px;
+    background-color: var(--sheet);
+    background-image: var(--paper-image);
+    background-size: var(--paper-tile);
+    background-blend-mode: multiply;
+    background-origin: border-box;
+    box-shadow: var(--raise-sm);
+    font-size: 0.85rem;
+    font-weight: 580;
+  }
+
+  :global([data-theme="basalt"]) .export-btn {
+    background-blend-mode: soft-light;
+  }
+
+  .export-btn:active {
+    transform: translateY(1px);
+    box-shadow: var(--press);
+  }
+
+  .export-menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 0.45rem);
+    width: min(14.8rem, calc(100vw - 3.6rem));
+    padding: 0.4rem;
+    border-radius: 14px;
+    display: grid;
+    gap: 0.15rem;
+    z-index: 12;
+    box-shadow:
+      inset 1px 1px 1px var(--surface-highlight-color),
+      0 2px 0 var(--edge),
+      0 10px 18px -6px var(--contact);
+  }
+
+  .export-menu.align-left {
+    right: auto;
+    left: 0;
+  }
+
+  .export-menu[hidden] {
+    display: none;
+  }
+
+  .exp-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.45rem 0.65rem;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    text-align: left;
+    font-size: 0.86rem;
+  }
+
+  .exp-item.is-primary {
+    font-weight: 630;
+  }
+
+  .exp-item:hover {
+    background-color: var(--sheet);
+    background-image: var(--paper-image);
+    background-size: var(--paper-tile);
+    background-blend-mode: multiply;
+    box-shadow: var(--raise-sm);
+  }
+
+  :global([data-theme="basalt"]) .exp-item:hover {
+    background-blend-mode: soft-light;
+  }
+
+  .exp-divider {
+    height: 1px;
+    background: var(--line);
+    margin: 0.2rem 0.4rem;
+  }
+
+  .meeting-tabs-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.9rem;
+  }
+
+  .mtabs {
+    display: inline-grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 0.24rem;
+    gap: 0.2rem;
+  }
+
+  .mtab {
+    padding: 0.36rem 0.95rem 0.4rem;
+    border: 0.5px solid transparent;
+    border-radius: 10px;
+    background: transparent;
+    font-size: 0.86rem;
+    font-weight: 580;
+    color: var(--soft-ink);
+  }
+
+  .mtab[aria-selected="true"] {
+    border-color: var(--ink-edge-light) transparent transparent var(--ink-edge-light);
+    background-color: var(--dye);
+    background-image: var(--dye-layers);
+    background-size: var(--dye-size);
+    background-blend-mode: var(--dye-blend);
+    background-origin: border-box;
+    color: var(--dye-ink);
+    box-shadow: 0 1.5px 0 #1f2a1c;
+  }
+
+  .export-toast {
+    color: var(--dye);
+    font-weight: 600;
+  }
+
+  /* ---- Passages --------------------------------------------------------- */
+  .passages {
+    display: grid;
+    gap: 0.8rem;
+  }
+
+  .passages[hidden],
+  .notes-panel[hidden] {
+    display: none;
+  }
+
+  .passage {
+    display: grid;
+    gap: 0.32rem;
+    padding: 0.78rem 0.95rem;
+    border-radius: 13px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .passage.is-echo {
+    background: var(--ochre-fill);
+    border: 1px dashed var(--ochre);
+    animation: echo-reveal 240ms var(--ease-settle);
+  }
+
+  @keyframes echo-reveal {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  .passage.is-echo-hidden {
+    display: none;
+  }
+
+  .passage.is-flash {
+    animation: passage-pulse 720ms var(--ease-settle);
+  }
+
+  @keyframes passage-pulse {
+    0% {
+      background: var(--ochre-fill);
+    }
+    100% {
+      background: transparent;
+    }
+  }
+
+  .passage-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+  }
+
+  .speaker-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.14rem 0.5rem 0.18rem;
+    margin-left: -0.5rem;
+    border: 0.5px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    font-size: 0.86rem;
+    font-weight: 650;
+    color: var(--dye);
+    transition:
+      background-color var(--motion-control) var(--ease-settle),
+      box-shadow var(--motion-control) var(--ease-settle);
+  }
+
+  .speaker-btn:hover {
+    background-color: var(--sheet);
+    background-image: var(--paper-image);
+    background-size: var(--paper-tile);
+    background-blend-mode: multiply;
+    background-origin: border-box;
+    box-shadow: var(--raise-sm);
+  }
+
+  :global([data-theme="basalt"]) .speaker-btn:hover {
+    background-blend-mode: soft-light;
+  }
+
+  .echo-tag {
+    padding: 0.08rem 0.48rem;
+    border-radius: 6px;
+    color: var(--ochre-ink);
+    font-weight: 600;
+  }
+
+  .passage-text {
+    font-size: 0.98rem;
+    line-height: 1.52;
+  }
+
+  /* ---- Notes panel ------------------------------------------------------ */
+  .notes-panel {
+    display: grid;
+    gap: 0.85rem;
+  }
+
+  .notes-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 0.6rem;
+  }
+
+  .notes-list li {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.7rem 0.9rem;
+    border-radius: 12px;
+    background: var(--well);
+    font-size: 0.96rem;
+  }
+
+  .cite-btn {
+    flex: none;
+    padding: 0.16rem 0.52rem;
+    border: 0.5px solid transparent;
+    border-radius: 7px;
+    background-color: var(--sheet);
+    background-image: var(--paper-image);
+    background-size: var(--paper-tile);
+    background-blend-mode: multiply;
+    background-origin: border-box;
+    box-shadow: var(--raise-sm);
+    font-size: 0.78rem;
+    font-weight: 620;
+    color: var(--dye);
+  }
+
+  :global([data-theme="basalt"]) .cite-btn {
+    background-blend-mode: soft-light;
+  }
+
+  /* ---- Inline Rename Speaker Sheet -------------------------------------- */
+  .rename-sheet {
+    position: absolute;
+    left: clamp(1rem, 3vw, 2rem);
+    top: 6.2rem;
+    width: min(20rem, calc(100% - 2rem));
+    padding: 0.95rem;
+    border-radius: 16px;
+    z-index: 9;
+    display: grid;
+    gap: 0.7rem;
+    box-shadow:
+      inset 1px 1px 1px var(--surface-highlight-color),
+      0 2px 0 var(--edge),
+      0 14px 24px -8px var(--contact);
+  }
+
+  .rename-sheet[hidden] {
+    display: none;
+  }
+
+  .rs-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.94rem;
+  }
+
+  .rs-close {
+    display: grid;
+    place-items: center;
+    width: 1.7rem;
+    height: 1.7rem;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--soft-ink);
+  }
+
+  .rs-form {
+    display: grid;
+    gap: 0.65rem;
+  }
+
+  .rs-input {
+    width: 100%;
+    padding: 0.48rem 0.7rem;
+    border: 0;
+    font-size: 0.94rem;
+  }
+
+  .rs-quick {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .rs-chip {
+    padding: 0.25rem 0.6rem;
+    border: 0.5px solid transparent;
+    border-radius: 8px;
+    background-color: var(--sheet);
+    background-image: var(--paper-image);
+    background-size: var(--paper-tile);
+    background-blend-mode: multiply;
+    background-origin: border-box;
+    box-shadow: var(--raise-sm);
+    font-size: 0.8rem;
+  }
+
+  :global([data-theme="basalt"]) .rs-chip {
+    background-blend-mode: soft-light;
+  }
+
+  .rs-actions {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  .rs-save,
+  .rs-cancel {
+    padding: 0.45rem 0.85rem;
+    font-size: 0.84rem;
+    border-radius: 10px;
+  }
+
+  @media (max-width: 58rem) {
+    .meetings-head {
       grid-template-columns: minmax(0, 1fr);
+    }
+
+    .app-shell {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 0.5rem;
+    }
+
+    .app-rail {
+      flex-direction: row;
+      justify-content: space-around;
+      padding: 0.25rem 0 0.6rem;
+    }
+
+    .app-main {
+      border-radius: 16px;
     }
   }
 </style>

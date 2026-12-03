@@ -1,32 +1,31 @@
-import { formatBytes, installed, type ModelEntry } from "./model-library";
+import type { ModelEntry } from "./model-library";
 
-/** Optional preview model used beside speech models other than SonoJot Parakeet. */
+/** Retired Moonshine helper ID; kept only so existing installs stay removable on disk. */
 export const LIVE_PREVIEW_MODEL = "moonshine-tiny-streaming";
 
-/** SonoJot Parakeet drafts its own preview, so it needs no helper model. */
+/** Legacy export retained for tests; every speech model now drafts its own preview. */
 export const PARAKEET_PREVIEW_MODEL = "parakeet-tdt-0.6b-v2-sonojot-ft2";
 
-/** True when the dictation model shows live text without the helper. */
+/** Every dictation speech model drafts live text itself, with no extra helper download. */
 export function previewBuiltIn(speechModel: string): boolean {
-  return speechModel === PARAKEET_PREVIEW_MODEL;
+  return speechModel.trim().length > 0;
+}
+
+/**
+ * The separate Moonshine Tiny Streaming helper is retired; every speech model
+ * handles live preview natively, matching `live_preview::wanted` in Rust.
+ */
+export function previewHelperWanted(_speechModel: string): boolean {
+  return false;
 }
 
 export const LIVE_PREVIEW_SUMMARY =
   "A quick draft of your words while you speak. It can be wrong and never reaches your text.";
 
-/** Help for the Live preview switch: what it does, then what it still needs. */
+/** Help for the Live preview switch. */
 export function livePreviewHelpText(
-  model: ModelEntry | undefined,
-  speechModel: string,
+  _model: ModelEntry | undefined,
+  _speechModel: string,
 ): string {
-  const summary = LIVE_PREVIEW_SUMMARY;
-  if (previewBuiltIn(speechModel))
-    return `${summary} Uses SonoJot Parakeet, with no extra model to download.`;
-  if (!model) return summary;
-  if (!model.supported) return `${summary} Not available on this computer yet.`;
-  if (!installed(model))
-    return `${summary} Needs ${model.name} (${formatBytes(model.totalBytes || model.diskBytes)}).`;
-  if (/^moonshine-(small|medium)$/.test(speechModel))
-    return `${summary} Your Moonshine speech model already shows live text.`;
-  return summary;
+  return `${LIVE_PREVIEW_SUMMARY} Uses your speech model, with no extra download.`;
 }

@@ -1,0 +1,161 @@
+{
+  "sampleRate": 16000,
+  "format": "PCM16 mono",
+  "fixtures": {
+    "dictation": {
+      "file": "dictation-speechlike.wav",
+      "seconds": 3.6,
+      "sha256": "99f35586832450b402125a20f817625642b40f9f3f26e2f7f4cdf9718a3dc259",
+      "peakBlockDbfs": -19.4,
+      "words": [
+        {
+          "text": "please",
+          "start": 0.45,
+          "end": 0.75
+        },
+        {
+          "text": "ask",
+          "start": 0.83,
+          "end": 1.07
+        },
+        {
+          "text": "grock",
+          "start": 1.15,
+          "end": 1.49
+        },
+        {
+          "text": "about",
+          "start": 1.57,
+          "end": 1.87
+        },
+        {
+          "text": "the",
+          "start": 1.95,
+          "end": 2.11
+        },
+        {
+          "text": "castrel",
+          "start": 2.19,
+          "end": 2.61
+        },
+        {
+          "text": "launch",
+          "start": 2.69,
+          "end": 3.05
+        }
+      ],
+      "transcript": "please ask grock about the castrel launch"
+    },
+    "silence": {
+      "file": "silence.wav",
+      "seconds": 2,
+      "sha256": "289f3efab2b7aa8e708ff6b124f51626ff18db1f3b155206a0199a62df6458eb",
+      "peakBlockDbfs": -65.3,
+      "words": [],
+      "transcript": ""
+    },
+    "meeting-mic": {
+      "file": "meeting-microphone.wav",
+      "seconds": 7.2,
+      "sha256": "fe8bbac3697741fb518e3379f1703fdce3251f4ac2d0bde3c276c7d3ee68cc00",
+      "peakBlockDbfs": -19.3,
+      "words": [
+        {
+          "text": "can",
+          "start": 0.3,
+          "end": 0.5
+        },
+        {
+          "text": "we",
+          "start": 0.58,
+          "end": 0.76
+        },
+        {
+          "text": "ship",
+          "start": 0.84,
+          "end": 1.14
+        },
+        {
+          "text": "friday",
+          "start": 1.22,
+          "end": 1.64
+        },
+        {
+          "text": "agreed",
+          "start": 4.5,
+          "end": 4.9
+        },
+        {
+          "text": "thanks",
+          "start": 4.98,
+          "end": 5.34
+        }
+      ],
+      "transcript": "can we ship friday agreed thanks"
+    },
+    "meeting-system": {
+      "file": "meeting-system.wav",
+      "seconds": 7.2,
+      "sha256": "52ef399263e3d9698165d4b15b24503d83dae1d803bbac15e052f55f25b07f40",
+      "peakBlockDbfs": -19.7,
+      "words": [
+        {
+          "text": "the",
+          "start": 1.9,
+          "end": 2.06
+        },
+        {
+          "text": "build",
+          "start": 2.14,
+          "end": 2.44
+        },
+        {
+          "text": "is",
+          "start": 2.52,
+          "end": 2.68
+        },
+        {
+          "text": "green",
+          "start": 2.76,
+          "end": 3.1
+        },
+        {
+          "text": "i",
+          "start": 3.2,
+          "end": 3.34
+        },
+        {
+          "text": "will",
+          "start": 3.42,
+          "end": 3.62
+        },
+        {
+          "text": "send",
+          "start": 3.7,
+          "end": 3.98
+        },
+        {
+          "text": "notes",
+          "start": 4.06,
+          "end": 4.42
+        },
+        {
+          "text": "see",
+          "start": 5.9,
+          "end": 6.16
+        },
+        {
+          "text": "you",
+          "start": 6.24,
+          "end": 6.46
+        },
+        {
+          "text": "then",
+          "start": 6.54,
+          "end": 6.84
+        }
+      ],
+      "transcript": "the build is green i will send notes see you then"
+    }
+  }
+}

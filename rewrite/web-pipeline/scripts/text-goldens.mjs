@@ -4,9 +4,10 @@
  * cargo build --manifest-path rewrite/src-tauri/Cargo.toml --features fidelity-eval --bin fidelity_eval --bin punctuation_probe --example text_tokenizer_goldens -j 6
  * Copy the built executables (fidelity_eval, examples/text_tokenizer_goldens) into .scratch/bin before
  * running this script, or set SONOJOT_RUST_BIN to a folder that holds them.
- * SONOJOT_PUNCT_MODEL_DIR is the punctuation package the browser ships (src/models.ts PUNCTUATION), as
- * the desktop installs it: v4 also needs the installer's manifest.json (delete and case thresholds), or the
- * desktop falls back to rules and this script stops at the first row;
+ * SONOJOT_PUNCT_MODEL_DIR is the formatting package the browser ships (src/models.ts PUNCTUATION): a
+ * folder holding the format head's graph, format_head_vocab.json and format_head_inference_profiles.json,
+ * which the desktop loads as a format head when it is given as an override. (An older token-classifier
+ * package such as punct-v4 also works; it needs the installer's manifest.json, and adds tokenizer probes.)
  * SONOJOT_MODELS_ROOT is the desktop models root (default %LOCALAPPDATA%/SonoJot/models/rewrite; any
  * folder that holds the pinned ONNX Runtime in optional/sherpa-runtime works for these text-only rows).
  * SONOJOT_MODELS_ROOT is required where LOCALAPPDATA is not set.
@@ -24,7 +25,7 @@ const modelRoot =
   process.env.SONOJOT_MODELS_ROOT ??
   (process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "SonoJot/models/rewrite") : undefined);
 if (!modelRoot) throw new Error("Set SONOJOT_MODELS_ROOT");
-const modelDir = process.env.SONOJOT_PUNCT_MODEL_DIR ?? path.join(modelRoot, "punctuation/sonojot-punct-v4");
+const modelDir = process.env.SONOJOT_PUNCT_MODEL_DIR ?? path.join(modelRoot, "punctuation/sonojot-format-head-en-v1");
 const packageId = path.basename(path.resolve(modelDir));
 fs.mkdirSync(scratch, { recursive: true });
 const temp = fs.mkdtempSync(path.join(scratch, "text-goldens-"));
@@ -87,52 +88,62 @@ function evaluate(rules) {
 }
 const pipeline = evaluate(false),
   rules = evaluate(true);
+// The format head reads English only: text that is mostly other words goes to
+// the rules on purpose (format_head.rs english_enough), on both sides.
+const formatHead = fs.existsSync(path.join(modelDir, "format_head_vocab.json"));
+const languageGate = [];
 const cases = rows.map((row) => {
   const result = pipeline.get(row.id),
     rule = rules.get(row.id);
   if (typeof result?.final_text !== "string" || typeof rule?.final_text !== "string")
     throw new Error(`Missing ${row.id}`);
-  if (result.punctuation_stage && result.punctuation_stage !== "punctuation_model")
-    throw new Error(`Fallback: ${row.id}`);
+  if (result.punctuation_stage && result.punctuation_stage !== "punctuation_model") {
+    if (!formatHead || result.punctuation_stage !== "punctuation_rules") throw new Error(`Fallback: ${row.id}`);
+    languageGate.push(row.id);
+  }
   return { ...row, expected: result.final_text, rulesExpected: rule.final_text };
 });
-const config = JSON.parse(fs.readFileSync(path.join(modelDir, "punct-config.json"), "utf8"));
-const exceptions = new Set(config.lowercase_words_except);
-const samples = new Set([
-  ".",
-  ",",
-  "?",
-  " café",
-  " cafe\u0301",
-  " naïve",
-  " İstanbul",
-  " Straße",
-  " ٢٣",
-  " 0123456789",
-  " don't",
-  " don’t",
-  " 😀",
-  " 👩🏽‍💻",
-  " 中文",
-  " 日本語",
-  " 한글",
-  " a\u200db",
-  " <mask>",
-  " \u00a0",
-  " Ⅳ",
-  " ﬁ",
-  " \u0000",
-]);
-for (const row of cases)
-  for (const match of row.rulesExpected.matchAll(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu)) {
-    const lower = match[0].toLowerCase();
-    samples.add(config.word_prefix + (exceptions.has(lower) ? match[0] : lower));
-  }
-const tokenInput = path.join(temp, "token-input.json"),
-  tokenOutput = path.join(temp, "token-output.json");
-fs.writeFileSync(tokenInput, JSON.stringify([...samples]));
-run("text_tokenizer_goldens", [path.join(modelDir, "tokenizer.json"), tokenInput, tokenOutput], "tokenizer");
-const tokenizerCases = JSON.parse(fs.readFileSync(tokenOutput, "utf8"));
+// Tokenizer probes exist only for the token-classifier packages; the format head maps whole words.
+let tokenizerCases;
+if (fs.existsSync(path.join(modelDir, "tokenizer.json"))) {
+  const config = JSON.parse(fs.readFileSync(path.join(modelDir, "punct-config.json"), "utf8"));
+  const exceptions = new Set(config.lowercase_words_except);
+  const samples = new Set([
+    ".",
+    ",",
+    "?",
+    " café",
+    " cafe\u0301",
+    " naïve",
+    " İstanbul",
+    " Straße",
+    " ٢٣",
+    " 0123456789",
+    " don't",
+    " don’t",
+    " 😀",
+    " 👩🏽‍💻",
+    " 中文",
+    " 日本語",
+    " 한글",
+    " a\u200db",
+    " <mask>",
+    " \u00a0",
+    " Ⅳ",
+    " ﬁ",
+    " \u0000",
+  ]);
+  for (const row of cases)
+    for (const match of row.rulesExpected.matchAll(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu)) {
+      const lower = match[0].toLowerCase();
+      samples.add(config.word_prefix + (exceptions.has(lower) ? match[0] : lower));
+    }
+  const tokenInput = path.join(temp, "token-input.json"),
+    tokenOutput = path.join(temp, "token-output.json");
+  fs.writeFileSync(tokenInput, JSON.stringify([...samples]));
+  run("text_tokenizer_goldens", [path.join(modelDir, "tokenizer.json"), tokenInput, tokenOutput], "tokenizer");
+  tokenizerCases = JSON.parse(fs.readFileSync(tokenOutput, "utf8"));
+}
 const sourceData = (file) =>
   JSON.parse(fs.readFileSync(path.resolve(pkg, "../src-tauri/src/written_form", file), "utf8"));
 const classes = new Set(
@@ -168,10 +179,11 @@ const fixtures = {
   policy: `conservative-v1; local-rules; ${packageId}; written-form model for Clean, off for Format`,
   inputs: inputs.length,
   rows: cases,
-  tokenizerCases,
+  ...(tokenizerCases ? { tokenizerCases } : {}),
   writtenFormCases,
   termCases: termData.render_terms,
 };
 fs.mkdirSync(path.join(pkg, "test/fixtures"), { recursive: true });
 fs.writeFileSync(path.join(pkg, "test/fixtures/text-parity.json"), JSON.stringify(fixtures, null, 2) + "\n");
-console.log(`Wrote ${cases.length} goldens, ${tokenizerCases.length} tokenizer probes. Evidence: ${temp}`);
+console.log(`Wrote ${cases.length} goldens, ${tokenizerCases?.length ?? 0} tokenizer probes. Evidence: ${temp}`);
+if (languageGate.length) console.log(`Rules by the English check: ${languageGate.join(", ")}`);

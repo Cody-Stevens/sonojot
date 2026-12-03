@@ -12,7 +12,9 @@ export interface WorkerConfig {
    */
   modelUrl: string | Record<string, string>;
   device: "auto" | Device;
-  /** Download and run SonoJot Punctuation (303 MB). Off: rules only, on the speech model's own punctuation. */
+  /** The speech model: "parakeet" (SonoJot Parakeet, default) or "micro" (SonoJot Micro). */
+  speechModel?: import("./models.ts").SpeechModel;
+  /** Download and run the formatting model. Off: rules only, on the speech model's own punctuation. */
   punctuation: boolean;
   maxAgeDays: number;
   /** Where onnxruntime-web finds its .wasm/.mjs files; absolute URLs (the page resolves relative ones). */

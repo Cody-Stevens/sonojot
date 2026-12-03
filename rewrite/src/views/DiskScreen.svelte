@@ -24,7 +24,11 @@
     updateStatus,
   } from "../lib/model-updates";
   import { speechChoice } from "../lib/speech-choice.svelte";
-  import { PUNCTUATION_MODEL, activePunctuation } from "../lib/punctuation";
+  import {
+    PUNCTUATION_MODEL,
+    activePunctuation,
+    bringsOwnPunctuation,
+  } from "../lib/punctuation";
   import SettingRow from "../components/SettingRow.svelte";
   import { app } from "../lib/app.svelte";
   import { ai } from "../lib/ai.svelte";
@@ -231,7 +235,8 @@
       {#if selected === model.id}<div class="row-pocket disk-detail">
           <p class="field-help">{model.guidance}</p>
           {#if update}<div class="actions update-row">
-              <span class="field-help" role="status">{updateStatus(update)}</span
+              <span class="field-help" role="status"
+                >{updateStatus(update)}</span
               >{#if update.state === "available" && !update.automatic}<button
                   class="button small"
                   onclick={() => modelUpdates.start(update.id)}
@@ -314,17 +319,17 @@
       </div>
     </div>
   </SettingRow>
-  {#if punctuation && !punctuationReady && !modelUnavailableReason(punctuation)}
+  {#if punctuation && !punctuationReady && !modelUnavailableReason(punctuation) && !bringsOwnPunctuation(app.snapshot.settings.asrModel)}
     <SettingRow
-      label="Punctuation"
-      help="Optional local punctuation and vocabulary support"
+      label="Formatting"
+      help="Optional local punctuation, capitals, numbers and dates"
       layout="action"
     >
       <button
         class="button small"
         disabled={locked || speechChoice.locked}
         onclick={() => punctuation && speechChoice.use(punctuation, "helper")}
-        >Install punctuation model</button
+        >Install formatting model</button
       >
     </SettingRow>
   {/if}

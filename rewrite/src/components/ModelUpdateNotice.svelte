@@ -45,7 +45,10 @@
           >{single.state === "failed" ? "Close" : "Later"}</button
         >{/if}
     </div>
-  </div>{:else if shown.length > 1}<div class="notice model-update" role="status">
+  </div>{:else if shown.length > 1}<div
+    class="notice model-update"
+    role="status"
+  >
     <span
       >{waiting.length > 1
         ? `Updates for ${waiting.length} models: ${waiting.map((update) => update.name).join(", ")}.`
@@ -54,8 +57,7 @@
     <div class="actions">
       {#if waiting.length > 1}<button
           class="button"
-          onclick={() => modelUpdates.start()}
-          >{updateAllLabel(waiting)}</button
+          onclick={() => modelUpdates.start()}>{updateAllLabel(waiting)}</button
         >{/if}
       {#if place === "window" && !shown.some(updateRunning)}<button
           class="button"

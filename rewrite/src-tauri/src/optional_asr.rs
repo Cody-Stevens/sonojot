@@ -308,7 +308,101 @@ const QWEN: OptionalModel = OptionalModel {
     ],
 };
 
-pub const MODELS: &[OptionalModel] = &[PARAKEET, PARAKEET_FT2, QWEN];
+/// The Apache-2.0 format head every edge SonoJot v1 repository bundles: the
+/// vocabulary, thresholds, inference profiles and license are byte-identical
+/// across tiers; only the graph differs.
+const FORMAT_HEAD_VOCAB: PinnedFile = PinnedFile { relative: "format_head/format_head_vocab.json", bytes: 167_527, sha256: "d627c4d2bad59ef55c86852a81fe09b7f443584ce0c009036462b0c34c748b86" };
+const FORMAT_HEAD_THRESHOLDS: PinnedFile = PinnedFile { relative: "format_head/format_head_thresholds.json", bytes: 131, sha256: "ede90441262a27c7dbd227679dcfdba662fd88f6def41209b368b9e26ff64126" };
+const FORMAT_HEAD_PROFILES: PinnedFile = PinnedFile { relative: "format_head/format_head_inference_profiles.json", bytes: 5_040, sha256: "a8c380b3635d21527bbc24f08ef73ebb38806da6cfe88163c3518dd88affa832" };
+const FORMAT_HEAD_LICENSE: PinnedFile = PinnedFile { relative: "format_head/LICENSE", bytes: 11_358, sha256: "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30" };
+const APACHE_LICENSE: PinnedFile = PinnedFile { relative: "LICENSE", bytes: 11_358, sha256: "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30" };
+/// Granite frontend assets, identical in the Desktop and Mobile repositories.
+const GRANITE_FRONTEND: [PinnedFile; 6] = [
+    PinnedFile { relative: "frontend_assets/en_vocab_tables.json", bytes: 107_834, sha256: "5cc6d4de19b8726d12668affbad6f13b43c38a52634be694c06c7a5aea931a4f" },
+    PinnedFile { relative: "frontend_assets/frontend_meta.json", bytes: 138_364, sha256: "6fc377543e739071f60df928473259bbf3cdb5183ef0cf0ff8484963e4f4043b" },
+    PinnedFile { relative: "frontend_assets/hann_win.npy", bytes: 1_728, sha256: "138de18ad784bd866e7ebe9807f1713b69cebe99ebf43dd85dd85abab294eb88" },
+    PinnedFile { relative: "frontend_assets/id_to_token.json", bytes: 112_895, sha256: "7a82be4b5b997f13e3d9b55f75155a8e9394e3300f348e8947dd8c07ae28d955" },
+    PinnedFile { relative: "frontend_assets/mel_fb.npy", bytes: 82_368, sha256: "26a85961bd2ba16affb964d7582f9e8912c03708643555e1fba59d2dadeeeead" },
+    PinnedFile { relative: "frontend_assets/window_padded.npy", bytes: 2_176, sha256: "298c9c30721400787f73707798f50648375172036bed724e306e2337c5160665" },
+];
+
+/// SonoJot Desktop Live EN v1 (Granite TurboCTC 470M, 4-bit, KenLM 4-gram).
+/// Published December 1, 2026; sizes from the Hub tree and hashes from the
+/// repository's SHA256SUMS. The pinned revision is the Sprint 21A renderer
+/// update, whose pinned files are byte-identical to the first release. Runs
+/// on `granite_ctc` (`sonojot_models::Runtime::GraniteCtc`).
+const SONOJOT_DESKTOP: OptionalModel = OptionalModel {
+    id: crate::sonojot_models::DESKTOP_EN_V1,
+    name: "SonoJot Desktop Live",
+    description: "English · SonoJot Desktop Live EN v1",
+    repo: "SonoJot/sonojot-desktop-en-v1",
+    revision: "95ea4079b1c3344809ca1bcb68eaff66def52185",
+    previous: &[],
+    update_note: "",
+    files: &[
+        PinnedFile { relative: "G470-P9-en-gptq-all160.onnx", bytes: 259_396_913, sha256: "2b21607ba19edae932a8fdc09a6ae499483adc13d307ccb808c69b542faede2a" },
+        PinnedFile { relative: "permissive_4gram_mkn.arpa.gz", bytes: 4_055_992, sha256: "d637ef523bfa7567144b50b135f1a32432ebd2d21911998bc830f33b570dcc3f" },
+        PinnedFile { relative: "format_head/format_head_desktop_int8.onnx", bytes: 6_251_134, sha256: "0d217b3098d2cafeff4e0584df9c0c8c51f79ad41600348fce4ffffab58340ad" },
+        FORMAT_HEAD_VOCAB, FORMAT_HEAD_THRESHOLDS, FORMAT_HEAD_PROFILES, FORMAT_HEAD_LICENSE,
+        GRANITE_FRONTEND[0], GRANITE_FRONTEND[1], GRANITE_FRONTEND[2], GRANITE_FRONTEND[3], GRANITE_FRONTEND[4], GRANITE_FRONTEND[5],
+        PinnedFile { relative: "config.json", bytes: 2_173, sha256: "4c1c0f33b3f1be473c10ff9bb5a185da990faff968decde84c556a5f77c0633b" },
+        PinnedFile { relative: "inference_recipe.json", bytes: 3_143, sha256: "e554d5b07d1ac526fca6b9b0c984a7c3f5184ddb2ce9f9edebd8e6be20edfce3" },
+        APACHE_LICENSE,
+    ],
+};
+
+/// SonoJot Mobile EN v1 (8-layer Granite CTC, 4-bit, KenLM 5-gram). Same
+/// runtime as Desktop.
+const SONOJOT_MOBILE: OptionalModel = OptionalModel {
+    id: crate::sonojot_models::MOBILE_EN_V1,
+    name: "SonoJot Mobile",
+    description: "English · SonoJot Mobile EN v1",
+    repo: "SonoJot/sonojot-mobile-en-v1",
+    revision: "4b7539e046d8aeacc34929b8bbf640ca232ab069",
+    previous: &[],
+    update_note: "",
+    files: &[
+        PinnedFile { relative: "Granite-8L-Nano-P9-en-gptq-all80.onnx", bytes: 131_030_296, sha256: "1b4461d17a7a26fa3fd4d06fe98aa409d8058342272050ac8ada882e986bb4bb" },
+        PinnedFile { relative: "permissive_v2_5gram_kn.arpa.gz", bytes: 5_241_268, sha256: "d0f4620bb00217c08526b1b27c0b4e08de26b0e3c1069fb646edca177ab5c6ad" },
+        PinnedFile { relative: "format_head/format_head_mobile_int8.onnx", bytes: 6_251_135, sha256: "6226a1c405edf2e88cee4f5d3842661bbbe44a2803aaa8fc4bad20c60a2a9ec8" },
+        FORMAT_HEAD_VOCAB, FORMAT_HEAD_THRESHOLDS, FORMAT_HEAD_PROFILES, FORMAT_HEAD_LICENSE,
+        GRANITE_FRONTEND[0], GRANITE_FRONTEND[1], GRANITE_FRONTEND[2], GRANITE_FRONTEND[3], GRANITE_FRONTEND[4], GRANITE_FRONTEND[5],
+        PinnedFile { relative: "config.json", bytes: 1_902, sha256: "36fbfef146f369f9e62da14bc4d00646244a1f81d9ff2cb1add4966e50ae6467" },
+        PinnedFile { relative: "inference_recipe.json", bytes: 2_072, sha256: "17218faef4a068125fa99d7874992688334399c9f41776964d73c6cfbd3730f6" },
+        APACHE_LICENSE,
+    ],
+};
+
+/// SonoJot Micro EN v1 (FastConformer TDT 110M fine-tune of
+/// nvidia/parakeet-tdt_ctc-110m, CC BY 4.0). Runs on the existing sherpa-onnx
+/// `nemo_transducer` path with the smaller `b128_pe1250` encoder (the repo's
+/// default variant, chunks up to 100 s). README.md carries the attribution.
+const SONOJOT_MICRO: OptionalModel = OptionalModel {
+    id: crate::sonojot_models::MICRO_EN_V1,
+    name: "SonoJot Micro",
+    description: "English · SonoJot Micro EN v1",
+    repo: "SonoJot/sonojot-micro-en-v1",
+    revision: "a6390268096b89aede11c204a1ebdfe95b49f0b7",
+    previous: &[],
+    update_note: "",
+    files: &[
+        PinnedFile { relative: "encoder.b128_pe1250.int8.onnx", bytes: 63_060_112, sha256: "e007aa7a8dcafd403613a4074f2ebae1a70267230dbfbc75e0105b1446f0eb2a" },
+        PinnedFile { relative: "decoder.int8.onnx", bytes: 3_981_473, sha256: "eb82d6c2b4d603839f70397dab90ec38c5650ae6066d469975347461af4625b0" },
+        PinnedFile { relative: "joiner.int8.onnx", bytes: 1_424_659, sha256: "f5090c59026e24a8e5a9282c6be2f988d8192561c576cbbafc9ec54967bd1f9b" },
+        PinnedFile { relative: "tokens.txt", bytes: 9_953, sha256: "450e56bd2f036fe5b6aa821865838cc5aa9d8b0106134ce9a9ba0664abe6cd10" },
+        PinnedFile { relative: "format_head/format_head_micro_int8.onnx", bytes: 6_120_076, sha256: "871bf34d9444b09394722d61a0d14b78b47c856a6a4d2bb130f7ecbdc59acb43" },
+        FORMAT_HEAD_VOCAB, FORMAT_HEAD_THRESHOLDS, FORMAT_HEAD_PROFILES, FORMAT_HEAD_LICENSE,
+        PinnedFile { relative: "README.md", bytes: 4_999, sha256: "2c4bee533d26e2a6238b02b3400b19a40f420a74d32e2c5ae8c04e08664939fb" },
+    ],
+};
+
+/// SonoJot's own models first; the library keeps this order.
+pub const MODELS: &[OptionalModel] = &[SONOJOT_DESKTOP, SONOJOT_MOBILE, SONOJOT_MICRO, PARAKEET, PARAKEET_FT2, QWEN];
+
+/// sherpa-onnx `nemo_transducer` models and the encoder file each one uses.
+pub fn transducer_encoder(id: &str) -> Option<&'static str> {
+    if is_parakeet(id) { Some("encoder.int8.onnx") } else { crate::sonojot_models::sherpa_encoder(id) }
+}
 
 #[cfg(target_os = "linux")]
 const RUNTIME_ARCHIVE_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-linux-x64-shared-no-tts-lib.tar.bz2";
@@ -1282,7 +1376,7 @@ pub(crate) fn ensure_runtime_with_cancel(
     if cancel.load(Ordering::Acquire) {
         return Err("Install cancelled.".into());
     }
-    Err("The shared CPU runtime is not available on this platform. Use Windows x64 or an Apple Silicon Mac.".into())
+    Err("The shared CPU runtime is not available on this platform. Use Windows x64, Linux x64 or an Apple Silicon Mac.".into())
 }
 
 pub(crate) fn ensure_punctuation_runtime(
@@ -1295,7 +1389,7 @@ pub(crate) fn ensure_punctuation_runtime(
     };
     check_cancel()?;
     if !crate::diarization_model::AVAILABLE {
-        return Err("SonoJot Punctuation requires Windows x64 or an Apple Silicon Mac.".into());
+        return Err("SonoJot formatting requires Windows x64, Linux x64 or an Apple Silicon Mac.".into());
     }
     if crate::punctuation_model::runtime_download_bytes(root, crate::model_verification::Check::Blocking) == 0 {
         return Ok(());
@@ -1797,7 +1891,21 @@ mod tests {
 
     #[test]
     fn catalog_covers_requested_models_without_loading_them() {
-        assert_eq!(MODELS.len(), 3);
+        assert_eq!(MODELS.len(), 6);
+        assert_eq!(MODELS.iter().take(3).map(|model| model.id).collect::<Vec<_>>(),
+            [crate::sonojot_models::DESKTOP_EN_V1, crate::sonojot_models::MOBILE_EN_V1, crate::sonojot_models::MICRO_EN_V1],
+            "SonoJot's own models lead the catalog");
+        // The bundled format head adds about 6.4 MB to each edge pack.
+        assert_eq!(package_bytes(&SONOJOT_MICRO), 74_785_328);
+        assert_eq!(package_bytes(&SONOJOT_DESKTOP), 270_350_134);
+        assert_eq!(package_bytes(&SONOJOT_MOBILE), 143_167_452);
+        assert_eq!(transducer_encoder(crate::sonojot_models::MICRO_EN_V1), Some("encoder.b128_pe1250.int8.onnx"));
+        assert_eq!(transducer_encoder(PARAKEET.id), Some("encoder.int8.onnx"));
+        assert_eq!(transducer_encoder(crate::sonojot_models::DESKTOP_EN_V1), None);
+        for model in [SONOJOT_DESKTOP, SONOJOT_MOBILE, SONOJOT_MICRO] {
+            assert!(published(&model) && model.revision.len() == 40, "{}", model.id);
+            assert!(model.repo.starts_with("SonoJot/"));
+        }
         assert_eq!(PARAKEET.id, "parakeet-tdt-0.6b-v2");
         assert_eq!(QWEN.id, "qwen3-asr-1.7b");
         assert!(package_bytes(&PARAKEET) > 600_000_000);

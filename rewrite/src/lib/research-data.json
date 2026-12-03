@@ -1,0 +1,678 @@
+{
+  "meta": {
+    "title": "SonoJot Open ASR Research",
+    "updatedAt": "2026-12-02T14:55:00Z",
+    "tagline": "Fast, private, ultra-low-latency local speech recognition — open weights, reproducible benchmarks, and transparent research.",
+    "repoUrl": "https://github.com/Cody-Stevens/sonojot-research",
+    "sourceRepoUrl": "https://github.com/Cody-Stevens/sonojot",
+    "hfOrgUrl": "https://huggingface.co/SonoJot",
+    "formatHeadUrl": "https://huggingface.co/SonoJot/sonojot-format-head-en-v1",
+    "appUrl": "https://sonojot.com",
+    "discussionsUrl": "https://github.com/Cody-Stevens/sonojot/discussions",
+    "sponsorUrl": "mailto:support@sonojot.com?subject=SonoJot%20Research%20Sponsorship",
+    "pagesUrl": "https://cody-stevens.github.io/sonojot-research/",
+    "provenanceNote": "Zero benchmark leakage and 0% private audio apply to all SonoJot fine-tuning, distillation, calibration, KenLM, and Format Head training. Upstream base checkpoints carry their own published training disclosures (e.g., IBM Granite-5.0-470M discloses 150h AMI and 105h Earnings-22 in upstream pretraining).",
+    "schemaVersion": 2
+  },
+  "tiers": [
+    {
+      "id": "micro",
+      "tier": "Tier 1 · Micro",
+      "name": "SonoJot Micro EN v1",
+      "hfUrl": "https://huggingface.co/SonoJot/sonojot-micro-en-v1",
+      "sizeMb": 68.5,
+      "altSize": "74.8 MB (b64)",
+      "license": "CC-BY-4.0",
+      "oa7": 7.42,
+      "fast5": 7.89,
+      "edacc": 16.63,
+      "amiSdm": 35.26,
+      "fleurs": 7.84,
+      "cpuRtfx": "79–86× 4T CPU",
+      "summary": "Ultra-light 17L FastConformer 4-bit Gram-GPTQ built for phones, browsers, and instant CPU dictation."
+    },
+    {
+      "id": "mobile",
+      "tier": "Tier 2 · Mobile",
+      "name": "SonoJot Mobile EN v1",
+      "hfUrl": "https://huggingface.co/SonoJot/sonojot-mobile-en-v1",
+      "sizeMb": 136.3,
+      "ramMb": 629,
+      "license": "Apache-2.0",
+      "oa7": 7.12,
+      "fast5": 7.06,
+      "edacc": 18.29,
+      "amiSdm": 25.22,
+      "fleurs": 9.5,
+      "cpuRtfx": "96–138× 4T CPU",
+      "summary": "8-layer EN-vocab Granite-CTC + 5.24 MB KenLM v2 + Blank-Skip (-15% CPU) at less than half the RAM of 164 MB competitors."
+    },
+    {
+      "id": "desktop",
+      "tier": "Tier 3 · Desktop Live",
+      "name": "SonoJot Desktop Live EN v1",
+      "hfUrl": "https://huggingface.co/SonoJot/sonojot-desktop-en-v1",
+      "sizeMb": 263.5,
+      "ramMb": 1057,
+      "license": "Apache-2.0",
+      "oa7": 5.54,
+      "fast5": 5.33,
+      "edacc": 14.71,
+      "amiSdm": 21.99,
+      "fleurs": 6.34,
+      "cpuRtfx": "68–86× 4T CPU",
+      "summary": "Flagship sub-300 MB CPU engine beating 4.13 GB 2B models on Fast-5, AMI-SDM, Earnings-22, and EDACC at 1/16th disk size."
+    },
+    {
+      "id": "ultra",
+      "tier": "Tier 4 · Ultra",
+      "name": "SonoJot Ultra EN v1 (+ CTC-Rescore)",
+      "hfUrl": "https://huggingface.co/SonoJot/sonojot-ultra-en-v1",
+      "sizeMb": 1370.6,
+      "pairedSizeMb": 1630.0,
+      "license": "Apache-2.0",
+      "oa7": 5.65,
+      "fast5": 5.7,
+      "edacc": 12.14,
+      "amiSdm": 26.65,
+      "fleurs": 4.99,
+      "cpuRtfx": "40.3× GPU (3.06× spec)",
+      "summary": "4-bit Gram-GPTQ Speech-LLM (near-BF16 deltas: 12.66% vs 12.63% EDACC) paired with Desktop CTC rescoring (5.65% local OA-7, 12.14% EDACC, 4.99% FLEURS)."
+    }
+  ],
+  "benchmarks": {
+    "english": [
+      {
+        "name": "SonoJot Micro (68.5 MB)",
+        "kind": "sonojot",
+        "license": "CC-BY-4.0",
+        "sizeMb": 68.5,
+        "oa7": 7.42,
+        "fast5": 7.89,
+        "edacc": 16.63,
+        "amiSdm": 35.26,
+        "fleurs": 7.84,
+        "speed": "79× 4T CPU",
+        "src": "Same-Harness",
+        "id": "sonojot-micro-en-v1",
+        "appIds": ["sonojot-micro-en-v1"],
+        "shortName": "SonoJot Micro",
+        "version": "v1",
+        "device": "cpu"
+      },
+      {
+        "name": "SonoJot Micro (74.8 MB)",
+        "kind": "sonojot",
+        "license": "CC-BY-4.0",
+        "sizeMb": 74.8,
+        "oa7": 7.37,
+        "fast5": 7.81,
+        "edacc": 16.47,
+        "amiSdm": 35.11,
+        "fleurs": 7.73,
+        "speed": "86× 4T CPU",
+        "src": "Same-Harness",
+        "id": "sonojot-micro-en-v1-b64",
+        "appIds": [],
+        "shortName": "Micro 74.8 MB",
+        "version": "v1",
+        "device": "cpu",
+        "chartPrimary": false
+      },
+      {
+        "name": "SonoJot Mobile EN v1",
+        "kind": "sonojot",
+        "license": "Apache-2.0",
+        "sizeMb": 136.3,
+        "oa7": 7.12,
+        "fast5": 7.06,
+        "edacc": 18.29,
+        "amiSdm": 25.22,
+        "fleurs": 9.5,
+        "speed": "96–138× CPU",
+        "src": "Same-Harness",
+        "id": "sonojot-mobile-en-v1",
+        "appIds": ["sonojot-mobile-en-v1"],
+        "shortName": "SonoJot Mobile",
+        "version": "v1",
+        "device": "cpu",
+        "ramMb": 629
+      },
+      {
+        "name": "SonoJot Desktop Live EN v1",
+        "kind": "sonojot",
+        "license": "Apache-2.0",
+        "sizeMb": 263.5,
+        "oa7": 5.54,
+        "fast5": 5.33,
+        "edacc": 14.71,
+        "amiSdm": 21.99,
+        "fleurs": 6.34,
+        "speed": "68–86× CPU",
+        "src": "Same-Harness",
+        "id": "sonojot-desktop-en-v1",
+        "appIds": ["sonojot-desktop-en-v1"],
+        "shortName": "Desktop Live",
+        "version": "v1",
+        "device": "cpu",
+        "ramMb": 1057
+      },
+      {
+        "name": "SonoJot Ultra g2 (Standalone)",
+        "kind": "sonojot",
+        "license": "Apache-2.0",
+        "sizeMb": 1370.6,
+        "oa7": 6.08,
+        "fast5": 6.3,
+        "edacc": 12.66,
+        "amiSdm": 29.28,
+        "fleurs": 4.73,
+        "speed": "40× GPU",
+        "src": "Same-Harness",
+        "id": "sonojot-ultra-en-v1",
+        "appIds": ["sonojot-ultra-en-v1"],
+        "shortName": "SonoJot Ultra",
+        "version": "v1",
+        "device": "gpu"
+      },
+      {
+        "name": "SonoJot Ultra + CTC-Rescore",
+        "kind": "sonojot",
+        "license": "Apache-2.0",
+        "sizeMb": 1630.0,
+        "oa7": 5.65,
+        "fast5": 5.7,
+        "edacc": 12.14,
+        "amiSdm": 26.65,
+        "fleurs": 4.99,
+        "speed": "25× GPU",
+        "src": "Same-Harness",
+        "id": "sonojot-ultra-ctc-en-v1",
+        "appIds": ["sonojot-ultra-ctc-en-v1"],
+        "shortName": "Ultra + CTC",
+        "version": "v1",
+        "device": "gpu"
+      },
+      {
+        "name": "FermionResearch Phonon-2",
+        "kind": "permissive",
+        "license": "CC-BY-4.0",
+        "sizeMb": 163.5,
+        "oa7": 5.21,
+        "fast5": 7.24,
+        "edacc": 15.24,
+        "amiSdm": 29.87,
+        "fleurs": 7.2,
+        "speed": "151× CPU (1.4GB RAM)",
+        "src": "Same-Harness (OA-7 Creator)",
+        "id": "phonon-2",
+        "appIds": [],
+        "shortName": "Phonon-2",
+        "device": "cpu",
+        "ramMb": 1404
+      },
+      {
+        "name": "Moonshine-v2 Medium",
+        "kind": "permissive",
+        "license": "MIT",
+        "sizeMb": 245.0,
+        "oa7": 6.65,
+        "fast5": 7.93,
+        "edacc": null,
+        "amiSdm": null,
+        "fleurs": null,
+        "speed": "8.3× 4T CPU",
+        "src": "Same-Harness (OA-7 Paper)",
+        "id": "moonshine-medium",
+        "appIds": ["moonshine-medium"],
+        "shortName": "Moonshine Medium",
+        "device": "cpu"
+      },
+      {
+        "name": "NVIDIA Parakeet-TDT-0.6B-v2",
+        "kind": "permissive",
+        "license": "CC-BY-4.0",
+        "sizeMb": 1200.0,
+        "oa7": 6.05,
+        "fast5": 6.46,
+        "edacc": 15.72,
+        "amiSdm": 29.1,
+        "fleurs": 5.91,
+        "speed": "GPU",
+        "src": "Official HF / Measured",
+        "id": "parakeet-tdt-0.6b-v2",
+        "appIds": ["parakeet-tdt-0.6b-v2", "parakeet-tdt-0.6b-v2-fp16-cuda"],
+        "shortName": "Parakeet v2",
+        "device": "gpu"
+      },
+      {
+        "name": "OpenAI Whisper-large-v3-turbo",
+        "kind": "permissive",
+        "license": "MIT",
+        "sizeMb": 1620.0,
+        "oa7": 7.75,
+        "fast5": null,
+        "edacc": null,
+        "amiSdm": null,
+        "fleurs": null,
+        "speed": "GPU",
+        "src": "Official HF",
+        "id": "whisper-large-v3-turbo",
+        "appIds": [
+          "whisper-large-v3-turbo",
+          "whisper-turbo-metal",
+          "whisper-large-v3-turbo-fp32-cuda"
+        ],
+        "shortName": "Whisper Turbo",
+        "device": "gpu"
+      },
+      {
+        "name": "IBM Granite-5.0-470M-TurboCTC",
+        "kind": "permissive",
+        "license": "Apache-2.0",
+        "sizeMb": 945.0,
+        "oa7": 5.78,
+        "fast5": 5.48,
+        "edacc": 15.52,
+        "amiSdm": 24.47,
+        "fleurs": 6.53,
+        "speed": "GPU BF16",
+        "src": "Same-Harness",
+        "id": "granite-5.0-470m-turboctc",
+        "appIds": [],
+        "shortName": "Granite 470M",
+        "device": "gpu"
+      },
+      {
+        "name": "Cohere Transcribe 03-2026 (2B)",
+        "kind": "permissive",
+        "license": "Apache-2.0",
+        "sizeMb": 4132.0,
+        "oa7": 5.42,
+        "fast5": 5.7,
+        "edacc": 15.73,
+        "amiSdm": 22.52,
+        "fleurs": 6.27,
+        "speed": "478× GPU / 9.9× CPU",
+        "src": "Same-Harness (OA-7 HF)",
+        "id": "cohere-transcribe-03-2026",
+        "appIds": [],
+        "shortName": "Cohere 2B",
+        "device": "gpu"
+      },
+      {
+        "name": "Qwen3-ASR-1.7B (Stock BF16)",
+        "kind": "permissive",
+        "license": "Apache-2.0",
+        "sizeMb": 3800.0,
+        "oa7": 5.76,
+        "fast5": 6.26,
+        "edacc": 12.63,
+        "amiSdm": 29.4,
+        "fleurs": 4.7,
+        "speed": "GPU BF16",
+        "src": "Same-Harness (OA-7 Paper)",
+        "id": "qwen3-asr-1.7b",
+        "appIds": [
+          "qwen3-asr-1.7b-q8-cuda",
+          "qwen3-asr-1.7b-q4-cpu",
+          "qwen3-asr-1.7b-q8-metal",
+          "qwen3-asr-1.7b-q4-metal",
+          "qwen3-asr-1.7b",
+          "qwen3-asr-1.7b-fp16-cuda"
+        ],
+        "shortName": "Qwen3-ASR 1.7B",
+        "device": "gpu"
+      },
+      {
+        "name": "NVIDIA Canary-Qwen-2.5B",
+        "kind": "permissive",
+        "license": "CC-BY-4.0",
+        "sizeMb": 5000.0,
+        "oa7": 5.63,
+        "fast5": 6.16,
+        "edacc": 13.82,
+        "amiSdm": 32.16,
+        "fleurs": 5.07,
+        "speed": "GPU BF16",
+        "src": "Same-Harness (OA-7 HF)",
+        "id": "canary-qwen-2.5b",
+        "appIds": [],
+        "shortName": "Canary-Qwen 2.5B",
+        "device": "gpu"
+      }
+    ],
+    "multilingual": [
+      {
+        "name": "SonoJot Ultra Multilingual Pack (Planned — 0 CU)",
+        "kind": "sonojot",
+        "license": "Apache-2.0",
+        "sizeMb": 1550.0,
+        "langs": "30 languages + 22 Chinese dialects (upstream Qwen3-ASR claim)",
+        "status": "Queued (Full-Vocab 4-bit g2)",
+        "src": "Architecture Locked"
+      },
+      {
+        "name": "SonoJot Desktop EU Language Packs (Wave 1)",
+        "kind": "sonojot",
+        "license": "Apache-2.0",
+        "sizeMb": 280.0,
+        "langs": "EN + swappable ~12 MB packs (ES/DE/FR/IT/PT)",
+        "status": "0-CU Gate PASSED (+0.52 pp across es/de/fr/it/pt on locked P9 trunk!)",
+        "src": "Verified (FLEURS 5-lang)"
+      },
+      {
+        "name": "NVIDIA Parakeet-TDT-0.6B-v3",
+        "kind": "permissive",
+        "license": "CC-BY-4.0",
+        "sizeMb": 1200.0,
+        "langs": "25 European languages",
+        "status": "Reference Teacher",
+        "src": "Official HF"
+      },
+      {
+        "name": "Cohere Transcribe 03-2026 (2B)",
+        "kind": "permissive",
+        "license": "Apache-2.0",
+        "sizeMb": 4132.0,
+        "langs": "14 languages",
+        "status": "Validated 4th Teacher",
+        "src": "Official HF"
+      }
+    ],
+    "voiceCodeBenchCloud": [
+      {
+        "name": "ElevenLabs Scribe v2",
+        "kind": "closed",
+        "license": "Proprietary API",
+        "wer": 6.87,
+        "ctem": 91.57,
+        "detCtem": 89.88,
+        "runDate": "2026-05-15",
+        "src": "VoiceCodeBench official (HF commit 8edfa39)"
+      },
+      {
+        "name": "Deepgram Nova-3",
+        "kind": "closed",
+        "license": "Proprietary API",
+        "wer": 8.16,
+        "ctem": 90.89,
+        "detCtem": 90.15,
+        "runDate": "2026-05-15",
+        "src": "VoiceCodeBench official (HF commit 8edfa39)"
+      },
+      {
+        "name": "SonoJot Ultra + CTC-Rescore (1.63 GB local)",
+        "kind": "sonojot",
+        "license": "Apache-2.0",
+        "wer": 7.32,
+        "ctem": 82.19,
+        "detCtem": 82.19,
+        "runDate": "2026-12-01",
+        "src": "Same-Harness official WER + 96.0%-validated det CTEM (commit 8edfa39)"
+      },
+      {
+        "name": "SonoJot Ultra g2 (1.37 GB local)",
+        "kind": "sonojot",
+        "license": "Apache-2.0",
+        "wer": 7.61,
+        "ctem": 80.57,
+        "detCtem": 80.57,
+        "runDate": "2026-12-01",
+        "src": "Same-Harness official WER + 96.0%-validated det CTEM (commit 8edfa39)"
+      },
+      {
+        "name": "Cohere Transcribe 03-2026 (4.13 GB local)",
+        "kind": "permissive",
+        "license": "Apache-2.0",
+        "wer": 7.12,
+        "ctem": 79.22,
+        "detCtem": 79.22,
+        "runDate": "2026-12-01",
+        "src": "Same-Harness official WER + 96.0%-validated det CTEM (commit 8edfa39)"
+      },
+      {
+        "name": "NVIDIA Parakeet-TDT-0.6B-v3 (0.6B)",
+        "kind": "permissive",
+        "license": "CC-BY-4.0",
+        "wer": 9.32,
+        "ctem": 78.61,
+        "detCtem": 77.19,
+        "runDate": "2026-05-15",
+        "src": "VoiceCodeBench official (HF commit 8edfa39)"
+      },
+      {
+        "name": "SonoJot Desktop Live (+6.25 MB FormatHead)",
+        "kind": "sonojot",
+        "license": "Apache-2.0",
+        "wer": 9.56,
+        "ctem": 60.66,
+        "detCtem": 60.66,
+        "runDate": "2026-12-01",
+        "src": "Same-Harness official WER + 96.0%-validated det CTEM (commit 8edfa39)"
+      },
+      {
+        "name": "SonoJot Micro EN v1 (68.5 MB local)",
+        "kind": "sonojot",
+        "license": "CC-BY-4.0",
+        "wer": 13.96,
+        "ctem": 58.23,
+        "detCtem": 58.23,
+        "runDate": "2026-12-01",
+        "src": "Same-Harness official WER + 96.0%-validated det CTEM (commit 8edfa39)"
+      },
+      {
+        "name": "SonoJot Mobile EN v1 (+6.25 MB FormatHead)",
+        "kind": "sonojot",
+        "license": "Apache-2.0",
+        "wer": 13.92,
+        "ctem": 48.18,
+        "detCtem": 48.18,
+        "runDate": "2026-12-01",
+        "src": "Same-Harness official WER + 96.0%-validated det CTEM (commit 8edfa39)"
+      }
+    ],
+    "formatBenchV1": [
+      {
+        "name": "SonoJot Desktop Live + FormatHead (Mode B, +6.25 MB)",
+        "pcWerFe": 15.88,
+        "sentF1": 0.933,
+        "commaF1": 0.734,
+        "qF1": 0.823,
+        "caseF1": 0.89,
+        "realItnPct": 76.0
+      },
+      {
+        "name": "SonoJot Desktop Live EN v1 (raw)",
+        "pcWerFe": 16.13,
+        "sentF1": 0.933,
+        "commaF1": 0.731,
+        "qF1": 0.826,
+        "caseF1": 0.877,
+        "realItnPct": 73.4
+      },
+      {
+        "name": "Cohere Transcribe 03-2026 (2B raw)",
+        "pcWerFe": 16.98,
+        "sentF1": 0.933,
+        "commaF1": 0.644,
+        "qF1": 0.819,
+        "caseF1": 0.893,
+        "realItnPct": 81.1
+      },
+      {
+        "name": "SonoJot Ultra g2 (raw greedy)",
+        "pcWerFe": 17.04,
+        "sentF1": 0.886,
+        "commaF1": 0.597,
+        "qF1": 0.766,
+        "caseF1": 0.895,
+        "realItnPct": 71.7
+      },
+      {
+        "name": "Whisper-large-v3-turbo (raw)",
+        "pcWerFe": 17.6,
+        "sentF1": 0.879,
+        "commaF1": 0.616,
+        "qF1": 0.785,
+        "caseF1": 0.879,
+        "realItnPct": 80.9
+      },
+      {
+        "name": "SonoJot Mobile + FormatHead (Mode B, +6.25 MB)",
+        "pcWerFe": 18.8,
+        "sentF1": 0.926,
+        "commaF1": 0.692,
+        "qF1": 0.663,
+        "caseF1": 0.884,
+        "realItnPct": 68.8
+      },
+      {
+        "name": "SonoJot Micro + FormatHead (Mode B, +6.12 MB)",
+        "pcWerFe": 18.99,
+        "sentF1": 0.926,
+        "commaF1": 0.579,
+        "qF1": 0.764,
+        "caseF1": 0.902,
+        "realItnPct": 55.4
+      },
+      {
+        "name": "SonoJot Mobile EN v1 (raw)",
+        "pcWerFe": 19.28,
+        "sentF1": 0.926,
+        "commaF1": 0.69,
+        "qF1": 0.663,
+        "caseF1": 0.874,
+        "realItnPct": 61.8
+      },
+      {
+        "name": "SonoJot Micro EN v1 (raw)",
+        "pcWerFe": 20.95,
+        "sentF1": 0.923,
+        "commaF1": 0.571,
+        "qF1": 0.761,
+        "caseF1": 0.898,
+        "realItnPct": 0.0
+      },
+      {
+        "name": "FermionResearch Phonon-2 (raw)",
+        "pcWerFe": 20.96,
+        "sentF1": 0.916,
+        "commaF1": 0.42,
+        "qF1": 0.79,
+        "caseF1": 0.919,
+        "realItnPct": 0.8
+      }
+    ]
+  },
+  "labNotebook": {
+    "worked": [
+      {
+        "title": "All-Layer 4-Bit Gram-GPTQ + EN-Vocab Surgery",
+        "impact": "945 MB → 259 MB Desktop; 3.8 GB → 1.37 GB Ultra with ~0.00 pp WER loss",
+        "detail": "Calibrating inverse-Hessian quantization per block on 128 public clips + stripping non-English vocabulary rows preserves FP32 accuracy at 1/4th the footprint."
+      },
+      {
+        "title": "Clean-Room Multi-Tier Acoustic-Prosody Format Head v1 (6.12–6.25 MB)",
+        "impact": "-96.6% size vs 181 MB text-only punctuator · 0.49–0.50 ms 4T CPU · 763/763 ITN · #1 FormatBench-v1 (15.88%)",
+        "detail": "Trained on 481.5h strictly permissive speech (0% copyleft, 0% private) with 3-tier FiLM adapters and dev-calibrated Mode B surface-preserving blend: strictly beats raw on Desktop (15.88%), Mobile (18.80%), and Micro (18.99%, -1.96 pp, 0% -> 55.4% Real ITN) with 99.95–100% INT8 parity and 0.000 pp raw CTC drift."
+      },
+      {
+        "title": "Zero-Training CTC-Rescore-Ultra",
+        "impact": "12.14% EDACC (-0.52 pp vs Ultra, beats 4.4 GB 3x2B ensemble) & -0.43 pp OpenASR-7",
+        "detail": "Scoring Speech-LLM Beam-4 hypotheses with Desktop's CTC forward probabilities fuses acoustic grounding with LLM world knowledge without retraining."
+      },
+      {
+        "title": "1.7 KB Typed Hotword Trie + Rolling Session Auto-Trie",
+        "impact": "-39% to -48% rare-word B-WER (0 ms build) & -2.1 to -4.4 pp later-turn meeting B-WER",
+        "detail": "Compact lexical boosting works across all CTC tiers while zero-backprop read-aloud voice onboarding failed 0/92 trials."
+      },
+      {
+        "title": "DSP-Native + Blank-Margin Training & Lightweight ORT",
+        "impact": "-2.48 pp far-field AMI-SDM vs stock 945 MB BF16 Granite · -81 MB Mobile peak RAM",
+        "detail": "Training natively with Soft-Knee DSP, room reverb, and +0.4 blank margin dramatically reduces quiet/far-field deletions."
+      }
+    ],
+    "deadEnds": [
+      {
+        "title": "CE-SFT & Verbatim-AMI GRPO RL on Speech-LLMs",
+        "reason": "Forced-alignment forensics proved 73% of extra insertions were real spoken disfluencies present in verbatim AMI labels that stock Qwen3 naturally edits out."
+      },
+      {
+        "title": "Read-Aloud 30s/60s Vocal Onboarding Calibration",
+        "reason": "0 of 92 zero-backprop acoustic adaptation configurations passed across speakers; front-end calibration actively hurt clean speech up to +1.1 pp. Typed hotwords won 6/6."
+      },
+      {
+        "title": "Learned Confidence Routers (Desktop ↔ Ultra)",
+        "reason": "Acoustic/entropy routing overfit dev domain distributions and failed cross-family generalization on accented speech."
+      },
+      {
+        "title": "Online CTC-Prefix Fusion & Draft-Swap Editing",
+        "reason": "Helped far-field AMI-SDM (-3.2 pp) but regressed accented EDACC (+1.06 pp) and inflated clean insertions."
+      },
+      {
+        "title": "Clean-to-Noisy Audio-Encoder Self-Distillation on Speech-LLMs",
+        "reason": "Simulated far-field RIR distillation on the frozen-LLM AuT encoder barely moved AMI-SDM (-0.27 pp) while increasing spontaneous meeting insertions (+18%), confirming zero-training CTC rescoring as the cleaner Ultra path."
+      }
+    ]
+  },
+  "roadmap": [
+    {
+      "phase": "Phase 1",
+      "title": "English v1 HF Launch & Official Leaderboards",
+      "status": "Launch-Ready",
+      "timeGate": "Self-funded now",
+      "fundingGate": "4-Tier vault + FormatBench-v1 + VoiceCodeBench verified",
+      "detail": "Wave 1 reproducible English weights (Desktop-led), Open ASR + VoiceCodeBench + FormatBench-v1, interactive CPU Space, @sonojot/transcribe@0.2.0-next NPM upgrade."
+    },
+    {
+      "phase": "Phase 2",
+      "title": "Production Clean-Room 6.2 MB Format Head (All 3 Edge Tiers)",
+      "status": "Complete & Verified",
+      "timeGate": "Done (64.3 CU A100 + 0-CU verify)",
+      "fundingGate": "Vaulted with 5/5 SHA256SUMS (Wave 2 v1.1 release)",
+      "detail": "Apache-2.0 multi-tier INT8 ONNX (6.12–6.25 MB, 0.49–0.50 ms 4T CPU, 763/763 ITN) strictly beating raw across Micro (18.99%), Mobile (18.80%), and Desktop (15.88% #1 FormatBench-v1)."
+    },
+    {
+      "phase": "Phase 3",
+      "title": "English v2 Clean-Sweep (2.5-3b Mobile QAT + Ultra Decoding)",
+      "status": "Evaluated (20A)",
+      "timeGate": "Q2–Q3 (selective A100)",
+      "fundingGate": "$5k–$10k / 1,000 GPU-hrs for 4-teacher consensus w/ Cohere-2B",
+      "detail": "FP32 QAT Mobile (<160 MB) with 4-teacher consensus (+Cohere-2B) and zero-training Word Micro-ROVER Ultra decoding (Qwen3 weight training closed after Clean-to-Noisy AuT negative result)."
+    },
+    {
+      "phase": "Phase 4",
+      "title": "Multilingual Wave 1 (Modular ~12 MB EU Language Packs)",
+      "status": "0-CU Gate PASSED (+0.52 pp)",
+      "timeGate": "Q3–Q4 (parallel track)",
+      "fundingGate": "$15k–$25k unlocks ES/DE/FR/IT/PT simultaneously",
+      "detail": "Experimental Ultra full-vocab repo (30 languages + 22 Chinese dialects, 0 CU) + swappable ~12 MB EU packs on locked P9 trunk keeping English downloads byte-identical."
+    },
+    {
+      "phase": "Phase 5",
+      "title": "Multilingual Wave 2 (Global Non-Latin CJK/AR/HI Trunk)",
+      "status": "Horizon",
+      "timeGate": "2027+",
+      "fundingGate": "$50k+ Compute Partnership",
+      "detail": "Dedicated non-Latin trunk, 25+ EU languages, zero-switch Layer-4 LID (<0.5 ms)."
+    }
+  ],
+  "sponsors": [
+    {
+      "tier": "Founding Compute Partner",
+      "amount": "$10k+/yr or GPU credits",
+      "perks": "Hero logo on sonojot.com/research, GitHub & Hugging Face model cards, named milestone attribution, dedicated hardware runtime benchmark spotlight."
+    },
+    {
+      "tier": "Research Sponsor",
+      "amount": "$2.5k–$10k/yr or compute credits",
+      "perks": "Logo & link on /research and release essays, priority hardware backend profiling (CoreML / TensorRT / DirectML / WebGPU)."
+    },
+    {
+      "tier": "Community Backer",
+      "amount": "Direct Compute / Community Grants",
+      "perks": "Public supporter recognition + transparent open-research changelog. Strict editorial & permissive license independence."
+    }
+  ]
+}

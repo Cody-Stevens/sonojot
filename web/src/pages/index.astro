@@ -4,9 +4,8 @@ import Nav from "../components/Nav.astro";
 import Hero from "../components/Hero.astro";
 import CleanupDemo from "../components/CleanupDemo.astro";
 import Meetings from "../components/Meetings.astro";
-import Local from "../components/Local.astro";
 import Models from "../components/Models.astro";
-import Punctuation from "../components/Punctuation.astro";
+import Local from "../components/Local.astro";
 import Install from "../components/Install.astro";
 import Footer from "../components/Footer.astro";
 import { homeStructuredData, jsonLd, latestVersion } from "../structured-data.mjs";
@@ -14,16 +13,15 @@ import { homeStructuredData, jsonLd, latestVersion } from "../structured-data.mj
 const structuredData = jsonLd(homeStructuredData(await latestVersion()));
 ---
 
-<Base description="Free, open-source dictation and meeting transcription for Windows and Mac. Press a key, speak, and text appears at your cursor. Speech to text runs offline.">
+<Base description="Free, open-source dictation and meeting transcription for Windows, macOS, and Linux. Press a key, speak, and finished text lands at your cursor. Speech to text runs offline.">
   <script slot="head" type="application/ld+json" is:inline set:html={structuredData} />
   <Nav />
   <main id="main">
     <Hero />
     <CleanupDemo />
     <Meetings />
-    <Local />
     <Models />
-    <Punctuation />
+    <Local />
     <Install />
   </main>
   <Footer />

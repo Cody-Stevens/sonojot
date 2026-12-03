@@ -725,7 +725,9 @@ pub(crate) fn probe_speech_in_worker(root: &Path, id: &str, staged: &Path) -> Re
 
 /// Load the newly installed cleanup package in the real helper process.
 fn probe_cleanup(root: &Path, to: Package) -> Result<(), String> {
-    let selection = crate::punctuation::Selection::new(root, None);
+    // The standalone package, as a third-party speech model would load it,
+    // whichever speech model is selected right now.
+    let selection = crate::punctuation::Selection::for_speech(root, None, "");
     if selection.package_directory() != Some(to.path(root).as_path())
         && selection.label() != to.id()
     {

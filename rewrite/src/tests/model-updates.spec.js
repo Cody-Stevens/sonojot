@@ -68,7 +68,9 @@ for (const theme of ["fog", "slate"]) {
     await expect(notice).toContainText(
       "SonoJot Parakeet has an update. Makes fewer mistakes in meetings, at the same size and speed.",
     );
-    await expect(notice.getByRole("button", { name: "Update · 653 MB" })).toBeVisible();
+    await expect(
+      notice.getByRole("button", { name: "Update · 653 MB" }),
+    ).toBeVisible();
     await shot(page, `${theme}-01-main-window.png`);
 
     await onDisk(page);
@@ -76,16 +78,25 @@ for (const theme of ["fog", "slate"]) {
     const row = page.locator(`[data-model-id="${ft2}"]`);
     await expect(row).toContainText("662 MB · Update available");
     await row.locator(".disk-row").click();
-    await expect(row.getByRole("button", { name: "Update · 653 MB" })).toBeVisible();
+    await expect(
+      row.getByRole("button", { name: "Update · 653 MB" }),
+    ).toBeVisible();
     await shot(page, `${theme}-02-on-disk.png`);
 
-    await page.locator(".model-update").getByRole("button", { name: "Update · 653 MB" }).click();
-    await expect(page.locator(".model-update")).toContainText("Updating SonoJot Parakeet…");
+    await page
+      .locator(".model-update")
+      .getByRole("button", { name: "Update · 653 MB" })
+      .click();
+    await expect(page.locator(".model-update")).toContainText(
+      "Updating SonoJot Parakeet…",
+    );
     expect(errors).toEqual([]);
   });
 }
 
-test("several updates offer Update all, and Later hides the notice", async ({ page }) => {
+test("several updates offer Update all, and Later hides the notice", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1220, height: 860 });
   const qwen = update({
     id: "qwen3-asr-1.7b",
@@ -98,21 +109,29 @@ test("several updates offer Update all, and Later hides the notice", async ({ pa
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/?theme=fog");
   const notice = page.locator(".model-update");
-  await expect(notice).toContainText("Updates for 2 models: SonoJot Parakeet, Qwen3-ASR 1.7B.");
-  await expect(notice.getByRole("button", { name: "Update all · 1.9 GB" })).toBeVisible();
+  await expect(notice).toContainText(
+    "Updates for 2 models: SonoJot Parakeet, Qwen3-ASR 1.7B.",
+  );
+  await expect(
+    notice.getByRole("button", { name: "Update all · 1.9 GB" }),
+  ).toBeVisible();
   await shot(page, "fog-03-update-all.png");
   await notice.getByRole("button", { name: "Later" }).click();
   await expect(notice).toHaveCount(0);
 });
 
-test("a downloading update shows progress and a failure says the old version stays", async ({ page }) => {
+test("a downloading update shows progress and a failure says the old version stays", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1220, height: 860 });
   await installDesktopFixture(
     page,
     fixture([update({ state: "downloading", downloadedBytes: 274_000_000 })]),
   );
   await page.goto("/?theme=fog");
-  await expect(page.locator(".model-update")).toContainText("Updating SonoJot Parakeet · 41%");
+  await expect(page.locator(".model-update")).toContainText(
+    "Updating SonoJot Parakeet · 41%",
+  );
   await shot(page, "fog-04-downloading.png");
 });
 

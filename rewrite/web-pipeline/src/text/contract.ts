@@ -1,7 +1,9 @@
 // Contract between the text pipeline (punctuation and cleanup) and the runtime
 // that hosts it. The text code never imports an inference engine: the browser
 // worker passes an onnxruntime-web session and the Node parity tests pass an
-// onnxruntime-node session, both wrapped in `PunctuationRunner`.
+// onnxruntime-node session, both wrapped in `PunctuationRunner` (or
+// `FormatHeadRunner` for SonoJot Formatting, the format head).
+import type { FormatHeadPackage } from "./format-head.ts";
 
 /** Mirrors the desktop's cleanup modes (`cleanup::Mode`). */
 export type CleanupMode = "clean" | "format" | "original";
@@ -55,8 +57,11 @@ export interface PunctuationPackage {
 
 export interface PostprocessOptions {
   mode: CleanupMode;
-  /** Absent: rules only, as the desktop does when no punctuation package is installed. */
-  punctuation?: PunctuationPackage;
+  /**
+   * The formatting model: SonoJot Formatting (the format head) or an older
+   * punctuation package. Absent: rules only, as the desktop does when none is installed.
+   */
+  punctuation?: PunctuationPackage | FormatHeadPackage;
   /** Written numbers, money and dates in Clean mode. Default true, like the desktop. */
   writtenForm?: boolean;
   /** Separately decoded recognizer pieces of `raw`, in order; a casing package reads their starts. */

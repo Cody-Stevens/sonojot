@@ -20,6 +20,8 @@ import {
   profileIncludesPunctuation,
   punctuationRecommendation,
   punctuationModelPage,
+  bringsOwnPunctuation,
+  punctuationDownloadFor,
 } from "./punctuation";
 import {
   applyProfileSelection,
@@ -58,7 +60,11 @@ const hardware = {
   cudaOk: true,
 };
 const report = {
-  frontier: { dictation: ["speech"], meetings: ["speech"], otherLanguages: "speech" },
+  frontier: {
+    dictation: ["speech"],
+    meetings: ["speech"],
+    otherLanguages: "speech",
+  },
   hardware,
   recommendations: {
     accurate: selection,
@@ -576,7 +582,7 @@ test("unrelated checks do not delay a ready profile", async () => {
 });
 
 test("every first-run profile includes the offered punctuation package after speech before committing setup", async () => {
-  assert.equal(PUNCTUATION_MODEL, "sonojot-punct-v4");
+  assert.equal(PUNCTUATION_MODEL, "sonojot-format-head-en-v1");
   for (const profile of ["accurate", "balanced", "light"] as const) {
     assert.equal(profileIncludesPunctuation(null, profile), true);
     const fixture = operationFixture();
@@ -801,21 +807,48 @@ test("default Cleanup names the punctuation model with vocabulary, v3 before v2 
     );
   }
   assert.equal(activePunctuation([punctuation("available")]), undefined);
-  assert.equal(activePunctuation([v1("installed"), v2("installed"), punctuation("installed")])?.id, PUNCTUATION_MODEL);
-  assert.equal(activePunctuation([v1("installed"), v2("installed"), punctuation("available")])?.id, "sonojot-punct-v2");
-  assert.equal(activePunctuation([v1("installed"), v2("failed"), punctuation("checking")])?.id, "sonojot-punct-v1");
-  assert.equal(activePunctuation([v1("installed"), punctuation("available")])?.id, "sonojot-punct-v1");
+  assert.equal(
+    activePunctuation([
+      v1("installed"),
+      v2("installed"),
+      punctuation("installed"),
+    ])?.id,
+    PUNCTUATION_MODEL,
+  );
+  assert.equal(
+    activePunctuation([
+      v1("installed"),
+      v2("installed"),
+      punctuation("available"),
+    ])?.id,
+    "sonojot-punct-v2",
+  );
+  assert.equal(
+    activePunctuation([v1("installed"), v2("failed"), punctuation("checking")])
+      ?.id,
+    "sonojot-punct-v1",
+  );
+  assert.equal(
+    activePunctuation([v1("installed"), punctuation("available")])?.id,
+    "sonojot-punct-v1",
+  );
   // An installed older package keeps naming default Cleanup until v3 is ready.
   assert.equal(
     defaultCleanupName([v2("installed"), punctuation("available")]),
     "SonoJot Punctuation v2 with your vocabulary",
   );
   assert.equal(
-    defaultCleanupName([v1("installed"), { ...punctuation("available"), installable: false }]),
+    defaultCleanupName([
+      v1("installed"),
+      { ...punctuation("available"), installable: false },
+    ]),
     "SonoJot Punctuation with your vocabulary",
   );
   // Unsupported targets keep the rule fallback and say so.
-  assert.equal(defaultCleanupName([{ ...punctuation("available"), installable: false }]), "Local rules");
+  assert.equal(
+    defaultCleanupName([{ ...punctuation("available"), installable: false }]),
+    "Local rules",
+  );
   assert.equal(defaultCleanupName([]), "Local rules");
 });
 
@@ -829,13 +862,52 @@ test("punctuation library pages identify each package", () => {
     "https://huggingface.co/SonoJot/sonojot-punct-v2",
   );
   assert.equal(
-    punctuationModelPage(PUNCTUATION_MODEL),
+    punctuationModelPage("sonojot-punct-v4"),
     "https://huggingface.co/SonoJot/sonojot-punct-v4",
+  );
+  assert.equal(
+    punctuationModelPage(PUNCTUATION_MODEL),
+    "https://huggingface.co/SonoJot/sonojot-format-head-en-v1",
   );
   // Unknown IDs never build a link; they fall back to the current package.
   assert.equal(
     punctuationModelPage("../sonojot-punct-v1"),
-    "https://huggingface.co/SonoJot/sonojot-punct-v4",
+    "https://huggingface.co/SonoJot/sonojot-format-head-en-v1",
+  );
+});
+
+test("SonoJot's own speech models never queue the separate punctuation download", async () => {
+  for (const speech of [
+    "sonojot-desktop-en-v1",
+    "sonojot-mobile-en-v1",
+    "sonojot-micro-en-v1",
+    "sonojot-ultra-en-v1",
+  ]) {
+    assert.equal(bringsOwnPunctuation(speech), true, speech);
+    assert.deepEqual(punctuationDownloadFor(speech), []);
+    assert.equal(profileIncludesPunctuation(null, "balanced", speech), false);
+  }
+  for (const speech of [
+    "parakeet-tdt-0.6b-v2",
+    "parakeet-tdt-0.6b-v2-sonojot-ft2",
+    "qwen3-asr-1.7b",
+    "moonshine-medium",
+  ]) {
+    assert.equal(bringsOwnPunctuation(speech), false, speech);
+    assert.deepEqual(punctuationDownloadFor(speech), [PUNCTUATION_MODEL]);
+  }
+  const fixture = operationFixture();
+  fixture.catalog().models[0].id = "sonojot-desktop-en-v1";
+  fixture.catalog().models[2].state = "available";
+  await applyProfileSelection(
+    "balanced",
+    { asrModel: "sonojot-desktop-en-v1" },
+    fixture.operations,
+    null,
+  );
+  assert.ok(
+    !fixture.calls.some((call) => call.includes(PUNCTUATION_MODEL)),
+    fixture.calls.join(", "),
   );
 });
 
@@ -873,8 +945,16 @@ test("a profile card says In use only when every role matches its current recomm
   assert.deepEqual(profileCardState({ ...base, settings: ownerSettings }), {
     kind: "changed",
     changes: [
-      { role: "asr", recommended: macBalanced.asrModel, current: "whisper-small-metal" },
-      { role: "notes", recommended: macBalanced.notesModel, current: "lfm2.5-1.2b" },
+      {
+        role: "asr",
+        recommended: macBalanced.asrModel,
+        current: "whisper-small-metal",
+      },
+      {
+        role: "notes",
+        recommended: macBalanced.notesModel,
+        current: "lfm2.5-1.2b",
+      },
     ],
   });
   // Another tab, Custom, unfinished setup and OpenRouter Notes never claim
@@ -886,22 +966,36 @@ test("a profile card says In use only when every role matches its current recomm
     { saved: null },
     { localNotes: false },
   ]) {
-    assert.deepEqual(profileCardState({ ...base, ...options }), { kind: "available" });
+    assert.deepEqual(profileCardState({ ...base, ...options }), {
+      kind: "available",
+    });
   }
   // Without this computer's recommendation or the Notes route, say nothing yet.
-  assert.deepEqual(profileCardState({ ...base, recommendation: null }), { kind: "unknown" });
-  assert.deepEqual(profileCardState({ ...base, recommendation: undefined }), { kind: "unknown" });
-  assert.deepEqual(profileCardState({ ...base, localNotes: null }), { kind: "unknown" });
+  assert.deepEqual(profileCardState({ ...base, recommendation: null }), {
+    kind: "unknown",
+  });
+  assert.deepEqual(profileCardState({ ...base, recommendation: undefined }), {
+    kind: "unknown",
+  });
+  assert.deepEqual(profileCardState({ ...base, localNotes: null }), {
+    kind: "unknown",
+  });
 });
 
 test("profile changes list only differing roles, in Speech, Cleanup, Notes order", () => {
   assert.deepEqual(profileChanges(macBalanced, macBalanced), []);
   assert.deepEqual(
-    profileChanges({ ...macBalanced, cleanupModel: "lfm2.5-1.2b" }, macBalanced).map((change) => change.role),
+    profileChanges(
+      { ...macBalanced, cleanupModel: "lfm2.5-1.2b" },
+      macBalanced,
+    ).map((change) => change.role),
     ["cleanup"],
   );
   assert.deepEqual(
-    profileChanges({ asrModel: "a", cleanupModel: "b", notesModel: "c" }, macBalanced).map((change) => change.role),
+    profileChanges(
+      { asrModel: "a", cleanupModel: "b", notesModel: "c" },
+      macBalanced,
+    ).map((change) => change.role),
     ["asr", "cleanup", "notes"],
   );
 });
@@ -915,19 +1009,29 @@ test("the change line names what the profile uses now and what is in use", () =>
     "local-rules": "SonoJot Punctuation v3 with your vocabulary",
   };
   const name = (id: string) => names[id] ?? id;
-  const speechOnly = profileChanges({ ...macBalanced, asrModel: "whisper-small-metal" }, macBalanced);
+  const speechOnly = profileChanges(
+    { ...macBalanced, asrModel: "whisper-small-metal" },
+    macBalanced,
+  );
   assert.equal(
     profileChangeText("balanced", speechOnly, name),
     "Balanced now uses Qwen3-ASR 1.7B (Q4 Metal) for speech. You're using Whisper Small · Metal.",
   );
   assert.equal(
-    profileChangeText("balanced", profileChanges(ownerSettings, macBalanced), name),
+    profileChangeText(
+      "balanced",
+      profileChanges(ownerSettings, macBalanced),
+      name,
+    ),
     "Balanced now uses Qwen3-ASR 1.7B (Q4 Metal) for speech and Qwen3-4B-Instruct-2507 for notes. You're using Whisper Small · Metal and LFM 2.5.",
   );
   assert.equal(
     profileChangeText(
       "light",
-      profileChanges({ asrModel: "a", cleanupModel: "b", notesModel: "c" }, macBalanced),
+      profileChanges(
+        { asrModel: "a", cleanupModel: "b", notesModel: "c" },
+        macBalanced,
+      ),
       name,
     ),
     "Light now uses Qwen3-ASR 1.7B (Q4 Metal) for speech, SonoJot Punctuation v3 with your vocabulary for cleanup and Qwen3-4B-Instruct-2507 for notes. You're using a, b and c.",
@@ -939,23 +1043,46 @@ test("profile rows state install state for every model, never implying a missing
   assert.equal(modelInstallStatus(undefined), "");
   assert.equal(modelInstallStatus(model("speech", "installed")), "Installed");
   assert.equal(modelInstallStatus(model("speech", "loading")), "Installed");
-  assert.equal(modelInstallStatus(model("speech", "available")), "Not installed");
+  assert.equal(
+    modelInstallStatus(model("speech", "available")),
+    "Not installed",
+  );
   assert.equal(modelInstallStatus(model("speech", "failed")), "Not installed");
-  assert.equal(modelInstallStatus(model("speech", "downloading")), "Downloading");
+  assert.equal(
+    modelInstallStatus(model("speech", "downloading")),
+    "Downloading",
+  );
   assert.equal(modelInstallStatus(model("speech", "queued")), "Downloading");
   assert.equal(modelInstallStatus(model("speech", "checking")), "Checking…");
 });
 
 test("a failed switch keeps the installer's words for the profile card, not a generic banner", async () => {
   const javascript = ts.transpileModule(
-    readFileSync(new URL("./setup-profiles.svelte.ts", import.meta.url), "utf8"),
-    { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } },
+    readFileSync(
+      new URL("./setup-profiles.svelte.ts", import.meta.url),
+      "utf8",
+    ),
+    {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.ESNext,
+      },
+    },
   ).outputText;
   const code = ts.transpileModule(
-    compileModule(javascript, { filename: "setup-profiles.svelte.js", generate: "server" }).js.code,
-    { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } },
+    compileModule(javascript, {
+      filename: "setup-profiles.svelte.js",
+      generate: "server",
+    }).js.code,
+    {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.CommonJS,
+      },
+    },
   ).outputText;
-  const disk = "Not enough disk space for the speech model and Metal runtime. Free space and try again.";
+  const disk =
+    "Not enough disk space for the speech model and Metal runtime. Free space and try again.";
   const snapshot = structuredClone(previewSnapshot);
   snapshot.settings.setupProfile = "balanced";
   snapshot.settings.asrModel = "installed-speech";
@@ -973,7 +1100,8 @@ test("a failed switch keeps the installer's words for the profile card, not a ge
       try {
         return await action();
       } catch (failure) {
-        app.error = failure instanceof Error ? failure.message : String(failure);
+        app.error =
+          failure instanceof Error ? failure.message : String(failure);
       }
     },
   };
@@ -986,13 +1114,17 @@ test("a failed switch keeps the installer's words for the profile card, not a ge
       library.data = data;
     },
   };
-  const exports: { profiles?: typeof import("./setup-profiles.svelte").profiles } = {};
+  const exports: {
+    profiles?: typeof import("./setup-profiles.svelte").profiles;
+  } = {};
   const dependencies: Record<string, unknown> = {
     "./api": {
       call: async (command: string) => {
         commands.push(command);
-        if (command === "get_model_library") return { models: [model("speech")] };
-        if (command === "start_model_install") return { models: [failedSpeech] };
+        if (command === "get_model_library")
+          return { models: [model("speech")] };
+        if (command === "start_model_install")
+          return { models: [failedSpeech] };
         throw new Error(`Unexpected command: ${command}`);
       },
     },
@@ -1002,17 +1134,34 @@ test("a failed switch keeps the installer's words for the profile card, not a ge
     "./model-library.svelte": { library },
     "./model-library": { checking, installed, installing },
     "./protocol": {
-      errorMessage: (failure: unknown) => (failure instanceof Error ? failure.message : String(failure)),
+      errorMessage: (failure: unknown) =>
+        failure instanceof Error ? failure.message : String(failure),
     },
-    "./setup-profiles": { applyProfileSelection, profileLabel, selectedProfile, showCustomModels },
+    "./setup-profiles": {
+      applyProfileSelection,
+      profileLabel,
+      selectedProfile,
+      showCustomModels,
+    },
   };
-  new Function("require", "exports", code)((name: string) => dependencies[name], exports);
+  new Function("require", "exports", code)(
+    (name: string) => dependencies[name],
+    exports,
+  );
   const state = exports.profiles!;
   state.hardware = hardwareProfileSchema.parse(report);
   await state.use("balanced");
   assert.deepEqual(state.failure, { profile: "balanced", message: disk });
-  assert.equal(app.error, "", "the card shows it once; the generic banner stays clear");
-  assert.equal(snapshot.settings.asrModel, "installed-speech", "nothing switched");
+  assert.equal(
+    app.error,
+    "",
+    "the card shows it once; the generic banner stays clear",
+  );
+  assert.equal(
+    snapshot.settings.asrModel,
+    "installed-speech",
+    "nothing switched",
+  );
   assert.ok(!commands.includes("apply_setup_profile"));
   // Choosing another tab starts clean.
   await state.choose("light");

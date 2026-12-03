@@ -492,6 +492,18 @@ fn add_eval_language(body: &mut serde_json::Value, language: Option<&str>) {
     }
 }
 
+fn preview_request_body(samples: &[f32]) -> Result<serde_json::Value, String> {
+    let audio = base64::engine::general_purpose::STANDARD.encode(encode_wav(samples)?);
+    Ok(serde_json::json!({
+        "messages": [{"role":"user", "content":[{
+            "type":"input_audio", "input_audio":{"data":audio, "format":"wav"}
+        }]}],
+        "temperature":0,
+        "max_tokens":48,
+        "cache_prompt":false,
+    }))
+}
+
 struct LocalApi {
     client: reqwest::blocking::Client,
     base: String,
@@ -571,12 +583,76 @@ impl LocalApi {
         let confidence = crate::confidence::from_tokens(&choice.message.content, &choice.logprobs["content"]);
         Ok((choice.message.content, tokens, choice.finish_reason, confidence))
     }
+
+    fn preview(&self, samples: &[f32]) -> Option<String> {
+        let body = preview_request_body(samples).ok()?;
+        let response = self
+            .client
+            .post(format!("{}/v1/chat/completions", self.base))
+            .bearer_auth(&self.key)
+            .timeout(Duration::from_millis(1600))
+            .json(&body)
+            .send()
+            .ok()?
+            .error_for_status()
+            .ok()?;
+        const PREVIEW_RESPONSE_LIMIT: u64 = 256 * 1024;
+        let mut bytes = Vec::new();
+        response
+            .take(PREVIEW_RESPONSE_LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() as u64 > PREVIEW_RESPONSE_LIMIT {
+            return None;
+        }
+        let completion: Completion = serde_json::from_slice(&bytes).ok()?;
+        let choice = completion.choices.into_iter().next()?;
+        if !matches!(choice.finish_reason.as_str(), "stop" | "length") {
+            return None;
+        }
+        let text = crate::sherpa::strip_qwen_preview(&choice.message.content);
+        (!text.is_empty()).then_some(text)
+    }
+}
+
+struct BusyGuard<'a>(&'a AtomicBool);
+impl Drop for BusyGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+/// Thread-safe handle for display-only live preview against a running server.
+pub(crate) struct PreviewHandle {
+    api: Arc<LocalApi>,
+    primary_busy: Arc<AtomicBool>,
+    preview_busy: Arc<AtomicBool>,
+}
+
+impl PreviewHandle {
+    pub(crate) fn preview(&self, samples: &[f32]) -> Option<String> {
+        if self.primary_busy.load(Ordering::Acquire)
+            || self
+                .preview_busy
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+        {
+            return None;
+        }
+        let _guard = BusyGuard(&self.preview_busy);
+        if self.primary_busy.load(Ordering::Acquire) {
+            return None;
+        }
+        self.api.preview(samples)
+    }
 }
 
 pub struct Server {
     child: Child,
     pid: u32,
-    api: LocalApi,
+    api: Arc<LocalApi>,
+    primary_busy: Arc<AtomicBool>,
+    preview_busy: Arc<AtomicBool>,
     backend: &'static str,
     #[cfg(target_os = "macos")]
     _parent_watch: Option<std::os::unix::net::UnixStream>,
@@ -698,7 +774,9 @@ impl Server {
         let mut server = Self {
             child,
             pid,
-            api,
+            api: Arc::new(api),
+            primary_busy: Arc::new(AtomicBool::new(false)),
+            preview_busy: Arc::new(AtomicBool::new(false)),
             backend: model.runtime.provider(),
             #[cfg(target_os = "macos")]
             _parent_watch: None,
@@ -762,7 +840,17 @@ impl Server {
         &self,
         samples_16k_mono: &[f32],
     ) -> Result<(String, Option<i64>, String, Vec<crate::confidence::WordConfidence>), String> {
+        self.primary_busy.store(true, Ordering::Release);
+        let _guard = BusyGuard(&self.primary_busy);
         self.api.transcribe(samples_16k_mono)
+    }
+
+    pub(crate) fn preview_handle(&self) -> PreviewHandle {
+        PreviewHandle {
+            api: self.api.clone(),
+            primary_busy: self.primary_busy.clone(),
+            preview_busy: self.preview_busy.clone(),
+        }
     }
 }
 

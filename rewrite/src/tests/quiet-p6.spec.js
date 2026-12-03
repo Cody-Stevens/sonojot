@@ -48,7 +48,9 @@ async function setting(page, name) {
       : name === "Meetings"
         ? "Meetings settings"
         : name;
-  await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: title, exact: true }),
+  ).toBeVisible();
 }
 async function shot(page, name) {
   await mkdir(folder, { recursive: true });
@@ -188,9 +190,9 @@ test("Words adds immediately, edits aliases, protects drafts and handles suggest
   await expect
     .poll(async () => (await calls(page, "confirm_learned_word")).length)
     .toBe(1);
-  expect(
-    (await calls(page, "confirm_learned_word")).at(-1).args.written,
-  ).toBe("Tacksheet");
+  expect((await calls(page, "confirm_learned_word")).at(-1).args.written).toBe(
+    "Tacksheet",
+  );
   await expect(
     page.getByRole("switch", {
       name: "Learn words on this device",
@@ -500,7 +502,7 @@ test("punctuation download and other local Notes remain reachable after model ma
     ...fixture,
     modelPatches: {
       ...fixture.modelPatches,
-      "sonojot-punct-v3": { state: "available", downloadedBytes: 0 },
+      "sonojot-format-head-en-v1": { state: "available", downloadedBytes: 0 },
     },
     settings: { ...fixture.settings, sonojotPunctuation: true },
   });
@@ -511,13 +513,13 @@ test("punctuation download and other local Notes remain reachable after model ma
     .filter({ has: page.getByText("Cleanup", { exact: true }) })
     .click();
   await page
-    .getByRole("button", { name: "Install punctuation model", exact: true })
+    .getByRole("button", { name: "Install formatting model", exact: true })
     .click();
   await expect(
     page.getByRole("heading", { name: "On disk", exact: true }),
   ).toBeVisible();
   await page
-    .getByRole("button", { name: "Install punctuation model", exact: true })
+    .getByRole("button", { name: "Install formatting model", exact: true })
     .click();
   await expect
     .poll(async () => (await calls(page, "start_model_install")).length)

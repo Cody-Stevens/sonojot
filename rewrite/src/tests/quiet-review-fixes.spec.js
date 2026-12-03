@@ -329,13 +329,13 @@ test("suggestions keep written arrows without reparsing them as separators", asy
     .locator(".review-row", { hasText: "x->y" })
     .getByRole("button", { name: "Keep", exact: true })
     .click();
-  expect(
-    (await calls(page, "confirm_learned_word")).at(-1).args,
-  ).toMatchObject({
-    heard: "ex to why",
-    written: "x->y",
-    kind: "replace",
-  });
+  expect((await calls(page, "confirm_learned_word")).at(-1).args).toMatchObject(
+    {
+      heard: "ex to why",
+      written: "x->y",
+      kind: "replace",
+    },
+  );
 });
 
 test("Keep all ready replaces Immediately with a compatible retention in one save", async ({

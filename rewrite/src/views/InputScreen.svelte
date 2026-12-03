@@ -14,10 +14,8 @@
     completedDictationSession,
     type DictationAction,
   } from "../lib/dictation-control";
-  let {
-    onreview,
-    item,
-  }: { onreview?: (id: number) => void; item?: string } = $props();
+  let { onreview, item }: { onreview?: (id: number) => void; item?: string } =
+    $props();
   let capturing = $state(false);
   let keyButton: HTMLButtonElement;
   let root: HTMLElement;
@@ -148,8 +146,8 @@
   <div class="notice">
     <span
       >This desktop has no global shortcuts. Bind <code
-        >sonojot --shortcut press</code
-      > to a key.</span
+        >SonoJot --shortcut toggle</code
+      > to a key in its keyboard settings.</span
     ><button
       class="button small"
       disabled={!app.native || app.busy("copy-shortcut")}
@@ -208,6 +206,7 @@
     />
     <div class="input-meter">
       <Meter
+        compact
         level={app.snapshot.audioLevel}
         active={["listening", "loading"].includes(app.snapshot.state) ||
           app.snapshot.meetingRecording}
@@ -250,8 +249,10 @@
 </section>
 
 <style>
+  /* 28 bars with the compact meter's 2px gaps need 54px before any bar has
+     width; at 90px with the full meter's 4px gaps every bar was 0px wide. */
   .input-meter {
-    width: 90px;
+    width: 130px;
   }
   .mic-test-body {
     display: grid;

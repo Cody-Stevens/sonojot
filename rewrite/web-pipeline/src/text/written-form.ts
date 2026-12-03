@@ -10,6 +10,7 @@ import type { Edit, Range } from "./shared.ts";
 import { protectedRanges } from "./wf-protection.ts";
 import { Document, wordRegex } from "./punctuation.ts";
 import { preservedCandidates } from "./structured.ts";
+import { canonicalSpans } from "./canonical.ts";
 export type { BioLabel, Class, Span } from "./wf-shared.ts";
 export { proposeSpans, renderTerms };
 
@@ -176,7 +177,9 @@ export function projectSpanLabels(text: string, labels: BioLabel[]): BioLabel[] 
 
 // Rust punctuation.rs::written_form_finish (empty vocabulary).
 export function finishWrittenForm(text: string, labels?: BioLabel[]): string {
-  const protectedSpans = preservedCandidates(text);
+  // Canonical passthrough: never re-render text already in written form
+  // ("2024-03-15", "May 12, 2024", "v2.4.1", "3.11.2", "$15.20").
+  const protectedSpans = [...preservedCandidates(text), ...canonicalSpans(text)];
   let converted = applySpans(text, proposeSpans(splitWords(text), labels), protectedSpans);
   // A recognizer's "p.m." period after a written "2:30 PM" ends a sentence only before a capital.
   if (/[ap]\.m\./i.test(text)) converted = converted.replace(/\b([AP]M)\.(\s+)(\p{Ll})/gu, "$1$2$3");

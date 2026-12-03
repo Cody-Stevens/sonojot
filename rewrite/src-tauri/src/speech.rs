@@ -683,6 +683,8 @@ impl Engine {
             control.cancel.clone(),
             tap,
         )?;
+        // Punctuation follows the speech model: SonoJot models bring their own head.
+        crate::punctuation::set_speech_model(&options.asr_model);
         let punctuation_prewarm = (options.cleanup_mode != cleanup::Mode::Original
             && options.punctuation_model)
             .then(|| crate::punctuation::prewarm(&self.inner.models_root, control.cancel.clone()));
@@ -1530,6 +1532,7 @@ fn run_job(
     // Stopping the optional model still keeps the deterministic first stage.
     // Cancellation remains live and wins before any publication.
     let fallback_stop = AtomicBool::new(false);
+    crate::punctuation::set_speech_model(&job.options.asr_model);
     let casing = job.options.punctuation_model && crate::punctuation::casing_package_selected(root);
     let (original_text, mut cleaned) = clean_dictation_recognition(&recognition, effective_mode, &request_vocabulary, casing, |text| cleanup::run_dictation_interruptible_with_options(
         root,

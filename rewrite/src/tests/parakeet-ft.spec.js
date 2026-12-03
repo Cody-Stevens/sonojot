@@ -39,8 +39,7 @@ async function shot(page, name) {
   await page.screenshot({ path: fileURLToPath(new URL(name, folder)) });
 }
 // The choose button of a speech card; its information button sits beside it.
-const card = (page, id) =>
-  page.locator(`[data-model-id="${id}"] .card-choose`);
+const card = (page, id) => page.locator(`[data-model-id="${id}"] .card-choose`);
 
 /** The native frontier when SonoJot Parakeet is offered on a non-English system (Qwen stays recommended). The English default is in parakeet-default.spec.js. */
 function offered(fixture, dictation) {
@@ -63,7 +62,7 @@ test("NVIDIA: SonoJot Parakeet against Qwen, Qwen still recommended", async ({
   await expect(card(page, qwen)).toContainText("Recommended");
   await expect(card(page, parakeet)).toHaveCount(0);
   await shot(page, "01-nvidia-main-choice.png");
-  await page.getByRole("button", { name: "All models", exact: true }).click();
+  await page.getByRole("button", { name: "More models", exact: true }).click();
   await expect(card(page, parakeet)).toBeVisible();
   await shot(page, "02-nvidia-all-models.png");
 });
@@ -104,7 +103,7 @@ test("Mac: SonoJot Parakeet against Qwen Q4 and Q8", async ({ page }) => {
   await shot(page, "04-mac-main-choice.png");
 });
 
-test("Before the weights are published: listed under All models as not published", async ({
+test("Before the weights are published: listed under More models as not published", async ({
   page,
 }) => {
   const fixture = pc();
@@ -120,7 +119,7 @@ test("Before the weights are published: listed under All models as not published
     ],
   });
   await expect(card(page, ft2)).toHaveCount(0);
-  await page.getByRole("button", { name: "All models", exact: true }).click();
+  await page.getByRole("button", { name: "More models", exact: true }).click();
   await expect(card(page, ft2)).toContainText("Not published yet");
   await expect(card(page, ft2)).toBeDisabled();
   await card(page, ft2).scrollIntoViewIfNeeded();

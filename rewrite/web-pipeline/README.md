@@ -19,12 +19,13 @@ const { raw, text, language } = await transcriber.transcribe(recordingBlob, { la
 | Stage | Model | Download | License |
 | --- | --- | ---: | --- |
 | Speech recognition | SonoJot Parakeet v1 (SonoJot's fine-tune of NVIDIA Parakeet TDT 0.6B v2), encoder weights in 4-bit | 375 MB | CC BY 4.0 |
-| Punctuation, written form, casing and deleting fillers | SonoJot Punctuation v4, 8-bit weights | 181 MB | CC BY-SA 4.0 |
+| Punctuation, written form, casing and deleting fillers | SonoJot Formatting v1 (the format head, 8-bit weights, no tokenizer) | 6.4 MB | Apache-2.0 |
+| Or, with `speechModel: "micro"`: speech recognition and formatting together | SonoJot Micro v1 (SonoJot's fine-tune of NVIDIA Parakeet TDT-CTC 110M, 4-bit encoder) with its own micro-tier formatting head | 75 MB | CC BY 4.0 (speech), Apache-2.0 (formatting) |
 | Cleanup rules | ported from the desktop app | in the package | Apache-2.0 |
 
 Recognition uses WebGPU when the browser has it and WebAssembly otherwise. Punctuation runs on WebAssembly. Everything runs in a Web Worker, so the page stays responsive. Only English is supported; any other `language` rejects with `UnsupportedLanguageError`, so an app can say so instead of showing a wrong transcript.
 
-Downloads are checked against pinned SHA-256 values and kept in Cache Storage under their hash. Later starts read them back and check only their size: they were verified when stored, and hashing 556 MB on every start would cost about 0.3 s on a fast desktop and more on a laptop. A file that has not been used for `maxAgeDays` (default 30) is deleted the next time the transcriber starts; the browser may also evict it earlier when storage runs low, and it is then downloaded again. `clearModelCache()` removes everything.
+Downloads are checked against pinned SHA-256 values and kept in Cache Storage under their hash. Later starts read them back and check only their size: they were verified when stored, and hashing 381 MB on every start would cost about 0.3 s on a fast desktop and more on a laptop. A file that has not been used for `maxAgeDays` (default 30) is deleted the next time the transcriber starts; the browser may also evict it earlier when storage runs low, and it is then downloaded again. `clearModelCache()` removes everything.
 
 ### Resumed downloads
 
@@ -44,7 +45,7 @@ During a download the worker holds only the chunk in flight. The whole file is r
 
 ## API
 
-- `createTranscriber(options)`: `modelUrl`, `device` (`"auto"`, `"webgpu"`, `"wasm"`), `punctuation` (default true), `maxAgeDays`, `cleanup`, `wasmPaths`, `worker`.
+- `createTranscriber(options)`: `modelUrl`, `device` (`"auto"`, `"webgpu"`, `"wasm"`), `speechModel` (`"parakeet"`, the default, 381 MB with formatting; or `"micro"`, 75 MB, smaller and faster to load, more word errors), `punctuation` (default true), `maxAgeDays`, `cleanup`, `wasmPaths`, `worker`. `speechPlan(speechModel)` lists the exact files and sizes. SonoJot Mobile and Desktop Live will be added as `"mobile"` and `"desktop"` once their speech runtime is in the package.
 - `preload({ signal })` downloads (or reads from the cache) and loads every model. Callers share one load. It resolves with a `LoadReport`: the device, how many files came from the cache or the network, and per-step timings (`filesMs`, `recognitionSessionsMs`, `punctuationSessionMs`, `tokenizerMs`, `totalMs`). The steps overlap, so they do not add up to the total.
 - `transcribe(audio, { language, cleanup, sampleRate, signal })` takes a recording (any format the browser can decode) or 16 kHz mono `Float32Array` samples.
 - `onProgress(listener)`, `cacheInfo()`, `dispose()`, `clearModelCache()`, `decodeAudio()`. `cacheInfo()` resolves with `{ files, bytes, partialFiles, partialBytes }` (type `CacheInfo`).
@@ -63,8 +64,8 @@ During a download the worker holds only the chunk in flight. The whole file is r
 
 ## Host requirements
 
-- By default the models are downloaded from Hugging Face at pinned commits: the `web/` folder of `SonoJot/sonojot-parakeet-v1` and the root of `SonoJot/sonojot-punct-v4`. Downloads redirect to CDN hosts, so `connect-src` needs `https://huggingface.co https://*.hf.co`.
-- To serve them yourself, lay the files out as `<model>/<file>` (`sonojot-parakeet-v1-web-q4/…`, `sonojot-punct-v4/…`) on a host listed in `connect-src`, with CORS allowing your origin, and pass `modelUrl: "https://models.example.com/{model}/{name}"`. Files are cached by hash, so changing hosts later does not cause a new download.
+- By default the models are downloaded from Hugging Face at pinned commits: the `web/` folder of `SonoJot/sonojot-parakeet-v1` and the root of `SonoJot/sonojot-format-head-en-v1` (or, for `speechModel: "micro"`, `SonoJot/sonojot-micro-en-v1` including `SonoJot/sonojot-micro-en-v1/web/nemo80.onnx`). Downloads redirect to CDN hosts, so `connect-src` needs `https://huggingface.co https://*.hf.co`.
+- To serve them yourself, lay the files out as `<model>/<file>` (`sonojot-parakeet-v1-web-q4/…`, `sonojot-format-head-en-v1/…`) on a host listed in `connect-src`, with CORS allowing your origin, and pass `modelUrl: "https://models.example.com/{model}/{name}"`. Files are cached by hash, so changing hosts later does not cause a new download.
 - `script-src` needs `'wasm-unsafe-eval'` to compile WebAssembly. Workers and `.wasm` files load from your own origin, so `worker-src 'self'` (or the `script-src` fallback) is enough. No third-party scripts are loaded.
 - Recording needs `Permissions-Policy: microphone=(self)`.
 - Optional: `Cross-Origin-Opener-Policy: same-origin` with `Cross-Origin-Embedder-Policy: require-corp` lets WebAssembly use several threads, which speeds up the WebAssembly path.
@@ -97,7 +98,7 @@ Without `wasmPaths` the export condition breaks the default setup, since onnxrun
 
 ## Speed
 
-Measured on a Ryzen 9 9900X with an RTX 5070. In Chrome 157 on Linux, with the current 556 MB set: the first load from Hugging Face took 34.7 s including verifying and loading; cached starts took 3.2 s (WebGPU) and 2.9 s (WebAssembly); recognition ran at 0.0079 of real time on WebGPU and 0.387 on single-threaded WebAssembly. Earlier, in Chrome 157 on Windows with the models served from a local folder and the 678 MB set that had Punctuation v3:
+Measured on a Ryzen 9 9900X with an RTX 5070. For `speechModel: "micro"` (75 MB total, including its bundled format head) in Chrome on Linux: first load from Hugging Face took 14.7 s including verifying and loading; cached starts took 1.5 s (WebGPU) and 1.3 s (WebAssembly); across 11 public clips (107 s of audio), recognition ran at 0.0080 of real time on WebGPU and 0.0862 on single-threaded WebAssembly, with formatting at 6 ms/clip (end-to-end RTF 0.0087 on WebGPU and 0.0870 on WebAssembly; 10/11 clips identical between WebGPU and WebAssembly, 1-word difference). For `speechModel: "parakeet"`, measured before 0.2.0 replaced the 181 MB punctuation package with the 6.4 MB format head (the set is now 381 MB; Parakeet's timings have not been repeated yet), in Chrome 157 on Linux with the 556 MB set: the first load from Hugging Face took 34.7 s including verifying and loading; cached starts took 3.2 s (WebGPU) and 2.9 s (WebAssembly); recognition ran at 0.0079 of real time on WebGPU and 0.387 on single-threaded WebAssembly. Earlier, in Chrome 157 on Windows with the models served from a local folder and the 678 MB set that had Punctuation v3:
 
 - First run, models from a local server: 5 to 8 s to download, verify, cache and load the models, depending on machine load.
 - Later starts, from the cache: 3.0 to 3.3 s when the machine was lightly loaded, 4.6 to 4.8 s while other jobs kept its CPU about 90% busy. With the browser held to half a CPU core, as a stand-in for a slower laptop, starts took 13 to 17 s (21 to 24 s with the CPU also busy). Expect a laptop to fall between these. Most of the time is onnxruntime building the speech model's session (about 60%) and the punctuation model and tokenizer (about 40%), all on one thread.
@@ -120,7 +121,7 @@ npm test                      # unit tests; model tests run when SONOJOT_MODEL_D
 SONOJOT_MODEL_DIR=/path/to/models npm run demo
 ```
 
-`SONOJOT_MODEL_DIR` is a folder laid out like the model host (`sonojot-parakeet-v1-web-q4/…`, `sonojot-punct-v4/…`). The demo records from the microphone or opens a file and shows both texts and timings. The Parakeet reference test also needs `SONOJOT_TEST_WAV` (a 16 kHz 16-bit WAV file) and, to compare the text, `SONOJOT_TEST_TEXT`. The punctuation parity tests read `SONOJOT_PUNCT_MODEL_DIR`, a Punctuation v4 folder; their goldens (`test/fixtures/text-parity.json`) come from the desktop's Rust pipeline with the same package (`scripts/text-goldens.mjs`). The Node harness (`scripts/text-runtime.ts`) runs the model through the same feeds as the browser worker (`src/text/runner.ts`).
+`SONOJOT_MODEL_DIR` is a folder laid out like the model host (`sonojot-parakeet-v1-web-q4/…`, `sonojot-format-head-en-v1/…`). The demo records from the microphone or opens a file and shows both texts and timings. The Parakeet reference test also needs `SONOJOT_TEST_WAV` (a 16 kHz 16-bit WAV file) and, to compare the text, `SONOJOT_TEST_TEXT`. The formatting parity tests read `SONOJOT_PUNCT_MODEL_DIR`, a folder holding the format head's three pinned files; their goldens (`test/fixtures/text-parity.json`) come from the desktop's Rust pipeline with the same package (`scripts/text-goldens.mjs`). The Node harness (`scripts/text-runtime.ts`) runs the model through the same feeds as the browser worker (`src/text/runner.ts`).
 
 `scripts/measure.ts` drives the built demo (`npm run build:demo`) in Chrome, Firefox or WebKit through Playwright: cold and cached starts, transcription speed, and a cancellation check. Its options are listed at the top of the file.
 
@@ -133,6 +134,27 @@ SONOJOT_MODEL_DIR=/path/to/models npm run demo
 `npm pack` and `npm publish` run `npm run build` first, which compiles `src/` to `dist/`; the tarball holds `dist/`, this README, `NOTICE` and `LICENSE`. Check it with `npm pack --dry-run`, then publish from this folder with `npm publish` (the `@sonojot` organization must exist and the publisher must be a member; `publishConfig.access` is `public`). Every pipeline change gets a new version; see the checklist in the repository's `docs/WebPipeline.md`.
 
 ## Changes
+
+### 0.2.2
+
+Formatting piece-join and Mode B punctuation repairs from the desktop: piece boundaries now pass into the format head so synthetic clip-end periods and piece-start common-word capitals are judged from an unbiased neutral-hint pass (while genuine sentence ends stay intact), Mode B drops blatantly rejected mid-phrase periods (such as `"the."` when P(none) >= 0.85 and P(.) <= 0.10) and spliced `",."` marks, and positional function-word capitals right before proper nouns lower cleanly.
+
+### 0.2.1
+
+Formatting repairs from the desktop (Sprint 21A): a spoken year cut after "twenty twenty" keeps its last word ("October 1, 2026", not "October 1, 2020 six"); a written-form span never joins numbers across a period the speech model wrote ("V three. one dot nine" and "one. five" stay as said); a standalone "v" before a number gets no period of its own; and "pounds" is money only with a currency cue nearby ("it weighs ten pounds" keeps only the number as a written form). The format head and Micro pins move to the Hugging Face commits that carry the matching reference renderer; every pinned file is byte-identical, so nothing downloads again.
+
+### 0.2.0
+
+Punctuation, written forms, casing and filler removal now come from SonoJot Formatting v1, the Phase 10 format head (Apache-2.0), instead of SonoJot Punctuation v4: a 6.4 MB download instead of 181 MB, with no 34 MB tokenizer to parse, so the first download drops from 556 MB to 381 MB. It is the same package and the same text-only mode the desktop uses for speech models that do not bring their own formatting, and the browser's output matches the desktop's exactly on 408 of 412 parity rows (the other 4 are recorded near ties between ONNX Runtime versions, each decided by a logit gap of 0.08 or less). Text that already arrives in written form, such as `2024-03-15`, `May 12, 2024`, `v2.4.1` or `$15.20`, is never re-rendered. Mostly non-English text skips the model and gets the rules, as on the desktop.
+
+New option `speechModel: "micro"` runs SonoJot Micro v1 instead of SonoJot Parakeet: 75 MB in all, with Micro's own formatting head, so nothing else to download. Its 80-band preprocessor (`SonoJot/sonojot-micro-en-v1/web/nemo80.onnx`) is pinned on Hugging Face, so `createTranscriber({ speechModel: "micro" })` works out of the box with no `modelUrl`. On 11 public clips its words matched the desktop app's SonoJot Micro on 214 of 215 (the desktop cuts audio at pauses, the browser does not).
+
+#### Re-vendoring
+
+- SonoJot Micro, self-hosted: `sonojot-micro-en-v1/` with `encoder.b128_pe1250.int8.onnx`, `decoder.int8.onnx`, `joiner.int8.onnx`, `tokens.txt` and `format_head/` (`format_head_micro_int8.onnx`, `format_head_vocab.json`, `format_head_inference_profiles.json`) from its pinned commit, and `sonojot-micro-en-v1-web/nemo80.onnx` (onnx-asr 0.12.0's `nemo80.onnx`, SHA-256 in `MICRO_PREPROCESSOR`).
+- Self-hosted models: add the folder `sonojot-format-head-en-v1/` with `format_head_desktop_int8.onnx`, `format_head_vocab.json` and `format_head_inference_profiles.json` from the pinned commit; `sonojot-punct-v4/` is no longer read and can be removed. Hugging Face downloads need nothing new: the same `connect-src` hosts.
+- `LoadReport.timings.tokenizerMs` now times parsing the format head's word table.
+- `PostprocessOptions.punctuation` accepts the format head package (`loadFormatHeadPackage`) as well as the older token-classifier packages.
 
 ### 0.1.0
 

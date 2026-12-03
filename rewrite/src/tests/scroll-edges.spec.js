@@ -105,14 +105,13 @@ async function scrollTo(page, id, where) {
 
 /** Every scroller found has the cue, and it appears and hides correctly. */
 async function auditScrollers(page, where) {
-  await page.evaluate(
-    () =>
-      document.fonts.ready.then(
-        () =>
-          new Promise((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(resolve)),
-          ),
-      ),
+  await page.evaluate(() =>
+    document.fonts.ready.then(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    ),
   );
   const found = await scrollers(page);
   const missing = found.filter((item) => !item.mode).map((item) => item.name);

@@ -347,6 +347,13 @@ mod audio {
             self.forced
         }
 
+        pub fn speaking(&self) -> bool {
+            let analyzed = self.powers.len() * FRAME_SAMPLES;
+            analyzed >= FRAME_SAMPLES
+                && self.quiet_samples < analyzed
+                && self.quiet_samples < QUIET_SAMPLES
+        }
+
         fn quietest_cut(&self) -> usize {
             let end = self.powers.len();
             let start = end.saturating_sub(SEARCH_FRAMES).max(MIN_SAMPLES / FRAME_SAMPLES);
@@ -1021,8 +1028,81 @@ mod native {
         pub requested_model: String,
     }
 
+    struct WhisperBusy<'a>(&'a AtomicBool);
+    impl Drop for WhisperBusy<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release);
+        }
+    }
+
+    struct WhisperRecognizer {
+        state: std::sync::Mutex<WhisperState>,
+        primary_busy: AtomicBool,
+        preview_busy: AtomicBool,
+        preview_abort: AtomicBool,
+    }
+
+    impl WhisperRecognizer {
+        fn preview(&self, samples: &[f32]) -> Option<String> {
+            if self.primary_busy.load(Ordering::Acquire)
+                || self
+                    .preview_busy
+                    .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                    .is_err()
+            {
+                return None;
+            }
+            let _guard = WhisperBusy(&self.preview_busy);
+            if self.primary_busy.load(Ordering::Acquire) {
+                return None;
+            }
+            self.preview_abort.store(false, Ordering::Release);
+            let Ok(mut state) = self.state.try_lock() else {
+                return None;
+            };
+            let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+            params.set_n_threads(
+                std::thread::available_parallelism().map_or(2, |count| count.get().min(4)) as i32,
+            );
+            params.set_translate(false);
+            params.set_language(None);
+            params.set_no_context(true);
+            params.set_no_timestamps(true);
+            params.set_print_special(false);
+            params.set_print_progress(false);
+            params.set_print_realtime(false);
+            params.set_print_timestamps(false);
+            params.set_suppress_blank(true);
+            params.set_no_speech_thold(0.6);
+            params.set_max_tokens(0);
+            // full() does not retain parameters or callback userdata.
+            unsafe {
+                params.set_abort_callback(Some(abort_decode));
+                params.set_abort_callback_user_data(
+                    (&self.preview_abort as *const AtomicBool).cast_mut().cast(),
+                );
+            }
+            let mut padded = samples.to_vec();
+            padded.resize(samples.len() + NATIVE_PAD_SAMPLES, 0.0);
+            if state.full(params, &padded).is_err()
+                || self.preview_abort.load(Ordering::Acquire)
+                || self.primary_busy.load(Ordering::Acquire)
+            {
+                return None;
+            }
+            let mut text = String::new();
+            for segment in state.as_iter() {
+                if let Ok(piece) = segment.to_str() {
+                    text.push_str(piece);
+                }
+            }
+            let trimmed = text.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+    }
+
     enum Decoder {
-        Whisper(WhisperState),
+        Whisper(std::sync::Arc<WhisperRecognizer>),
         Llama(crate::llama_asr::Server),
     }
 
@@ -1094,7 +1174,12 @@ mod native {
                 return Err("Whisper could not initialize Metal acceleration on this Mac.".into());
             }
             Ok(Self {
-                decoder: Decoder::Whisper(state),
+                decoder: Decoder::Whisper(std::sync::Arc::new(WhisperRecognizer {
+                    state: std::sync::Mutex::new(state),
+                    primary_busy: AtomicBool::new(false),
+                    preview_busy: AtomicBool::new(false),
+                    preview_abort: AtomicBool::new(false),
+                })),
                 vad,
                 sectioner,
                 vad_fallback,
@@ -1118,6 +1203,7 @@ mod native {
                 resampler: Resampler::default(),
                 pending,
                 qwen,
+                preview: None,
                 output: Output::default(),
             }
         }
@@ -1173,10 +1259,64 @@ mod native {
         resampler: Resampler,
         pending: AudioBuffer,
         qwen: Option<QwenStream>,
+        preview: Option<crate::parakeet_preview::Preview>,
         output: Output,
     }
 
     impl Stream<'_> {
+        pub(crate) fn allow_preview(&mut self, allowed: bool) {
+            if allowed
+                && self.preview.is_none()
+                && crate::parakeet_preview::supported(&self.engine.model_id)
+            {
+                let origin = match &self.qwen {
+                    Some(qwen) => qwen.windows.end() + qwen.audio.len() as u64,
+                    None => self.output.samples_consumed + self.pending.samples.len() as u64,
+                };
+                self.preview = match &self.engine.decoder {
+                    Decoder::Whisper(recognizer) => {
+                        let recognizer = recognizer.clone();
+                        crate::parakeet_preview::Preview::start(origin, move |audio| {
+                            recognizer.preview(audio)
+                        })
+                    }
+                    Decoder::Llama(server) => {
+                        let handle = server.preview_handle();
+                        crate::parakeet_preview::Preview::start(origin, move |audio| {
+                            handle.preview(audio)
+                        })
+                    }
+                };
+            }
+            if !allowed {
+                if let Decoder::Whisper(recognizer) = &self.engine.decoder {
+                    recognizer.preview_abort.store(true, Ordering::Release);
+                }
+            }
+            if let Some(preview) = &mut self.preview {
+                preview.allow(allowed);
+            }
+        }
+
+        pub(crate) fn committed_seconds(&self) -> Option<f32> {
+            crate::asr::ledger_end(&self.output.ledger)
+        }
+
+        pub(crate) fn preview_text(&mut self) -> String {
+            let committed = if self.qwen.is_some() {
+                (f64::from(self.committed_seconds().unwrap_or(0.0)) * RATE as f64).round() as u64
+            } else {
+                self.output.samples_consumed
+            };
+            let speaking = match &self.qwen {
+                Some(qwen) => qwen.detector.speaking(),
+                None => self.pending.speaking(),
+            };
+            self.preview
+                .as_mut()
+                .map_or_else(String::new, |preview| preview.poll(committed, speaking).to_owned())
+        }
+
         pub fn add(&mut self, samples: &[f32], rate: u32) -> Result<(), String> {
             check_cancel(self.cancel)?;
             let Self {
@@ -1185,19 +1325,31 @@ mod native {
                 resampler,
                 pending,
                 qwen,
+                preview,
                 output,
             } = self;
             if let Some(qwen) = qwen {
                 let mut converted = Vec::new();
                 resampler.add(samples, rate, |sample| { converted.push(sample); Ok(()) })?;
+                if let Some(preview) = preview {
+                    preview.push(&converted);
+                }
                 return qwen.add(engine, output, &converted, false, *cancel);
             }
+            let mut converted = preview.is_some().then(Vec::new);
             resampler.add(samples, rate, |sample| {
+                if let Some(buf) = converted.as_mut() {
+                    buf.push(sample);
+                }
                 if push_sample(engine, pending, sample, *cancel)? {
                     decode(engine, pending, output, *cancel)?;
                 }
                 Ok(())
-            })
+            })?;
+            if let (Some(preview), Some(buf)) = (preview, converted) {
+                preview.push(&buf);
+            }
+            Ok(())
         }
 
         pub fn update(&mut self) -> Result<String, String> {
@@ -1226,6 +1378,7 @@ mod native {
                 resampler,
                 pending,
                 qwen,
+                preview: _,
                 output,
             } = self;
             if let Some(qwen) = qwen {
@@ -1543,7 +1696,14 @@ mod native {
                         let _ = trace;
                     }
                 }
-                Decoder::Whisper(state) => {
+                Decoder::Whisper(recognizer) => {
+                    recognizer.primary_busy.store(true, Ordering::Release);
+                    recognizer.preview_abort.store(true, Ordering::Release);
+                    let _primary = WhisperBusy(&recognizer.primary_busy);
+                    let mut state = recognizer
+                        .state
+                        .lock()
+                        .map_err(|_| "Metal speech recognition is unavailable after an earlier failure.".to_string())?;
                     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
                     params.set_n_threads(
                         std::thread::available_parallelism().map_or(2, |count| count.get().min(4)) as i32,
@@ -1968,5 +2128,23 @@ mod tests {
         assert_eq!(production_sectioner("qwen3-asr-1.7b-q4-metal"), qwen);
         assert_eq!(production_sectioner("whisper-small-metal"), "baseline");
         assert_eq!(production_sectioner("whisper-turbo-metal"), "baseline");
+    }
+
+    #[test]
+    fn audio_buffer_speaking_ignores_initial_silence_and_detects_speech() {
+        let mut buffer = AudioBuffer::default();
+        assert!(!buffer.speaking());
+        for _ in 0..(RATE / 100) * 5 {
+            buffer.push(0.0);
+        }
+        assert!(!buffer.speaking(), "pure silence should not report speaking");
+        for _ in 0..(RATE / 100) * 2 {
+            buffer.push(0.25);
+        }
+        assert!(buffer.speaking(), "audible speech should report speaking");
+        for _ in 0..(3 * RATE / 5) {
+            buffer.push(0.0);
+        }
+        assert!(!buffer.speaking(), "trailing pause should clear speaking");
     }
 }

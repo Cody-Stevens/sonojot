@@ -1,118 +1,693 @@
 ---
 import BrandMark from "./BrandMark.astro";
 import Icon from "./Icon.astro";
+import { site } from "../site.config.mjs";
 
-// The line is dictated as heard, then delivered after cleanup. Both strings are
-// the real behaviour of Clean mode: fillers out, wording untouched.
-const heard = "hey sam can you send me the beta installer before thursday";
-const delivered = "Hey Sam, can you send me the beta installer before Thursday?";
+interface PlatformTarget {
+  id: "desktop" | "mobile" | "web" | "micro";
+  name: string;
+  detail: string;
+  badge: string;
+  icon: "monitor" | "phone" | "globe" | "chip";
+  ctaLabel: string;
+  ctaHref?: string;
+  ctaExternal?: boolean;
+  copyCmd?: string;
+  subLink?: { label: string; href: string };
+  note: string;
+}
+
+const platformTargets: PlatformTarget[] = [
+  {
+    id: "desktop",
+    name: "Desktop",
+    detail: "Windows · macOS · Linux",
+    badge: "live",
+    icon: "monitor",
+    ctaLabel: "Download SonoJot",
+    ctaHref: "#install",
+    note: "Native local apps for Windows, Apple Silicon, and Linux.",
+  },
+  {
+    id: "web",
+    name: "Web pipeline",
+    detail: "@sonojot/transcribe",
+    badge: "npm",
+    icon: "globe",
+    ctaLabel: "npm i @sonojot/transcribe",
+    copyCmd: "npm install @sonojot/transcribe",
+    subLink: { label: "View on npm", href: "https://www.npmjs.com/package/@sonojot/transcribe" },
+    note: "Runs Parakeet & Punctuation v4 in the browser on WebGPU/WASM.",
+  },
+  {
+    id: "mobile",
+    name: "Mobile",
+    detail: "Coming to iOS & Android",
+    badge: "soon",
+    icon: "phone",
+    ctaLabel: "Mobile — iOS & Android",
+    ctaHref: "#install-more",
+    subLink: { label: "Source on GitHub", href: site.repoUrl },
+    note: "Local dictation keyboard and meeting recorder coming to iOS and Android.",
+  },
+  {
+    id: "micro",
+    name: "Micro pipeline",
+    detail: "Embedded & mobile",
+    badge: "new",
+    icon: "chip",
+    ctaLabel: "Explore micro pipeline",
+    ctaHref: "#install-more",
+    subLink: { label: "Source on GitHub", href: site.repoUrl },
+    note: "Optimized compact speech & cleanup for embedded devices and mobile apps.",
+  },
+];
+
+interface Doubt {
+  id: string;
+  heard: string;
+  kind: "word" | "gap";
+  audio: string;
+  durSec: number;
+  w0: number;
+  w1: number;
+  duration: string;
+  wave: number[];
+  choices: { text: string; source: string }[];
+}
+
+interface Scenario {
+  id: string;
+  label: string;
+  appTitle: string;
+  meta: string;
+  heardStream: string;
+  segments: (string | { doubtId: string })[];
+  doubts: Record<string, Doubt>;
+}
+
+const scenarios: Scenario[] = [
+  {
+    id: "email",
+    label: "Priya",
+    appTitle: "Reply to Priya — Budget review",
+    meta: "priya@example.com",
+    heardStream:
+      "hi priya could we move the review to thursday at two p m um i also want to add a line about the castrel rollout since the vendor as confirmed the new dates yesterday",
+    segments: [
+      "Hi Priya, could we move the review to Thursday at 2:00 p.m.? I also want to add a line about the ",
+      { doubtId: "kestrel" },
+      " rollout, since the vendor ",
+      { doubtId: "has" },
+      " confirmed the new dates yesterday.",
+    ],
+    doubts: {
+      kestrel: {
+        id: "kestrel",
+        heard: "Castrel",
+        kind: "word",
+        audio: "/audio/kestrel.mp3",
+        durSec: 2.76,
+        w0: 1.1,
+        w1: 1.66,
+        duration: "2.8 s",
+        wave: [18, 28, 22, 40, 34, 24, 48, 62, 74, 92, 86, 70, 94, 78, 56, 44, 30, 38, 26, 20, 34, 22],
+        choices: [
+          { text: "Kestrel", source: "Your words" },
+          { text: "Castle", source: "Next guess" },
+        ],
+      },
+      has: {
+        id: "has",
+        heard: "as",
+        kind: "word",
+        audio: "/audio/has.mp3",
+        durSec: 2.374,
+        w0: 0.979,
+        w1: 1.274,
+        duration: "2.4 s",
+        wave: [16, 22, 32, 26, 38, 46, 54, 62, 84, 92, 78, 64, 48, 34, 42, 30, 26, 20, 28, 18, 16, 18],
+        choices: [
+          { text: "has", source: "Next guess" },
+          { text: "had", source: "Next guess" },
+        ],
+      },
+    },
+  },
+  {
+    id: "garden",
+    label: "Field note",
+    appTitle: "Field note — Saturday workday",
+    meta: "Notes",
+    heardStream:
+      "bring the peach strips and the compost thermometer uh we'll end with a short walk to the community lots and hand out the seed packets",
+    segments: [
+      "Bring the ",
+      { doubtId: "ph" },
+      " strips and the compost thermometer. We’ll end with a short walk to the community ",
+      { doubtId: "plots" },
+      " and hand out the seed packets.",
+    ],
+    doubts: {
+      ph: {
+        id: "ph",
+        heard: "peach",
+        kind: "word",
+        audio: "/audio/ph.mp3",
+        durSec: 2.149,
+        w0: 0.499,
+        w1: 1.049,
+        duration: "2.1 s",
+        wave: [20, 26, 38, 44, 68, 92, 84, 76, 88, 72, 54, 42, 36, 28, 32, 26, 22, 28, 20, 18, 16, 14],
+        choices: [
+          { text: "pH", source: "Your words" },
+          { text: "PH", source: "Next guess" },
+        ],
+      },
+      plots: {
+        id: "plots",
+        heard: "lots",
+        kind: "word",
+        audio: "/audio/plots.mp3",
+        durSec: 2.68,
+        w0: 1.1,
+        w1: 1.58,
+        duration: "2.7 s",
+        wave: [16, 24, 30, 34, 28, 42, 52, 60, 74, 88, 94, 76, 62, 48, 36, 28, 34, 24, 20, 18, 16, 14],
+        choices: [
+          { text: "plots", source: "Next guess" },
+          { text: "blocks", source: "Next guess" },
+        ],
+      },
+    },
+  },
+  {
+    id: "ops",
+    label: "Team chat",
+    appTitle: "#ops-notes — Team chat",
+    meta: "Message #ops-notes",
+    heardStream:
+      "fix the cash eviction timing in the session store uh also the invoice from march lists two seeds but we only have one",
+    segments: [
+      "Fix the ",
+      { doubtId: "cache" },
+      " eviction timing in the session store. Also, the invoice from March lists two ",
+      { doubtId: "seats" },
+      " but we only have one.",
+    ],
+    doubts: {
+      cache: {
+        id: "cache",
+        heard: "cash",
+        kind: "word",
+        audio: "/audio/cache.mp3",
+        durSec: 2.069,
+        w0: 0.549,
+        w1: 0.969,
+        duration: "2.1 s",
+        wave: [18, 24, 32, 46, 58, 78, 92, 84, 76, 64, 48, 36, 28, 34, 26, 22, 26, 20, 18, 16, 18, 14],
+        choices: [
+          { text: "cache", source: "Your words" },
+          { text: "crash", source: "Next guess" },
+        ],
+      },
+      seats: {
+        id: "seats",
+        heard: "seeds",
+        kind: "word",
+        audio: "/audio/seats.mp3",
+        durSec: 2.665,
+        w0: 1.1,
+        w1: 1.565,
+        duration: "2.7 s",
+        wave: [18, 22, 28, 34, 40, 48, 56, 66, 82, 94, 86, 70, 52, 40, 32, 28, 24, 20, 22, 18, 16, 14],
+        choices: [
+          { text: "seats", source: "Next guess" },
+          { text: "sheets", source: "Next guess" },
+        ],
+      },
+    },
+  },
+];
 ---
 
-<section id="top" class="band hero">
-  <div class="column hero-grid">
-    <div class="hero-copy">
-      <h1 class="display text-grain hero-title" data-text-surface="emboss">
-        <span data-reveal="ink">Free.</span>
-        <span data-reveal="ink" style="--delay:170ms">Local.</span>
-        <span data-reveal="ink" style="--delay:340ms">Powerful.</span>
-      </h1>
+<section id="top" class="hero">
+  <div class="column">
+    <div class="hero-split">
+      <div class="hero-left">
+        <h1 class="display text-grain hero-title" data-text-surface="emboss">
+          <span data-reveal="ink">Private</span>
+          <span data-reveal="ink" style="--delay:130ms">Powerful</span>
+          <span data-reveal="ink" style="--delay:260ms">Open Source</span>
+        </h1>
 
-      <p class="lede" data-text-surface="flat" data-reveal="rise" style="--delay:220ms">
-        Press a key. Speak. Finished text appears at your cursor.
-      </p>
+        <div class="hero-cta-box" data-platform-cta>
+          <div class="cta-primary-row">
+            <a class="action action--ink hero-download" href="#install" data-hero-download>
+              <span class="cta-icon cta-icon--download"><Icon name="download" size={18} stroke={1.65} /></span>
+              <span class="cta-icon cta-icon--copy" hidden><Icon name="copy" size={17} stroke={1.65} /></span>
+              <span class="cta-icon cta-icon--check" hidden><Icon name="check" size={17} stroke={1.9} /></span>
+              <span class="cta-icon cta-icon--arrow" hidden><Icon name="chevron-right" size={17} stroke={1.8} /></span>
+              <span data-hero-dl-label>Download SonoJot</span>
+            </a>
 
-      <div class="hero-actions" data-reveal="rise" style="--delay:340ms">
-        <a class="action action--ink" href="#install">
-          <Icon name="download" size={18} stroke={1.6} />Download
-        </a>
-        <a class="action action--stock" href="#dictation">How it works</a>
+            <a
+              class="out-link small cta-sublink"
+              href="https://www.npmjs.com/package/@sonojot/transcribe"
+              rel="noreferrer noopener"
+              data-hero-sublink
+              hidden
+            >
+              <span data-hero-sublink-label>View on npm</span>
+              <Icon name="external" size={13} stroke={1.6} />
+            </a>
+          </div>
+
+          <div class="platform-grid" role="tablist" aria-label="Choose a SonoJot platform">
+            {
+              platformTargets.map((p, idx) => (
+                <button
+                  type="button"
+                  role="tab"
+                  class="plat-chip"
+                  aria-selected={idx === 0 ? "true" : "false"}
+                  data-plat-tab={p.id}
+                >
+                  <span class="plat-top">
+                    <span class="plat-head">
+                      <Icon name={p.icon} size={14} stroke={1.7} />
+                      <strong>{p.name}</strong>
+                    </span>
+                    <span class:list={["plat-badge", p.id === "micro" && "is-new", p.id === "web" && "is-npm"]} data-text-surface="flat">
+                      {p.badge}
+                    </span>
+                  </span>
+                  <span class="plat-detail" data-text-surface="flat">{p.detail}</span>
+                </button>
+              ))
+            }
+          </div>
+        </div>
       </div>
 
-      <p class="small quiet hero-foot" data-text-surface="flat" data-reveal="rise" style="--delay:420ms">
-        Speech to text runs offline, on your computer. For Windows and Macs with Apple Silicon, and Linux in alpha.
-      </p>
-    </div>
+      <div class="desk-stage" data-hero-desk data-state="idle">
+      <canvas class="acoustic-canvas" data-acoustic-canvas aria-hidden="true"></canvas>
 
-    <figure class="hero-stage" data-reveal="lay" style="--delay:180ms">
-      <div class="display-frame" data-demo data-state="idle">
-        <!-- The screen tab, exactly as it sits at the top of your display. -->
-        <div class="tab" data-tab>
+      <div class="stage-bar">
+        <div class="stage-lead">
+          <div class="scenario-tabs" role="tablist" aria-label="Try a dictation">
+            {
+              scenarios.map((s, idx) => (
+                <button
+                  type="button"
+                  role="tab"
+                  class="scenario-pill"
+                  aria-selected={idx === 0 ? "true" : "false"}
+                  data-scenario={s.id}
+                >
+                  {s.label}
+                </button>
+              ))
+            }
+          </div>
+          <button
+            class="stage-replay"
+            type="button"
+            data-hero-replay-btn
+            aria-label="Replay dictation"
+            title="Replay dictation (Ctrl+Space)"
+          >
+            <Icon name="replay" size={15} stroke={1.7} />
+            <span class="stage-replay-label">Replay</span>
+          </button>
+        </div>
+
+        <div class="stage-controls">
+          <span class="mic-note small quiet" data-text-surface="flat">Stays in this browser</span>
+          <button
+            type="button"
+            class="mic-live-btn"
+            data-live-mic
+            aria-pressed="false"
+            title="Drive the paper soundwave and level meter with your real microphone. Audio stays in this browser."
+          >
+            <span class="mic-dot" aria-hidden="true"></span>
+            <span data-live-mic-label>Try your mic</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="display-bezel">
+        <!-- Real-proportion SonoJot screen tab hanging from top edge of display -->
+        <div class="screen-tab" data-tab>
           <div class="stock tab-sheet">
             <div class="tab-row">
-              <button class="tab-record" type="button" data-replay aria-label="Play the dictation again">
-                <span class="rec-mic"><Icon name="microphone" size={16} stroke={1.5} /></span>
-                <span class="rec-stop"><Icon name="stop" size={14} stroke={1.5} /></span>
+              <button
+                class="tab-record"
+                type="button"
+                data-tab-trigger
+                aria-label="Replay dictation"
+              >
+                <span class="rec-mic"><Icon name="microphone" size={16} stroke={1.6} /></span>
+                <span class="rec-stop"><Icon name="stop" size={13} stroke={1.6} /></span>
               </button>
 
-              <span class="tab-status" data-status>Ready</span>
-              <span class="ticket tab-shortcut" data-text-surface="flat">Ctrl&nbsp;+&nbsp;Space</span>
+              <span class="tab-status" data-tab-status>Ready</span>
+              <span class="ticket tab-shortcut" data-text-surface="flat">Ctrl + Space</span>
 
-              <span class="meter" data-meter aria-hidden="true">
-                {Array.from({ length: 14 }).map((_, i) => <i style={`--b:${i}`} />)}
+              <span class="tab-meter" data-tab-meter aria-hidden="true">
+                {Array.from({ length: 18 }).map((_, i) => <i style={`--b:${i}`} />)}
               </span>
 
               <span class="tab-actions" data-text-surface="flat">
                 <span class="tab-action"><Icon name="copy" size={13} stroke={1.6} />Copy last</span>
-                <span class="tab-action"><Icon name="microphone" size={13} stroke={1.6} />Start meeting</span>
+                <span class="tab-action"><Icon name="meetings" size={13} stroke={1.6} />Start meeting</span>
                 <span class="tab-action"><Icon name="app" size={13} stroke={1.6} />Open app</span>
                 <span class="tab-action"><Icon name="hide" size={13} stroke={1.6} />Hide</span>
               </span>
             </div>
 
-            <div class="tab-live" data-text-surface="flat" aria-hidden="true"><span data-interim></span></div>
+            <div class="tab-live" data-text-surface="flat" aria-hidden="true">
+              <span data-tab-interim></span>
+            </div>
           </div>
 
-          <span class="tab-lip"><BrandMark ink="invert" width="26px" label="" /></span>
+          <button class="tab-lip" type="button" data-tab-trigger aria-label="Toggle SonoJot screen tab">
+            <BrandMark ink="invert" width="26px" label="" />
+          </button>
         </div>
 
-        <!-- Whatever you were already typing in. -->
-        <div class="stock stock--card window">
-          <div class="window-bar">
-            <span class="window-title" data-text-surface="flat">Reply to Sam</span>
-            <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        <!-- The user's own app receiving the pasted dictation + Doubtful Words overlay -->
+        <div class="stock host-window" data-host-window>
+          <div class="host-chrome">
+            <span class="host-title" data-host-title data-text-surface="flat">{scenarios[0].appTitle}</span>
+            <span class="host-meta small quiet" data-host-meta data-text-surface="flat">{scenarios[0].meta}</span>
+            <span class="host-dots" aria-hidden="true"><i></i><i></i><i></i></span>
           </div>
-          <div class="window-body">
-            <p class="window-text" data-delivered aria-live="polite"></p>
-            <span class="caret" aria-hidden="true"></span>
+
+          <div class="host-body">
+            <p class="host-prose" data-host-prose aria-live="polite"></p>
+            <div class="host-hint" data-host-hint data-text-surface="flat">
+              Click a highlighted word in ochre to hear the clip and fix it in place.
+            </div>
+          </div>
+
+          <!-- Tactile Doubtful Words proofreader popover card -->
+          <div class="stock stock--card trust-popover" data-trust-popover hidden role="dialog" aria-label="Check doubtful word">
+            <div class="tp-head">
+              <span class="tp-heard" data-text-surface="flat">Heard <strong data-tp-heard>Castrel</strong></span>
+              <div class="tp-head-actions">
+                <button type="button" class="tp-icon-btn" data-tp-next aria-label="Next doubtful word" title="Next doubtful word">
+                  <Icon name="chevron-right" size={14} stroke={1.8} />
+                </button>
+                <button type="button" class="tp-icon-btn" data-tp-close aria-label="Close" title="Close (Esc)">
+                  <Icon name="close" size={14} stroke={1.8} />
+                </button>
+              </div>
+            </div>
+
+            <div class="tp-audio">
+              <button type="button" class="tp-play" data-tp-play aria-label="Play spoken clip">
+                <span class="tp-play-icon"><Icon name="play" size={13} stroke={1.8} /></span>
+                <span class="tp-stop-icon"><Icon name="stop" size={12} stroke={1.8} /></span>
+              </button>
+              <div class="tp-wave" data-tp-wave aria-hidden="true">
+                <span class="tp-playhead" data-tp-playhead></span>
+              </div>
+              <span class="tp-dur num" data-tp-dur data-text-surface="flat">2.8 s</span>
+            </div>
+
+            <div class="tp-choices" data-tp-choices></div>
+
+            <div class="tp-foot small quiet" data-text-surface="flat">
+              <kbd>1</kbd> <kbd>2</kbd> replace · <kbd>K</kbd> keep · <kbd>Ctrl+Space</kbd> say it again
+            </div>
           </div>
         </div>
       </div>
-
-      <figcaption class="sr-only">
-        Pressing the shortcut records, and the cleaned sentence is pasted into the
-        window that had focus.
-      </figcaption>
-    </figure>
+    </div>
+    </div>
   </div>
-
-  <a
-    class="scroll-hint"
-    href="#dictation"
-    aria-label="Scroll to how dictation works"
-    data-reveal="rise"
-    style="--delay:720ms"
-  >
-    <Icon name="chevron-down" size={24} stroke={1.7} />
-  </a>
 </section>
 
-<script is:inline define:vars={{ heard, delivered }}>
+<script is:inline define:vars={{ scenarios, platformTargets }}>
   (function () {
-    const stage = document.querySelector("[data-demo]");
-    if (!stage) return;
+    const desk = document.querySelector("[data-hero-desk]");
+    if (!desk) return;
 
-    const statusEl = stage.querySelector("[data-status]");
-    const interimEl = stage.querySelector("[data-interim]");
-    const deliveredEl = stage.querySelector("[data-delivered]");
-    const replay = stage.querySelector("[data-replay]");
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const statusEl = desk.querySelector("[data-tab-status]");
+    const interimEl = desk.querySelector("[data-tab-interim]");
+    const proseEl = desk.querySelector("[data-host-prose]");
+    const titleEl = desk.querySelector("[data-host-title]");
+    const metaEl = desk.querySelector("[data-host-meta]");
+    const hintEl = desk.querySelector("[data-host-hint]");
+    const meterBars = Array.from(desk.querySelectorAll("[data-tab-meter] i"));
 
-    const heardWords = heard.split(" ");
-    const deliveredWords = delivered.split(" ");
+    const hostWindow = desk.querySelector("[data-host-window]");
+    const hostChrome = desk.querySelector(".host-chrome");
+    const popover = desk.querySelector("[data-trust-popover]");
+    const tpHeard = desk.querySelector("[data-tp-heard]");
+    const tpWave = desk.querySelector("[data-tp-wave]");
+    const tpPlayhead = desk.querySelector("[data-tp-playhead]");
+    const tpDur = desk.querySelector("[data-tp-dur]");
+    const tpChoices = desk.querySelector("[data-tp-choices]");
+    const tpPlay = desk.querySelector("[data-tp-play]");
+    const tpClose = desk.querySelector("[data-tp-close]");
+    const tpNext = desk.querySelector("[data-tp-next]");
+
+    const scenarioBtns = Array.from(desk.querySelectorAll("[data-scenario]"));
+    const replayTriggers = Array.from(document.querySelectorAll("[data-hero-replay-btn], [data-tab-trigger]"));
+    const liveMicBtn = desk.querySelector("[data-live-mic]");
+    const liveMicLabel = desk.querySelector("[data-live-mic-label]");
+    const canvas = desk.querySelector("[data-acoustic-canvas]");
+
+    // OS-aware hero download label + 4-platform CTA switcher (Desktop, Web npm, iOS, Micro pipeline)
+    const ctaBox = document.querySelector("[data-platform-cta]");
+    const dlBtn = document.querySelector("[data-hero-download]");
+    const dlLabel = document.querySelector("[data-hero-dl-label]");
+    const subLink = document.querySelector("[data-hero-sublink]");
+    const subLinkLabel = document.querySelector("[data-hero-sublink-label]");
+    const platBtns = Array.from(document.querySelectorAll("[data-plat-tab]"));
+    const iconDl = dlBtn?.querySelector(".cta-icon--download");
+    const iconCopy = dlBtn?.querySelector(".cta-icon--copy");
+    const iconCheck = dlBtn?.querySelector(".cta-icon--check");
+    const iconArrow = dlBtn?.querySelector(".cta-icon--arrow");
+
+    const ua = navigator.userAgent || "";
+    let desktopLabel = "Download SonoJot";
+    if (/Windows/i.test(ua)) desktopLabel = "Download for Windows";
+    else if (/Mac/i.test(ua) && !/iPhone|iPad/i.test(ua)) desktopLabel = "Download for macOS";
+    else if (/Linux/i.test(ua) && !/Android/i.test(ua)) desktopLabel = "Get SonoJot for Linux";
+
+    let activePlat = platformTargets[0];
+    let copyResetTimer = null;
+
+    function setCtaIcon(kind) {
+      if (iconDl) iconDl.hidden = kind !== "download";
+      if (iconCopy) iconCopy.hidden = kind !== "copy";
+      if (iconCheck) iconCheck.hidden = kind !== "check";
+      if (iconArrow) iconArrow.hidden = kind !== "arrow";
+    }
+
+    function selectPlatform(id) {
+      const found = platformTargets.find((p) => p.id === id) || platformTargets[0];
+      activePlat = found;
+      if (copyResetTimer) {
+        clearTimeout(copyResetTimer);
+        copyResetTimer = null;
+      }
+      platBtns.forEach((b) =>
+        b.setAttribute("aria-selected", b.dataset.platTab === found.id ? "true" : "false"),
+      );
+      if (!dlBtn || !dlLabel) return;
+      dlBtn.classList.toggle("is-mono", Boolean(found.copyCmd));
+      if (found.id === "desktop") {
+        dlLabel.textContent = desktopLabel;
+        dlBtn.setAttribute("href", "#install");
+        setCtaIcon("download");
+      } else if (found.copyCmd) {
+        dlLabel.textContent = found.ctaLabel;
+        dlBtn.setAttribute("href", "#install-more");
+        setCtaIcon("copy");
+      } else {
+        dlLabel.textContent = found.ctaLabel;
+        dlBtn.setAttribute("href", found.ctaHref || "#install-more");
+        setCtaIcon("arrow");
+      }
+      if (subLink && subLinkLabel) {
+        if (found.subLink) {
+          subLink.href = found.subLink.href;
+          subLinkLabel.textContent = found.subLink.label;
+          subLink.hidden = false;
+        } else {
+          subLink.hidden = true;
+        }
+      }
+    }
+
+    platBtns.forEach((btn) => {
+      btn.addEventListener("click", () => selectPlatform(btn.dataset.platTab));
+    });
+
+    dlBtn?.addEventListener("click", async (e) => {
+      if (!activePlat?.copyCmd) return;
+      e.preventDefault();
+      try {
+        await navigator.clipboard.writeText(activePlat.copyCmd);
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = activePlat.copyCmd;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      setCtaIcon("check");
+      if (dlLabel) dlLabel.textContent = "Copied install command";
+      copyResetTimer = setTimeout(() => {
+        if (activePlat?.copyCmd) {
+          setCtaIcon("copy");
+          if (dlLabel) dlLabel.textContent = activePlat.ctaLabel;
+        }
+      }, 1800);
+    });
+
+    if (ctaBox) selectPlatform("desktop");
+
+    let currentScenario = scenarios[0];
+    let resolvedMap = {};
+    let activeDoubtId = null;
     let timers = [];
-    let running = false;
+    let scenarioDelivered = false;
+    let speechEnergy = 0;
+    let micStream = null;
+    let micSource = null;
+    let micAnalyser = null;
+    let micData = null;
+    let micPending = false;
+    let micGen = 0;
+    let micOwnedDesk = false;
+    let audioCtx = null;
+    let clipAudio = null;
+    let playingDoubtId = null;
+    let playAnim = null;
 
-    function clear() {
+    function ensureAudio() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audioCtx = new AC();
+      }
+      if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+      return audioCtx;
+    }
+
+    function stopClipAudio() {
+      if (playAnim) {
+        cancelAnimationFrame(playAnim);
+        playAnim = null;
+      }
+      if (clipAudio) {
+        try {
+          clipAudio.pause();
+          clipAudio.currentTime = 0;
+        } catch (e) {
+          /* ignore */
+        }
+        clipAudio = null;
+      }
+      playingDoubtId = null;
+      tpPlay.classList.remove("is-playing");
+      tpPlay.setAttribute("aria-label", "Play spoken clip");
+      tpPlayhead.style.opacity = "0";
+      tpPlayhead.style.left = "0%";
+    }
+
+    // Plays the real bundled spoken voice sample and syncs the waveform playhead
+    function playClipAudio(doubt) {
+      if (playingDoubtId === doubt.id) {
+        stopClipAudio();
+        return;
+      }
+      stopClipAudio();
+      playingDoubtId = doubt.id;
+      tpPlay.classList.add("is-playing");
+      tpPlay.setAttribute("aria-label", "Stop spoken clip");
+
+      const audio = new Audio(doubt.audio);
+      audio.preload = "auto";
+      clipAudio = audio;
+
+      const startVisualSweep = (durMs) => {
+        const start = performance.now();
+        function fallbackStep(ts) {
+          if (playingDoubtId !== doubt.id) return;
+          const p = Math.min(1, (ts - start) / durMs);
+          tpPlayhead.style.left = (p * 100).toFixed(1) + "%";
+          tpPlayhead.style.opacity = p < 1 ? "1" : "0";
+          speechEnergy = Math.max(speechEnergy, Math.sin(p * Math.PI) * 0.78);
+          if (p < 1) {
+            playAnim = requestAnimationFrame(fallbackStep);
+          } else {
+            stopClipAudio();
+          }
+        }
+        playAnim = requestAnimationFrame(fallbackStep);
+      };
+
+      function trackAudio() {
+        if (clipAudio !== audio) return;
+        const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : doubt.durSec;
+        const p = Math.max(0, Math.min(1, audio.currentTime / dur));
+        tpPlayhead.style.left = (p * 100).toFixed(1) + "%";
+        tpPlayhead.style.opacity = "1";
+        speechEnergy = Math.max(speechEnergy, 0.28 + Math.sin(p * Math.PI) * 0.65);
+        if (!audio.paused && !audio.ended) {
+          playAnim = requestAnimationFrame(trackAudio);
+        }
+      }
+
+      audio.addEventListener("ended", () => {
+        if (clipAudio === audio) stopClipAudio();
+      });
+      audio.addEventListener("error", () => {
+        if (clipAudio === audio) startVisualSweep(doubt.durSec * 1000);
+      });
+
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === "function") {
+        playPromise
+          .then(() => {
+            if (clipAudio === audio) playAnim = requestAnimationFrame(trackAudio);
+          })
+          .catch(() => {
+            if (clipAudio === audio) startVisualSweep(doubt.durSec * 1000);
+          });
+      } else {
+        playAnim = requestAnimationFrame(trackAudio);
+      }
+    }
+
+    function playStampClick() {
+      const ctx = ensureAudio();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(190, now + 0.045);
+      gain.gain.setValueAtTime(0.04, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.05);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.055);
+    }
+
+    function clearTimers() {
       timers.forEach(clearTimeout);
       timers = [];
     }
@@ -121,263 +696,1036 @@ const delivered = "Hey Sam, can you send me the beta installer before Thursday?"
       timers.push(setTimeout(fn, ms));
     }
 
-    function paint(words) {
-      deliveredEl.textContent = "";
-      words.forEach((word, i) => {
-        const span = document.createElement("span");
-        span.className = "settle";
-        span.textContent = i === 0 ? word : " " + word;
-        span.style.setProperty("--delay", i * 24 + "ms");
-        deliveredEl.appendChild(span);
+    function unresolvedIds() {
+      return Object.keys(currentScenario.doubts).filter((id) => !resolvedMap[id]);
+    }
+
+    function updateStatusLine() {
+      scenarioDelivered = true;
+      const left = unresolvedIds().length;
+      if (left === 0) {
+        desk.dataset.state = "checked";
+        statusEl.textContent = "All checked";
+        hintEl.innerHTML =
+          '<span class="hint-done">All checked.</span> Pick another scenario above or click Replay dictation.';
+      } else {
+        desk.dataset.state = "delivered";
+        statusEl.textContent = `Pasted · ${left} to check`;
+        hintEl.textContent =
+          "Click a highlighted word in ochre to hear the clip and replace it, or press 1, 2, or K.";
+      }
+    }
+
+    function positionPopover() {
+      if (popover.hidden || !activeDoubtId) return;
+      if (window.matchMedia("(max-width: 62rem)").matches) {
+        popover.style.top = "";
+        popover.style.left = "";
+        return;
+      }
+      const winRect = hostWindow.getBoundingClientRect();
+      const chromeH = hostChrome ? hostChrome.getBoundingClientRect().height : 38;
+      const hintRect = hintEl ? hintEl.getBoundingClientRect() : null;
+      const mark = proseEl.querySelector(`[data-doubt-btn="${activeDoubtId}"]`);
+      const popH = popover.offsetHeight || 245;
+      const popW = popover.offsetWidth || 340;
+      const minTop = Math.round(chromeH + 14);
+      const hintTopInWin = hintRect ? Math.round(hintRect.top - winRect.top) : Math.round(winRect.height - 34);
+      const maxTop = Math.max(minTop, hintTopInWin - popH - 12);
+      const minLeft = 16;
+      const maxLeft = Math.max(minLeft, Math.round(winRect.width - popW - 18));
+
+      let targetTop = minTop;
+      let targetLeft = maxLeft;
+      const proseRect = proseEl ? proseEl.getBoundingClientRect() : null;
+      if (mark) {
+        const markRect = mark.getBoundingClientRect();
+        const belowMark = Math.round(markRect.bottom - winRect.top + 10);
+        const belowProse = proseRect ? Math.round(proseRect.bottom - winRect.top + 14) : belowMark;
+        targetTop = Math.max(belowMark, belowProse);
+        targetLeft = Math.round(markRect.left - winRect.left - 12);
+      }
+      popover.style.top = `${Math.max(minTop, Math.min(maxTop, targetTop))}px`;
+      popover.style.left = `${Math.max(minLeft, Math.min(maxLeft, targetLeft))}px`;
+    }
+
+    function renderProse(animateWords) {
+      proseEl.textContent = "";
+      let wordIndex = 0;
+
+      currentScenario.segments.forEach((seg) => {
+        if (typeof seg === "string") {
+          const parts = seg.split(/(\s+)/);
+          parts.forEach((part) => {
+            if (!part) return;
+            if (/^\s+$/.test(part)) {
+              proseEl.appendChild(document.createTextNode(part));
+              return;
+            }
+            const span = document.createElement("span");
+            span.textContent = part;
+            if (animateWords && !reduced) {
+              span.className = "ink-word";
+              span.style.setProperty("--d", `${wordIndex * 18}ms`);
+            }
+            wordIndex++;
+            proseEl.appendChild(span);
+          });
+        } else {
+          const doubt = currentScenario.doubts[seg.doubtId];
+          const fixed = resolvedMap[seg.doubtId];
+          if (fixed) {
+            const ok = document.createElement("span");
+            ok.className = "resolved-word";
+            ok.textContent = fixed;
+            proseEl.appendChild(ok);
+          } else {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "ochre-mark";
+            btn.dataset.doubtBtn = doubt.id;
+            btn.textContent = doubt.heard;
+            btn.setAttribute("aria-expanded", activeDoubtId === doubt.id ? "true" : "false");
+            btn.addEventListener("click", (e) => {
+              e.stopPropagation();
+              openDoubt(doubt.id);
+            });
+            proseEl.appendChild(btn);
+          }
+          wordIndex++;
+        }
       });
-      deliveredEl.setAttribute("data-full", delivered);
+
+      // Inline blinking caret directly inside <p> so it never detaches on line wrap
+      const caret = document.createElement("span");
+      caret.className = "inline-caret";
+      caret.setAttribute("aria-hidden", "true");
+      proseEl.appendChild(caret);
     }
 
-    function still() {
-      stage.dataset.state = "done";
-      statusEl.textContent = "Ready";
-      interimEl.textContent = "";
-      deliveredEl.textContent = delivered;
+    function openDoubt(doubtId) {
+      const doubt = currentScenario.doubts[doubtId];
+      if (!doubt || resolvedMap[doubtId]) {
+        closePopover();
+        return;
+      }
+      stopClipAudio();
+      activeDoubtId = doubtId;
+      tpHeard.textContent = doubt.heard;
+      tpDur.textContent = doubt.duration;
+
+      // Render waveform bars with exact [w0, w1] spoken-word span highlighted in ochre
+      tpWave.querySelectorAll("i").forEach((n) => n.remove());
+      const count = doubt.wave.length;
+      const spanStart = doubt.w0 / doubt.durSec;
+      const spanEnd = doubt.w1 / doubt.durSec;
+      doubt.wave.forEach((h, i) => {
+        const bar = document.createElement("i");
+        bar.style.height = h + "%";
+        const barMid = (i + 0.5) / count;
+        if (barMid >= spanStart && barMid <= spanEnd) {
+          bar.className = "is-doubt";
+        }
+        tpWave.appendChild(bar);
+      });
+
+      // Render choices
+      tpChoices.textContent = "";
+      doubt.choices.forEach((c, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "tp-choice" + (idx === 0 ? " is-primary" : "");
+        btn.innerHTML = `<span class="tp-key">${idx + 1}</span><span class="tp-word">${c.text}</span><span class="tp-src">${c.source}</span>`;
+        btn.addEventListener("click", () => resolveDoubt(doubtId, c.text));
+        tpChoices.appendChild(btn);
+      });
+
+      const keepBtn = document.createElement("button");
+      keepBtn.type = "button";
+      keepBtn.className = "tp-choice tp-keep";
+      keepBtn.innerHTML = `<span class="tp-key">K</span><span class="tp-word">Keep “${doubt.heard}”</span><span class="tp-src">Original</span>`;
+      keepBtn.addEventListener("click", () => resolveDoubt(doubtId, doubt.heard));
+      tpChoices.appendChild(keepBtn);
+
+      // Update aria-expanded on marks
+      proseEl.querySelectorAll("[data-doubt-btn]").forEach((b) => {
+        b.setAttribute("aria-expanded", b.dataset.doubtBtn === doubtId ? "true" : "false");
+        b.classList.toggle("is-active", b.dataset.doubtBtn === doubtId);
+      });
+
+      popover.hidden = false;
+      positionPopover();
+      popover.classList.remove("is-open");
+      void popover.offsetWidth;
+      popover.classList.add("is-open");
     }
 
-    function run() {
-      if (running) return;
-      running = true;
-      clear();
-      deliveredEl.textContent = "";
+    function closePopover() {
+      stopClipAudio();
+      activeDoubtId = null;
+      popover.hidden = true;
+      popover.classList.remove("is-open");
+      proseEl.querySelectorAll("[data-doubt-btn]").forEach((b) => {
+        b.setAttribute("aria-expanded", "false");
+        b.classList.remove("is-active");
+      });
+    }
+
+    function resolveDoubt(doubtId, replacement) {
+      stopClipAudio();
+      resolvedMap[doubtId] = replacement;
+      playStampClick();
+      renderProse(false);
+      updateStatusLine();
+      const remaining = unresolvedIds();
+      if (remaining.length > 0) {
+        openDoubt(remaining[0]);
+      } else {
+        closePopover();
+      }
+    }
+
+    function runScenario(scenario, autoOpenCard) {
+      clearTimers();
+      closePopover();
+      currentScenario = scenario;
+      resolvedMap = {};
+      scenarioDelivered = false;
+      micOwnedDesk = false;
+      titleEl.textContent = scenario.appTitle;
+      metaEl.textContent = scenario.meta;
+
+      scenarioBtns.forEach((btn) => {
+        btn.setAttribute("aria-selected", btn.dataset.scenario === scenario.id ? "true" : "false");
+      });
+
+      if (reduced) {
+        interimEl.textContent = "";
+        renderProse(false);
+        updateStatusLine();
+        if (autoOpenCard) openDoubt(Object.keys(scenario.doubts)[0]);
+        return;
+      }
+
+      proseEl.innerHTML = '<span class="inline-caret" aria-hidden="true"></span>';
       interimEl.textContent = "";
-      stage.dataset.state = "idle";
+      hintEl.textContent = "Listening to dictation…";
+      desk.dataset.state = "open";
       statusEl.textContent = "Ready";
 
-      at(620, () => (stage.dataset.state = "open"));
-      at(1450, () => {
-        stage.dataset.state = "listening";
+      at(260, () => {
+        desk.dataset.state = "listening";
         statusEl.textContent = "Listening";
       });
 
-      const wordGap = 175;
-      heardWords.forEach((word, i) => {
-        at(1750 + i * wordGap, () => {
-          interimEl.textContent = (interimEl.textContent + " " + word).trim();
+      const words = scenario.heardStream.split(" ");
+      const gap = 82;
+      words.forEach((w, i) => {
+        at(420 + i * gap, () => {
+          interimEl.textContent = (interimEl.textContent + " " + w).trim();
+          speechEnergy = 0.55 + (Math.sin(i * 1.7) * 0.25 + 0.2);
         });
       });
 
-      const spoken = 1750 + heardWords.length * wordGap;
-      at(spoken + 420, () => {
-        stage.dataset.state = "finishing";
-        statusEl.textContent = "Finishing dictation";
+      const endSpeak = 420 + words.length * gap;
+      at(endSpeak + 180, () => {
+        desk.dataset.state = "finishing";
+        statusEl.textContent = "Cleaning up";
+        hintEl.textContent = "Punctuating and checking uncertain words…";
+        speechEnergy = 0.2;
       });
-      at(spoken + 1180, () => {
-        stage.dataset.state = "delivered";
-        statusEl.textContent = "Text ready";
+
+      at(endSpeak + 680, () => {
         interimEl.textContent = "";
-        paint(deliveredWords);
+        speechEnergy = 0;
+        renderProse(true);
+        updateStatusLine();
       });
-      at(spoken + 3000, () => {
-        stage.dataset.state = "done";
-        statusEl.textContent = "Ready";
-        running = false;
-      });
+
+      if (autoOpenCard) {
+        at(endSpeak + 1280, () => {
+          const firstId = unresolvedIds()[0];
+          if (firstId) openDoubt(firstId);
+        });
+      }
     }
 
-    replay?.addEventListener("click", () => {
-      running = false;
-      reduced ? still() : run();
+    // Scenario switching
+    scenarioBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const s = scenarios.find((x) => x.id === btn.dataset.scenario);
+        if (s) runScenario(s, true);
+      });
     });
 
-    if (reduced) {
-      still();
-      return;
+    replayTriggers.forEach((btn) => {
+      btn.addEventListener("click", () => runScenario(currentScenario, true));
+    });
+
+    tpPlay?.addEventListener("click", () => {
+      if (activeDoubtId && currentScenario.doubts[activeDoubtId]) {
+        playClipAudio(currentScenario.doubts[activeDoubtId]);
+      }
+    });
+
+    tpClose?.addEventListener("click", closePopover);
+    tpNext?.addEventListener("click", () => {
+      const rem = unresolvedIds();
+      if (rem.length <= 1) return;
+      const idx = rem.indexOf(activeDoubtId);
+      openDoubt(rem[(idx + 1) % rem.length]);
+    });
+
+    window.addEventListener("resize", positionPopover, { passive: true });
+
+    // Scoped keyboard shortcuts: never hijack Space scrolling; gate 1/2/K and Ctrl+Space on hero visibility or focus
+    function deskInView() {
+      const box = desk.getBoundingClientRect();
+      return box.top < window.innerHeight * 0.85 && box.bottom > 100;
     }
 
-    // Start once the stage is actually on screen.
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          observer.disconnect();
-          setTimeout(run, 320);
-        }
-      },
-      { threshold: 0.4 },
-    );
-    observer.observe(stage);
-  })();
-</script>
+    window.addEventListener("keydown", (e) => {
+      const tag = (e.target && e.target.tagName) || "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
-<script is:inline>
-  (function () {
-    const hint = document.querySelector(".scroll-hint");
-    if (!hint) return;
-    const sync = () => {
-      if (window.scrollY > 80) hint.setAttribute("data-scrolled", "");
-      else hint.removeAttribute("data-scrolled");
-    };
-    window.addEventListener("scroll", sync, { passive: true });
-    sync();
+      const focusedInDesk = desk.contains(document.activeElement);
+      const visible = deskInView();
+      if (!focusedInDesk && !visible) return;
+
+      if (!popover.hidden && activeDoubtId) {
+        const doubt = currentScenario.doubts[activeDoubtId];
+        if (e.key === "Escape") {
+          closePopover();
+          return;
+        }
+        if (e.key === "1" && doubt?.choices[0]) {
+          e.preventDefault();
+          resolveDoubt(activeDoubtId, doubt.choices[0].text);
+          return;
+        }
+        if (e.key === "2" && doubt?.choices[1]) {
+          e.preventDefault();
+          resolveDoubt(activeDoubtId, doubt.choices[1].text);
+          return;
+        }
+        if ((e.key === "k" || e.key === "K") && doubt) {
+          e.preventDefault();
+          resolveDoubt(activeDoubtId, doubt.heard);
+          return;
+        }
+      }
+
+      if (e.code === "Space" && e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        runScenario(currentScenario, true);
+      }
+    });
+
+    // Optional live browser microphone reactivity (never uploads anything, pure Web Audio level meter)
+    function stopStreamTracks(stream) {
+      if (!stream || typeof stream.getTracks !== "function") return;
+      stream.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          /* ignore */
+        }
+      });
+    }
+
+    function resetDeskStatus() {
+      if (!micOwnedDesk && statusEl.textContent !== "Live mic") {
+        return;
+      }
+      micOwnedDesk = false;
+      if (scenarioDelivered) {
+        updateStatusLine();
+      } else {
+        desk.dataset.state = "idle";
+        statusEl.textContent = "Ready";
+      }
+    }
+
+    function stopLiveMic(labelText) {
+      const hadLiveMic = Boolean(micStream || micAnalyser || micOwnedDesk);
+      micGen += 1;
+      micPending = false;
+      if (micSource) {
+        try {
+          micSource.disconnect();
+        } catch {
+          /* ignore */
+        }
+        micSource = null;
+      }
+      if (micStream) {
+        stopStreamTracks(micStream);
+        micStream = null;
+      }
+      micAnalyser = null;
+      micData = null;
+      if (hadLiveMic) speechEnergy = 0;
+      if (liveMicBtn) {
+        liveMicBtn.disabled = false;
+        liveMicBtn.setAttribute("aria-pressed", "false");
+      }
+      if (liveMicLabel) {
+        liveMicLabel.textContent = typeof labelText === "string" ? labelText : "Try your mic";
+      }
+      resetDeskStatus();
+    }
+
+    async function toggleLiveMic() {
+      if (micStream) {
+        stopLiveMic("Try your mic");
+        return;
+      }
+      if (micPending) return;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        stopLiveMic("Mic unavailable here");
+        return;
+      }
+      const gen = ++micGen;
+      micPending = true;
+      if (liveMicBtn) liveMicBtn.disabled = true;
+      let stream = null;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (gen !== micGen) {
+          stopStreamTracks(stream);
+          return;
+        }
+        const ctx = ensureAudio();
+        if (!ctx) throw new Error("AudioContext unavailable");
+        const src = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 64;
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        src.connect(analyser);
+        micPending = false;
+        micStream = stream;
+        micSource = src;
+        micAnalyser = analyser;
+        micData = data;
+        micOwnedDesk = true;
+        if (liveMicBtn) {
+          liveMicBtn.disabled = false;
+          liveMicBtn.setAttribute("aria-pressed", "true");
+        }
+        if (liveMicLabel) liveMicLabel.textContent = "Listening to your mic";
+        desk.dataset.state = "listening";
+        statusEl.textContent = "Live mic";
+        if (typeof stream.getTracks === "function") {
+          stream.getTracks().forEach((track) => {
+            track.addEventListener?.("ended", () => {
+              if (micStream === stream && stream.getTracks().every((t) => t.readyState === "ended")) {
+                stopLiveMic("Try your mic");
+              }
+            });
+          });
+        }
+      } catch (err) {
+        stopStreamTracks(stream);
+        if (gen === micGen) {
+          stopLiveMic("Mic access declined");
+        }
+      } finally {
+        if (gen === micGen) {
+          micPending = false;
+          if (liveMicBtn) liveMicBtn.disabled = false;
+        }
+      }
+    }
+
+    function releaseLiveMicOnLeave() {
+      if (micStream || micPending || micOwnedDesk) stopLiveMic("Try your mic");
+    }
+
+    liveMicBtn?.addEventListener("click", toggleLiveMic);
+    window.addEventListener("pagehide", releaseLiveMicOnLeave);
+    window.addEventListener("beforeunload", releaseLiveMicOnLeave);
+
+    // Living pleated-paper acoustic ribbon behind the desk (60fps, pauses under reduced motion)
+    let pointerX = 0.5;
+    let pointerY = 0.5;
+    let pointerEnergy = 0;
+
+    desk.addEventListener("pointermove", (e) => {
+      const r = desk.getBoundingClientRect();
+      pointerX = (e.clientX - r.left) / Math.max(1, r.width);
+      pointerY = (e.clientY - r.top) / Math.max(1, r.height);
+      pointerEnergy = Math.min(1, pointerEnergy + 0.14);
+    });
+
+    function initAcousticCanvas() {
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      let w = 0;
+      let h = 0;
+      let dpr = Math.min(2, window.devicePixelRatio || 1);
+
+      function resize() {
+        const rect = desk.getBoundingClientRect();
+        w = Math.max(300, Math.round(rect.width));
+        h = Math.max(260, Math.round(rect.height));
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+      }
+      resize();
+      window.addEventListener("resize", resize, { passive: true });
+
+      let phase = 0;
+      function draw() {
+        const dark = document.documentElement.dataset.theme === "basalt";
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+
+        // Read live mic if active
+        if (micAnalyser && micData) {
+          micAnalyser.getByteFrequencyData(micData);
+          let sum = 0;
+          for (let i = 0; i < 16; i++) sum += micData[i];
+          const avg = sum / (16 * 255);
+          speechEnergy = Math.max(speechEnergy * 0.85, avg * 2.2);
+          meterBars.forEach((bar, idx) => {
+            const v = micData[idx % micData.length] / 255;
+            bar.style.height = Math.max(20, Math.min(100, v * 140)) + "%";
+            bar.style.opacity = String(0.45 + v * 0.55);
+          });
+        } else {
+          speechEnergy *= 0.94;
+          if (desk.dataset.state === "listening") {
+            meterBars.forEach((bar, idx) => {
+              const v = 0.25 + 0.75 * Math.abs(Math.sin(phase * 3.8 + idx * 0.62)) * Math.max(0.35, speechEnergy);
+              bar.style.height = Math.round(v * 100) + "%";
+              bar.style.opacity = String(0.4 + v * 0.6);
+            });
+          }
+        }
+
+        pointerEnergy *= 0.96;
+        const amp = 10 + speechEnergy * 46 + pointerEnergy * 18;
+        const folds = Math.max(14, Math.min(26, Math.round(w / 52)));
+        const stepX = w / folds;
+        const baseY = h * 0.52;
+
+        // Draw pleated translucent cardstock wave bands tapered smoothly to zero at both edges
+        for (let i = 0; i < folds; i++) {
+          const x0 = i * stepX;
+          const x1 = (i + 1) * stepX;
+          const u0 = i / folds;
+          const u1 = (i + 1) / folds;
+          const env0 = Math.sin(u0 * Math.PI);
+          const env1 = Math.sin(u1 * Math.PI);
+          const edgeAlpha = Math.pow(Math.sin(((i + 0.5) / folds) * Math.PI), 0.7);
+          const dist0 = Math.exp(-Math.pow((u0 - pointerX) * 4.5, 2));
+          const dist1 = Math.exp(-Math.pow((u1 - pointerX) * 4.5, 2));
+
+          const yTop0 = baseY - env0 * (22 + amp * (0.6 + 0.4 * Math.sin(phase * 1.4 - u0 * 9.5) + dist0 * 0.45));
+          const yTop1 = baseY - env1 * (22 + amp * (0.6 + 0.4 * Math.sin(phase * 1.4 - u1 * 9.5) + dist1 * 0.45));
+          const yBot0 = baseY + env0 * (26 + (i % 2 === 0 ? 12 : -4));
+          const yBot1 = baseY + env1 * (26 + ((i + 1) % 2 === 0 ? 12 : -4));
+
+          const isLit = i % 2 === 0;
+          const isAccent = i === Math.floor(folds * 0.32) || i === Math.floor(folds * 0.68);
+
+          ctx.save();
+          ctx.globalAlpha = edgeAlpha;
+          ctx.beginPath();
+          ctx.moveTo(x0, yTop0);
+          ctx.lineTo(x1, yTop1);
+          ctx.lineTo(x1, yBot1);
+          ctx.lineTo(x0, yBot0);
+          ctx.closePath();
+
+          if (isAccent) {
+            ctx.fillStyle = dark
+              ? isLit ? "rgba(233, 182, 90, 0.12)" : "rgba(199, 209, 183, 0.1)"
+              : isLit ? "rgba(162, 105, 15, 0.11)" : "rgba(52, 67, 46, 0.1)";
+          } else {
+            ctx.fillStyle = dark
+              ? isLit ? "rgba(243, 238, 223, 0.045)" : "rgba(8, 12, 9, 0.16)"
+              : isLit ? "rgba(255, 253, 245, 0.34)" : "rgba(147, 135, 105, 0.11)";
+          }
+          ctx.fill();
+
+          if (i > 0) {
+            ctx.beginPath();
+            ctx.moveTo(x0, yTop0);
+            ctx.lineTo(x0, yBot0);
+            ctx.strokeStyle = dark ? "rgba(243, 238, 223, 0.06)" : "rgba(90, 76, 50, 0.12)";
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        if (!reduced) {
+          phase += 0.018 + speechEnergy * 0.04;
+          requestAnimationFrame(draw);
+        }
+      }
+
+      draw();
+    }
+
+    initAcousticCanvas();
+    setTimeout(() => runScenario(scenarios[0], true), reduced ? 0 : 280);
   })();
 </script>
 
 <style>
   .hero {
-    padding-top: clamp(2.5rem, 5vw, 4rem);
+    padding-top: clamp(1rem, 2vw, 1.55rem);
+    padding-bottom: clamp(2.1rem, 4.4vw, 3.5rem);
   }
 
-  .hero-grid {
+  /* Two-column split hero: title + multi-platform CTA anchored left on open paper,
+     tall interactive desk stage framed on the right starting near the top edge. */
+  .hero-split {
     display: grid;
-    gap: clamp(2.5rem, 5vw, 4rem);
-    align-items: center;
-    grid-template-columns: minmax(0, 0.86fr) minmax(0, 1.14fr);
+    grid-template-columns: minmax(19.5rem, 1fr) minmax(0, 1.9fr);
+    gap: clamp(1.4rem, 2.8vw, 2.6rem);
+    align-items: start;
   }
 
-  /* Each word is wiped on in turn, as if the ink were flowing into the stock. */
-  .hero-title span {
+  .hero-left {
+    display: grid;
+    gap: clamp(2rem, 3.6vw, 3.2rem);
+    align-content: start;
+    padding-top: clamp(1rem, 2.4vw, 2.1rem);
+    min-width: 0;
+  }
+
+  .hero-title {
+    font-size: clamp(2.85rem, 4.35vw, 4.15rem);
+    line-height: 1.06;
+  }
+
+  .hero-title > span {
     display: block;
+    white-space: nowrap;
+    padding-block: 0.08em 0.26em;
+    margin-block: -0.08em -0.26em;
+    /* Tight tracking lets the last glyph overhang its advance; keep it inside
+       the ink-reveal mask and relief filter. */
+    padding-inline-end: 0.1em;
+    margin-inline-end: -0.1em;
   }
 
-  .hero-copy {
+  .hero-cta-box {
     display: grid;
-    gap: var(--space-3);
+    gap: 1.25rem;
     justify-items: start;
+    max-width: 23.5rem;
+    width: 100%;
   }
 
-  .hero-actions {
+  .cta-primary-row {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-2);
+    align-items: center;
+    gap: 0.55rem 0.9rem;
+    width: 100%;
   }
 
-  .hero-foot {
-    max-width: 30ch;
-  }
-
-  /* The reveal system owns the anchor's opacity and transform, so the quiet
-     ink, the drift and the scroll fade all live on the icon itself. */
-  .scroll-hint {
-    display: grid;
-    justify-content: center;
-    margin-top: var(--space-4);
-    color: var(--soft-ink);
-    font-size: 2.2rem;
-  }
-
-  .scroll-hint :global(svg) {
-    width: 1em;
-    height: 1em;
-    opacity: 0.85;
-    filter: drop-shadow(0 1px 0 var(--light)) drop-shadow(0 3px 4px var(--contact));
-    animation: drift 2400ms var(--ease-settle) infinite;
-    transition: opacity var(--motion-paper) var(--ease-settle);
-  }
-
-  .scroll-hint[data-scrolled] {
-    pointer-events: none;
-  }
-
-  .scroll-hint[data-scrolled] :global(svg) {
-    opacity: 0;
-  }
-
-  @keyframes drift {
-    0%,
-    100% {
-      transform: translateY(0);
-    }
-    50% {
-      transform: translateY(6px);
-    }
-  }
-
-  .sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
+  .hero-download {
+    padding: calc(0.68em - 0.5px) calc(1.32em - 0.5px) calc(0.74em - 0.5px);
+    font-size: 0.98rem;
     white-space: nowrap;
   }
 
-  /* ---- The display ------------------------------------------------------ */
-  .hero-stage {
-    margin: 0;
+  .hero-download.is-mono {
+    font-family: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.84rem;
+    letter-spacing: -0.01em;
   }
 
-  .display-frame {
-    position: relative;
-    padding: 4.75rem 1.5rem 1.7rem;
-    /* A hairline border keeps WebKit's grain inside the rounded edge; see paper.css. */
-    border: 0.5px solid transparent;
-    border-radius: 20px 22px 21px 23px;
-    background-color: var(--screen);
+  .cta-icon {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+  }
+
+  .cta-icon[hidden],
+  .cta-sublink[hidden] {
+    display: none;
+  }
+
+  /* Quiet 2x2 tactile platform showcase directly beneath the primary CTA */
+  .platform-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+    width: 100%;
+  }
+
+  .plat-chip {
+    display: grid;
+    gap: 0.14rem;
+    padding: 0.46rem 0.56rem 0.52rem;
+    border: 0.5px solid var(--surface-border-color);
+    border-radius: 13px 12px 13px 14px;
+    background: color-mix(in srgb, var(--well) 65%, transparent);
+    text-align: left;
+    color: var(--ink);
+    min-width: 0;
+    transition:
+      background-color var(--motion-control) var(--ease-settle),
+      box-shadow var(--motion-control) var(--ease-settle),
+      transform var(--motion-control) var(--ease-settle),
+      border-color var(--motion-control) var(--ease-settle);
+  }
+
+  .plat-chip:hover {
+    background-color: var(--card);
+    border-color: var(--edge);
+  }
+
+  .plat-chip[aria-selected="true"] {
+    border-color: transparent;
+    background-color: var(--sheet);
+    background-image: var(--paper-image);
+    background-size: var(--paper-tile);
+    background-blend-mode: multiply;
     background-origin: border-box;
+    box-shadow: var(--raise-sm);
+  }
+
+  :global([data-theme="basalt"]) .plat-chip[aria-selected="true"] {
+    background-blend-mode: soft-light;
+    border-color: rgba(232, 238, 220, 0.14);
+  }
+
+  .plat-chip:active {
+    transform: translateY(1px);
+  }
+
+  .plat-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  .plat-head {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.28rem;
+    min-width: 0;
+    color: var(--ink);
+  }
+
+  .plat-head strong {
+    font-size: 0.77rem;
+    font-weight: 640;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .plat-badge {
+    flex: none;
+    padding: 0.04rem 0.3rem 0.07rem;
+    border-radius: 6px;
+    background: var(--well);
+    font-size: 0.63rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--soft-ink);
+    white-space: nowrap;
+  }
+
+  .plat-badge.is-new {
+    background: var(--ochre-fill);
+    color: var(--ochre-ink);
+  }
+
+  .plat-badge.is-npm {
+    background: color-mix(in srgb, var(--dye) 14%, transparent);
+    color: var(--dye);
+  }
+
+  :global([data-theme="basalt"]) .plat-badge.is-npm {
+    background: color-mix(in srgb, var(--dye) 20%, transparent);
+    color: var(--dye);
+  }
+
+  .plat-detail {
+    font-size: 0.68rem;
+    line-height: 1.28;
+    color: var(--soft-ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* ---- Interactive desk stage (right column on desktop) ----------------- */
+  .desk-stage {
+    position: relative;
+    margin-top: clamp(0.35rem, 0.9vw, 0.75rem);
+    border-radius: 28px 26px 27px 29px;
+    padding: clamp(1rem, 1.8vw, 1.35rem);
+    background-color: var(--sheet);
     background-image: var(--stock-layers);
     background-size: var(--stock-size);
     background-repeat: var(--stock-repeat);
-    background-position: var(--stock-position);
     background-blend-mode: var(--stock-blend);
+    border: 0.5px solid transparent;
+    background-origin: border-box;
     box-shadow:
-      inset 0 1px var(--surface-highlight-blur)
+      inset 1px 1.6px calc(1.2px + var(--surface-highlight-blur))
         var(--surface-highlight-spread) var(--surface-highlight-color),
-      inset 0 0 0 1px #0000001f,
-      0 2px 0 var(--edge),
-      0 10px 10px -8px var(--contact),
-      6px 26px 44px -18px #29231566;
+      0 2.5px 0 var(--edge),
+      0 12px 18px -10px var(--contact),
+      6px 26px 46px -22px #2c24156e;
+    overflow: hidden;
+    min-width: 0;
+  }
+
+  :global([data-theme="basalt"]) .desk-stage {
+    background-color: #1f2722;
+    border-color: rgba(232, 238, 220, 0.1);
+  }
+
+  .acoustic-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .stage-bar {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.95rem;
+  }
+
+  .scenario-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    padding: 0.25rem;
+    border-radius: 13px;
+    background: var(--well);
+    box-shadow: var(--press);
+  }
+
+  .scenario-pill {
+    padding: 0.38rem 0.8rem 0.42rem;
+    border: 0.5px solid transparent;
+    border-radius: 10px;
+    background: transparent;
+    font-size: 0.84rem;
+    font-weight: 560;
+    color: var(--soft-ink);
+    transition:
+      background-color var(--motion-control) var(--ease-settle),
+      color var(--motion-control) var(--ease-settle),
+      box-shadow var(--motion-control) var(--ease-settle);
+  }
+
+  .scenario-pill:hover[aria-selected="false"] {
+    color: var(--ink);
+  }
+
+  .scenario-pill[aria-selected="true"] {
+    border-color: var(--ink-edge-light) transparent transparent var(--ink-edge-light);
+    background-color: var(--dye);
+    background-image: var(--dye-layers);
+    background-size: var(--dye-size);
+    background-blend-mode: var(--dye-blend);
+    background-origin: border-box;
+    color: var(--dye-ink);
+    box-shadow:
+      inset 1px 1px 1px #f7f4dc66,
+      0 1.5px 0 #1f2a1c,
+      1px 4px 5px -2px #1b211b99;
+  }
+
+  .stage-lead {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-width: 0;
+  }
+
+  /* Same raised card stock as "Try your mic": one control language on the desk. */
+  .stage-replay {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.42rem;
+    padding: 0.42rem 0.82rem 0.46rem 0.7rem;
+    border: 0.5px solid transparent;
+    border-radius: 11px;
+    background-color: var(--card);
+    background-image: var(--paper-image);
+    background-size: var(--paper-tile);
+    background-blend-mode: multiply;
+    background-origin: border-box;
+    box-shadow: var(--raise-sm);
+    font-size: 0.82rem;
+    color: var(--ink);
+    transition:
+      transform var(--motion-control) var(--ease-settle),
+      box-shadow var(--motion-control) var(--ease-settle);
+  }
+
+  :global([data-theme="basalt"]) .stage-replay {
+    background-blend-mode: soft-light;
+  }
+
+  .stage-replay:active {
+    transform: translateY(1px);
+    box-shadow: var(--press);
+  }
+
+  .stage-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.65rem;
+  }
+
+  .mic-note {
+    font-size: 0.76rem;
+  }
+
+  .mic-live-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.42rem 0.82rem 0.46rem;
+    border: 0.5px solid transparent;
+    border-radius: 11px;
+    background-color: var(--card);
+    background-image: var(--paper-image);
+    background-size: var(--paper-tile);
+    background-blend-mode: multiply;
+    background-origin: border-box;
+    box-shadow: var(--raise-sm);
+    font-size: 0.82rem;
+    color: var(--ink);
+    transition:
+      transform var(--motion-control) var(--ease-settle),
+      box-shadow var(--motion-control) var(--ease-settle);
+  }
+
+  :global([data-theme="basalt"]) .mic-live-btn {
+    background-blend-mode: soft-light;
+  }
+
+  .mic-live-btn:active {
+    transform: translateY(1px);
+    box-shadow: var(--press);
+  }
+
+  .mic-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--soft-ink);
+    opacity: 0.65;
+    transition: background-color 200ms var(--ease-settle);
+  }
+
+  .mic-live-btn[aria-pressed="true"] .mic-dot {
+    background: var(--ochre);
+    opacity: 1;
+    box-shadow: 0 0 0 4px var(--ochre-fill);
+  }
+
+  /* ---- Simulated display bezel with real-width screen tab --------------- */
+  .display-bezel {
+    position: relative;
+    z-index: 2;
+    padding: 3.45rem clamp(1.15rem, 2.4vw, 2.15rem) clamp(1.2rem, 2.1vw, 1.7rem);
+    border-radius: 18px 20px 19px 21px;
+    border: 1px solid var(--surface-border-color);
+    background-color: var(--screen);
+    background-origin: border-box;
+    background-image: var(--paper-image);
+    background-size: var(--paper-tile);
+    background-repeat: repeat;
+    background-blend-mode: multiply;
+    box-shadow:
+      inset 0 2px 6px rgba(48, 43, 23, 0.16),
+      inset 0 0 0 1px rgba(48, 43, 23, 0.05),
+      0 1px 0 var(--surface-highlight-color);
     overflow: hidden;
     container-type: inline-size;
   }
 
-  /* ---- The screen tab --------------------------------------------------- */
-  .tab {
+  :global([data-theme="basalt"]) .display-bezel {
+    background-image: var(--paper-image);
+    background-blend-mode: soft-light;
+    background-color: var(--screen);
+    border-color: rgba(232, 238, 220, 0.14);
+    box-shadow:
+      inset 0 2px 8px rgba(5, 9, 6, 0.34),
+      0 1px 0 var(--surface-highlight-color);
+  }
+
+  .screen-tab {
     position: absolute;
     top: 0;
     left: 50%;
-    width: min(86%, 30rem);
-    transform: translate(-50%, calc(-1 * var(--tab-height, 2.55rem)));
-    transition: transform var(--motion-paper) var(--ease-settle);
-    z-index: 2;
-    --tab-height: 2.55rem;
-    font-size: 0.72rem;
+    width: min(92%, 37rem);
+    transform: translate(-50%, calc(-1 * var(--tab-h, 2.7rem)));
+    transition: transform var(--motion-spring) var(--ease-spring);
+    z-index: 6;
+    --tab-h: 2.7rem;
+    font-size: 0.78rem;
   }
 
-  [data-state="open"] .tab,
-  [data-state="listening"] .tab,
-  [data-state="finishing"] .tab,
-  [data-state="delivered"] .tab,
-  [data-state="done"] .tab {
+  [data-state="open"] .screen-tab,
+  [data-state="listening"] .screen-tab,
+  [data-state="finishing"] .screen-tab,
+  [data-state="delivered"] .screen-tab,
+  [data-state="checked"] .screen-tab {
     transform: translate(-50%, 0);
   }
 
-  [data-state="listening"] .tab,
-  [data-state="finishing"] .tab {
-    --tab-height: 3.5rem;
+  [data-state="listening"] .screen-tab,
+  [data-state="finishing"] .screen-tab {
+    --tab-h: 3.85rem;
   }
 
   .tab-sheet {
-    height: var(--tab-height);
-    padding: 0.3rem 0.55rem;
+    height: var(--tab-h);
+    padding: 0.35rem 0.65rem;
     border: 1px solid var(--edge);
     border-top: 0;
-    border-radius: 0 0 9px 9px;
+    border-radius: 0 0 11px 11px;
     box-shadow:
       inset 0 -2px 0 var(--line),
-      0 3px 5px -3px var(--contact);
+      0 6px 12px -5px var(--contact);
     overflow: hidden;
     transition: height var(--motion-paper) var(--ease-settle);
   }
 
   .tab-lip {
     position: absolute;
-    top: var(--tab-height);
+    top: var(--tab-h);
     left: 50%;
     transform: translateX(-50%);
-    width: 3rem;
-    height: 1.45rem;
+    width: 3.3rem;
+    height: 1.32rem;
     display: grid;
     place-items: center;
-    padding-bottom: 2px;
+    padding: 0 0 2px;
     border: 1px solid var(--dye);
     border-top: 0;
-    border-radius: 0 0 8px 8px;
+    border-radius: 0 0 9px 9px;
     background-color: var(--dye);
     background-image: var(--dye-layers);
     background-size: var(--dye-size);
@@ -385,50 +1733,39 @@ const delivered = "Hey Sam, can you send me the beta installer before Thursday?"
     color: var(--dye-ink);
     box-shadow:
       inset 0 1px 2px var(--contact),
-      inset 0 -1px var(--surface-highlight-blur)
-        var(--surface-highlight-spread) var(--surface-highlight-color);
+      0 4px 8px -3px rgba(0, 0, 0, 0.35);
     transition: top var(--motion-paper) var(--ease-settle);
   }
 
   .tab-lip :global(.sono-mark) {
-    width: 1.5rem;
-    height: 1.35rem;
+    width: 1.32rem;
+    height: 1.15rem;
   }
 
   .tab-row {
     display: flex;
     align-items: center;
-    gap: 0.45rem;
-    height: 1.95rem;
+    gap: 0.55rem;
+    height: 2rem;
   }
 
   .tab-record {
     flex: none;
     display: grid;
     place-items: center;
-    width: 1.95rem;
-    height: 1.95rem;
+    width: 2rem;
+    height: 2rem;
     padding: 0;
     border: 1px solid var(--edge);
-    border-radius: 5px;
+    border-radius: 6px;
     background-color: var(--dye);
     background-image: var(--dye-layers);
     background-size: var(--dye-size);
     background-blend-mode: var(--dye-blend);
     color: var(--dye-ink);
     box-shadow:
-      inset 0 1px var(--surface-highlight-blur)
-        var(--surface-highlight-spread) var(--surface-highlight-color),
-      inset 0 -1px 0 var(--contact);
-    transition: filter var(--motion-control) var(--ease-settle);
-  }
-
-  .tab-record:hover {
-    filter: brightness(1.08);
-  }
-
-  .tab-record:active {
-    box-shadow: inset 0 1px 3px var(--contact);
+      inset 0 1px 1px #f7f4dc66,
+      0 1px 0 #1f2a1c;
   }
 
   .tab-record > span {
@@ -450,68 +1787,65 @@ const delivered = "Hey Sam, can you send me the beta installer before Thursday?"
   }
 
   .tab-status {
-    font-weight: 620;
+    font-weight: 640;
     white-space: nowrap;
   }
 
+  [data-state="delivered"] .tab-status {
+    color: var(--ochre-ink);
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  [data-state="delivered"] .tab-status::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ochre);
+    flex: none;
+  }
+
+  [data-state="checked"] .tab-status {
+    color: var(--dye);
+  }
+
   .tab-shortcut {
-    font-size: 0.62rem;
+    font-size: 0.68rem;
     color: var(--soft-ink);
   }
 
-  /* ---- Meter ------------------------------------------------------------ */
-  .meter {
+  .tab-meter {
     display: none;
     align-items: flex-end;
-    gap: 1px;
-    width: 4.6rem;
-    height: 0.62rem;
+    gap: 2px;
+    width: 6.2rem;
+    height: 0.8rem;
     margin-left: auto;
   }
 
-  [data-state="listening"] .meter,
-  [data-state="finishing"] .meter {
+  [data-state="listening"] .tab-meter,
+  [data-state="finishing"] .tab-meter {
     display: flex;
   }
 
-  .meter i {
+  .tab-meter i {
     flex: 1;
     height: 22%;
-    border-radius: 1px;
+    border-radius: 1.5px;
     background: var(--dye);
-    opacity: 0.42;
-    transform-origin: bottom;
+    opacity: 0.45;
+    transition: height 75ms linear;
   }
 
-  [data-state="listening"] .meter i {
-    animation: level 1150ms var(--ease-settle) infinite;
-    animation-delay: calc(var(--b) * -83ms);
-  }
-
-  @keyframes level {
-    0%,
-    100% {
-      height: 22%;
-      opacity: 0.42;
-    }
-    35% {
-      height: 96%;
-      opacity: 1;
-    }
-    62% {
-      height: 48%;
-      opacity: 0.7;
-    }
-  }
-
-  /* ---- Idle actions ----------------------------------------------------- */
   .tab-actions {
     display: flex;
     align-items: center;
-    gap: 0.6rem;
+    gap: 0.72rem;
     margin-left: auto;
     color: var(--soft-ink);
-    font-size: 0.66rem;
+    font-size: 0.7rem;
     white-space: nowrap;
   }
 
@@ -523,14 +1857,13 @@ const delivered = "Hey Sam, can you send me the beta installer before Thursday?"
   .tab-action {
     display: inline-flex;
     align-items: center;
-    gap: 0.22rem;
+    gap: 0.25rem;
   }
 
-  /* ---- Live line -------------------------------------------------------- */
   .tab-live {
-    height: 1.1rem;
-    margin-top: 0.18rem;
-    font-size: 0.66rem;
+    height: 1.25rem;
+    margin-top: 0.16rem;
+    font-size: 0.72rem;
     color: var(--soft-ink);
     overflow: hidden;
     white-space: nowrap;
@@ -548,68 +1881,80 @@ const delivered = "Hey Sam, can you send me the beta installer before Thursday?"
     opacity: 1;
   }
 
-  /* ---- The window you were typing in ------------------------------------ */
-  .window {
-    border-radius: 14px 12px 13px 15px;
-    overflow: hidden;
+  /* ---- Host app window -------------------------------------------------- */
+  .host-window {
+    position: relative;
+    border-radius: 15px 14px 15px 16px;
     box-shadow:
       inset 1px 1.2px calc(1px + var(--surface-highlight-blur))
         var(--surface-highlight-spread) var(--surface-highlight-color),
       0 2px 0 var(--edge),
-      0 8px 10px -6px var(--contact),
-      3px 18px 26px -14px #29231580;
+      0 10px 22px -12px rgba(32, 28, 18, 0.28);
   }
 
-  .window-bar {
+  :global([data-theme="basalt"]) .host-window {
+    background-color: #212a24;
+    border-color: rgba(232, 238, 220, 0.14);
+    box-shadow:
+      inset 1px 1.2px 1.5px rgba(243, 238, 223, 0.08),
+      0 2px 0 #141a16,
+      0 12px 24px -12px rgba(5, 9, 6, 0.48);
+  }
+
+  .host-chrome {
     display: flex;
     align-items: center;
-    gap: var(--space-2);
-    padding: 0.5rem 0.8rem;
+    gap: 0.85rem;
+    padding: 0.62rem 1rem;
     border-bottom: 1px solid var(--line);
-    font-size: 0.72rem;
-    color: var(--soft-ink);
+    font-size: 0.78rem;
   }
 
-  .window-title {
-    font-weight: 600;
+  .host-title {
+    font-weight: 620;
+    color: var(--ink);
   }
 
-  .window-dots {
+  .host-dots {
     display: flex;
-    gap: 4px;
+    gap: 5px;
     margin-left: auto;
   }
 
-  .window-dots i {
-    width: 6px;
-    height: 6px;
+  .host-dots i {
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
     background: var(--edge);
-    opacity: 0.75;
+    opacity: 0.8;
   }
 
-  .window-body {
+  .host-body {
+    padding: clamp(1.1rem, 1.9vw, 1.5rem) clamp(1.2rem, 2.1vw, 1.85rem) clamp(0.95rem, 1.6vw, 1.25rem);
+    min-height: 25.4rem;
     display: flex;
-    align-items: baseline;
-    gap: 2px;
-    min-height: 6.6rem;
-    padding: 1rem 1.1rem 1.4rem;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 1rem;
   }
 
-  .window-text {
-    font-size: clamp(0.86rem, 1.5cqi, 1.02rem);
-    line-height: 1.5;
+  .host-prose {
+    font-size: clamp(1.02rem, 1.25vw, 1.22rem);
+    line-height: 1.62;
+    max-width: 56ch;
+    color: var(--ink);
   }
 
-  .window-text :global(.settle) {
-    animation: ink-settle 300ms var(--ease-settle) both;
-    animation-delay: var(--delay);
+  .host-prose :global(.ink-word) {
+    display: inline-block;
+    animation: word-strike 280ms var(--ease-settle) both;
+    animation-delay: var(--d);
   }
 
-  @keyframes ink-settle {
+  @keyframes word-strike {
     from {
       opacity: 0;
-      transform: translateY(2px);
+      transform: translateY(3px);
     }
     to {
       opacity: 1;
@@ -617,21 +1962,56 @@ const delivered = "Hey Sam, can you send me the beta installer before Thursday?"
     }
   }
 
-  .caret {
+  .host-prose :global(.ochre-mark) {
+    display: inline;
+    padding: 0.04em 0.22em 0.08em;
+    margin: 0 -0.06em;
+    border: 0;
+    border-bottom: 2px solid var(--ochre);
+    border-radius: 5px 5px 2px 2px;
+    background: var(--ochre-fill);
+    color: inherit;
+    font: inherit;
+    line-height: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color var(--motion-control) var(--ease-settle),
+      box-shadow var(--motion-control) var(--ease-settle);
+  }
+
+  .host-prose :global(.ochre-mark:hover),
+  .host-prose :global(.ochre-mark.is-active) {
+    background: var(--ochre-fill-hover);
+    box-shadow: 0 2px 8px -2px rgba(162, 105, 15, 0.35);
+  }
+
+  .host-prose :global(.resolved-word) {
+    display: inline;
+    border-bottom: 1.5px solid color-mix(in srgb, var(--dye) 45%, transparent);
+    animation: resolved-pop 360ms var(--ease-spring);
+  }
+
+  @keyframes resolved-pop {
+    0% {
+      background: color-mix(in srgb, var(--dye) 20%, transparent);
+    }
+    100% {
+      background: transparent;
+    }
+  }
+
+  .host-prose :global(.inline-caret) {
     display: inline-block;
-    width: 1.5px;
+    width: 2px;
     height: 1.05em;
+    margin-left: 2px;
+    vertical-align: -0.14em;
     background: var(--ink);
-    align-self: center;
-    animation: blink 1.05s steps(1) infinite;
+    animation: caret-blink 1.05s steps(1) infinite;
   }
 
-  [data-state="delivered"] .caret,
-  [data-state="done"] .caret {
-    align-self: baseline;
-  }
-
-  @keyframes blink {
+  @keyframes caret-blink {
     0%,
     49% {
       opacity: 1;
@@ -642,44 +2022,398 @@ const delivered = "Hey Sam, can you send me the beta installer before Thursday?"
     }
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .caret,
-    .scroll-hint :global(svg) {
-      animation: none;
+  .host-hint {
+    font-size: 0.8rem;
+    color: var(--soft-ink);
+  }
+
+  .host-hint :global(.hint-done) {
+    color: var(--dye);
+    font-weight: 650;
+  }
+
+  .host-hint :global(kbd) {
+    padding: 0.05rem 0.34rem;
+    border-radius: 5px;
+    background: var(--well);
+    font-family: inherit;
+    font-size: 0.76rem;
+  }
+
+  /* ---- Tactile Doubtful Words proofreader popover ----------------------- */
+  .trust-popover {
+    position: absolute;
+    left: 1.25rem;
+    top: 10.5rem;
+    width: min(21.4rem, calc(100% - 2rem));
+    padding: 0.68rem 0.78rem;
+    border-radius: 16px 15px 16px 17px;
+    z-index: 5;
+    box-shadow:
+      inset 1px 1.2px 1px var(--surface-highlight-color),
+      0 2px 0 var(--edge),
+      0 10px 18px -6px var(--contact),
+      4px 20px 34px -12px rgba(24, 20, 12, 0.45);
+    transform-origin: top left;
+    transition:
+      left 240ms var(--ease-spring),
+      top 240ms var(--ease-spring);
+  }
+
+  .trust-popover.is-open {
+    animation: card-drop 260ms var(--ease-spring) both;
+  }
+
+  :global([data-theme="basalt"]) .trust-popover {
+    background-color: #29332c;
+    border-color: rgba(232, 238, 220, 0.16);
+  }
+
+  @keyframes card-drop {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  .tp-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.45rem;
+  }
+
+  .tp-heard {
+    font-size: 0.84rem;
+    color: var(--soft-ink);
+  }
+
+  .tp-heard strong {
+    color: var(--ink);
+    font-weight: 650;
+  }
+
+  .tp-head-actions {
+    display: flex;
+    gap: 0.2rem;
+  }
+
+  .tp-icon-btn {
+    display: grid;
+    place-items: center;
+    width: 1.7rem;
+    height: 1.7rem;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--soft-ink);
+    transition: background-color var(--motion-control) var(--ease-settle);
+  }
+
+  .tp-icon-btn:hover {
+    background: var(--well);
+    color: var(--ink);
+  }
+
+  .tp-audio {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.36rem 0.52rem;
+    border-radius: 11px;
+    background: var(--well);
+    box-shadow: var(--press);
+    margin-bottom: 0.48rem;
+  }
+
+  .tp-play {
+    display: grid;
+    place-items: center;
+    width: 1.95rem;
+    height: 1.95rem;
+    border: 0.5px solid transparent;
+    border-radius: 50%;
+    background-color: var(--dye);
+    background-image: var(--dye-layers);
+    background-size: var(--dye-size);
+    background-blend-mode: var(--dye-blend);
+    background-origin: border-box;
+    color: var(--dye-ink);
+    box-shadow: 0 1.5px 0 #1f2a1c;
+  }
+
+  .tp-play > span {
+    grid-area: 1 / 1;
+  }
+
+  .tp-stop-icon {
+    display: none;
+  }
+
+  .tp-play.is-playing .tp-play-icon {
+    display: none;
+  }
+
+  .tp-play.is-playing .tp-stop-icon {
+    display: block;
+  }
+
+  .tp-wave {
+    position: relative;
+    height: 1.7rem;
+    display: flex;
+    align-items: center;
+    gap: 2.5px;
+    padding-inline: 2px;
+  }
+
+  .tp-wave :global(i) {
+    flex: 1;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--ink) 32%, transparent);
+    min-height: 18%;
+  }
+
+  .tp-wave :global(i.is-doubt) {
+    background: var(--ochre);
+  }
+
+  .tp-playhead {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--ink);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .tp-dur {
+    font-size: 0.74rem;
+    color: var(--soft-ink);
+  }
+
+  .tp-choices {
+    display: grid;
+    gap: 0.22rem;
+    margin-bottom: 0.42rem;
+  }
+
+  .tp-choices :global(.tp-choice) {
+    display: grid;
+    grid-template-columns: 1.35rem minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: 0.45rem;
+    width: 100%;
+    padding: 0.36rem 0.55rem;
+    border: 0.5px solid transparent;
+    border-radius: 10px;
+    background: transparent;
+    text-align: left;
+    font-size: 0.86rem;
+    transition:
+      background-color var(--motion-control) var(--ease-settle),
+      box-shadow var(--motion-control) var(--ease-settle),
+      transform var(--motion-control) var(--ease-settle);
+  }
+
+  .tp-choices :global(.tp-choice.is-primary),
+  .tp-choices :global(.tp-choice:hover) {
+    background-color: var(--sheet);
+    background-image: var(--paper-image);
+    background-size: var(--paper-tile);
+    background-blend-mode: multiply;
+    background-origin: border-box;
+    box-shadow: var(--raise-sm);
+  }
+
+  :global([data-theme="basalt"]) .tp-choices :global(.tp-choice.is-primary),
+  :global([data-theme="basalt"]) .tp-choices :global(.tp-choice:hover) {
+    background-blend-mode: soft-light;
+  }
+
+  .tp-choices :global(.tp-choice:active) {
+    transform: translateY(1px);
+    box-shadow: var(--press);
+  }
+
+  .tp-choices :global(.tp-key) {
+    font-size: 0.74rem;
+    font-weight: 650;
+    color: var(--soft-ink);
+  }
+
+  .tp-choices :global(.tp-word) {
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .tp-choices :global(.tp-src) {
+    font-size: 0.74rem;
+    color: var(--soft-ink);
+  }
+
+  .tp-foot {
+    font-size: 0.72rem;
+    line-height: 1.4;
+  }
+
+  .tp-foot kbd {
+    padding: 0.04rem 0.3rem;
+    border-radius: 4px;
+    background: var(--well);
+    font-family: inherit;
+    font-size: 0.7rem;
+  }
+
+  @media (max-width: 86rem) {
+    .mic-note {
+      display: none;
+    }
+  }
+
+  @media (max-width: 74rem) {
+    .hero-split {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 1.5rem;
     }
 
-    .tab {
-      transform: translate(-50%, 0);
+    .hero-left {
+      gap: 1.15rem;
+    }
+
+    .hero-cta-box {
+      max-width: 100%;
+    }
+
+    .platform-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .desk-stage {
+      margin-top: 0;
     }
   }
 
   @media (max-width: 62rem) {
-    .hero-grid {
-      grid-template-columns: minmax(0, 1fr);
+    .host-body {
+      min-height: 9.5rem;
     }
 
-    .hero-copy {
-      justify-items: start;
+    .host-prose {
+      max-width: 56ch;
+    }
+
+    .trust-popover {
+      position: static;
+      margin: 0 0.85rem 0.9rem;
+      width: calc(100% - 1.7rem);
+      transition: none;
     }
   }
 
-  /* The real strip is 600px wide. Below that the secondary actions are simply
-     not shown rather than crushed into an unreadable row. */
-  @container (max-width: 30rem) {
+  @media (max-width: 56rem) {
+    .platform-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 34rem) {
+    .mic-note {
+      display: inline;
+    }
+
+    .plat-chip {
+      padding: 0.42rem 0.48rem 0.48rem;
+    }
+
+    .plat-head {
+      gap: 0.24rem;
+    }
+
+    .plat-head strong {
+      font-size: 0.74rem;
+    }
+
+    .plat-badge {
+      padding: 0.03rem 0.26rem 0.06rem;
+      font-size: 0.6rem;
+    }
+
+    .plat-detail {
+      font-size: 0.65rem;
+    }
+    .stage-lead {
+      width: 100%;
+    }
+
+    .stage-replay {
+      flex: none;
+      padding-inline: 0.62rem;
+    }
+
+    .stage-replay-label {
+      display: none;
+    }
+
+    .scenario-tabs {
+      flex: 1;
+      min-width: 0;
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .scenario-pill {
+      padding: 0.38rem 0.35rem 0.42rem;
+      font-size: 0.78rem;
+      text-align: center;
+      white-space: nowrap;
+    }
+
+    .stage-controls {
+      width: 100%;
+      justify-content: space-between;
+    }
+
+    .host-meta {
+      display: none;
+    }
+  }
+
+  @container (max-width: 34rem) {
     .tab-action:nth-child(n + 3) {
       display: none;
     }
   }
 
-  @container (max-width: 26rem) {
+  @container (max-width: 27rem) {
     .tab-actions {
       display: none;
     }
   }
 
-  @container (max-width: 19rem) {
+  @container (max-width: 18rem) {
     .tab-shortcut {
       display: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .screen-tab {
+      transform: translate(-50%, 0);
+    }
+
+    .host-prose :global(.inline-caret) {
+      animation: none;
     }
   }
 </style>

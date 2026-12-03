@@ -68,7 +68,9 @@ test("four-item shell, keyboard navigation, legacy ids and Settings doors", asyn
     "aria-current",
     "page",
   );
-  await page.getByRole("button", { name: "Back to Dictation settings" }).click();
+  await page
+    .getByRole("button", { name: "Back to Dictation settings" })
+    .click();
   await expect(heading(page, "Dictation settings")).toBeVisible();
   await page.getByRole("button", { name: "Back to Settings" }).click();
   await expect(heading(page, "Settings")).toBeVisible();

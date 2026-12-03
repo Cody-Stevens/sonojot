@@ -468,7 +468,7 @@ mod secret_service {
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
 
-    const UNAVAILABLE: &str = "Saving the OpenRouter connection needs a Secret Service keyring (gnome-keyring) and secret-tool (libsecret).";
+    const UNAVAILABLE: &str = "Saving the OpenRouter connection needs a Secret Service keyring (GNOME Keyring or KWallet) and secret-tool (the libsecret-tools package on Debian and Ubuntu, libsecret elsewhere).";
 
     fn run(args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
         let mut child = Command::new("secret-tool")

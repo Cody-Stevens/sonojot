@@ -1,385 +1,856 @@
 ---
-// The same data and label layout as the app's "Why these models" chart,
-// rendered once at build time as static SVG.
-import Section from "./Section.astro";
 import Icon from "./Icon.astro";
-import {
-  chartLayout,
-  devicePoints,
-  frontier,
-  points,
-  source,
-  type AsrPoint,
-  type Device,
-} from "../lib/asr-pareto";
 
-const height = 330;
-// One decimal of a viewBox unit is far below a device pixel and halves the markup.
-const r = (n: number) => Math.round(n * 10) / 10;
-const revision = source.url.match(/blob\/([0-9a-f]{8})/)?.[1] ?? "";
-const snapshot = new Date(`${source.date}T00:00:00Z`).toLocaleDateString("en-US", {
-  month: "long",
-  day: "numeric",
-  year: "numeric",
-  timeZone: "UTC",
-});
-
-const describe = (p: AsrPoint) =>
-  `${p.name}: ${p.gb.toFixed(2)} GB, ${p.wer.toFixed(2)}% word errors. ${p.offered ? "Offered" : "Left out"}. ${p.reason}`;
-
-function chart(device: Device, width: number) {
-  const rows = devicePoints(device);
-  const layout = chartLayout(rows, width);
-  const line = frontier(rows)
-    .map((p) => `${layout.x(p.gb).toFixed(1)},${layout.y(p.wer).toFixed(1)}`)
-    .join(" ");
-  return { width, rows, layout, line };
+// Every score and wait time comes directly from rewrite/src/lib/speech-measurements.json
+// and docs/research/ParakeetFineTuneDesktop.md (single comparable run per speech view).
+interface SpeechModel {
+  id: string;
+  name: string;
+  shortName: string;
+  device: "CPU" | "GPU";
+  download: string;
+  downloadGb: number;
+  ram: string;
+  ramSub: string;
+  waitSec: number;
+  waitLabel: string;
+  macWait?: string;
+  featured?: boolean;
+  frontierViews: ("everyday" | "accented" | "talks")[];
+  wer: {
+    everyday: number;
+    accented: number;
+    talks: number;
+  };
+  note: string;
 }
 
-const views = (["CPU", "GPU"] as const).map((device) => ({
-  device,
-  title: device === "CPU" ? "Models that run on a CPU" : "Models that use a GPU",
-  sizes: [
-    { key: "wide", ...chart(device, 540) },
-    { key: "narrow", ...chart(device, 360) },
-  ],
-}));
+const models: SpeechModel[] = [
+  {
+    id: "sonojot-parakeet",
+    name: "SonoJot Parakeet",
+    shortName: "SonoJot Parakeet",
+    device: "CPU",
+    download: "661 MB",
+    downloadGb: 0.66,
+    ram: "1.1 GB RAM",
+    ramSub: "No GPU memory",
+    waitSec: 0.15,
+    waitLabel: "0.15 s",
+    macWait: "0.23 s on M4 Mac",
+    featured: true,
+    frontierViews: ["everyday", "accented", "talks"],
+    wer: { everyday: 7.54, accented: 16.28, talks: 3.89 },
+    note: "SonoJot’s fine-tune of NVIDIA Parakeet TDT 0.6B v2. English only. 12–14% fewer errors than stock Parakeet on everyday and accented speech while leaving your GPU free.",
+  },
+  {
+    id: "stock-parakeet",
+    name: "Stock Parakeet v2",
+    shortName: "Stock Parakeet",
+    device: "CPU",
+    download: "661 MB",
+    downloadGb: 0.66,
+    ram: "1.1 GB RAM",
+    ramSub: "No GPU memory",
+    waitSec: 0.15,
+    waitLabel: "0.15 s",
+    frontierViews: [],
+    wer: { everyday: 8.56, accented: 18.95, talks: 3.97 },
+    note: "Base NVIDIA Parakeet int8 build. Replaced by SonoJot Parakeet at the exact same size, memory, and speed.",
+  },
+  {
+    id: "qwen-1.7b-gpu",
+    name: "Qwen 1.7B Q8 (GPU)",
+    shortName: "Qwen 1.7B GPU",
+    device: "GPU",
+    download: "2.52 GB",
+    downloadGb: 2.52,
+    ram: "1.0 GB RAM",
+    ramSub: "+ 3.4 GB GPU memory",
+    waitSec: 0.23,
+    waitLabel: "0.11–0.23 s",
+    macWait: "1.12 s on M4 Mac",
+    frontierViews: ["everyday", "talks"],
+    wer: { everyday: 7.16, accented: 18.43, talks: 2.60 },
+    note: "Multilingual GPU choice. Fewest errors on prepared talks with a Windows CUDA graphics card.",
+  },
+  {
+    id: "qwen-0.6b-cpu",
+    name: "Qwen 0.6B Q8 (CPU)",
+    shortName: "Qwen 0.6B CPU",
+    device: "CPU",
+    download: "1.02 GB",
+    downloadGb: 1.02,
+    ram: "1.5–2.4 GB RAM",
+    ramSub: "No GPU memory",
+    waitSec: 1.52,
+    waitLabel: "1.52 s",
+    frontierViews: ["accented"],
+    wer: { everyday: 7.78, accented: 15.59, talks: 3.57 },
+    note: "Smaller multilingual CPU option. Strong on VoxPopuli accented English.",
+  },
+  {
+    id: "qwen-1.7b-cpu",
+    name: "Qwen 1.7B Q4 (CPU)",
+    shortName: "Qwen 1.7B CPU",
+    device: "CPU",
+    download: "1.64 GB",
+    downloadGb: 1.64,
+    ram: "2.1 GB RAM",
+    ramSub: "No GPU memory",
+    waitSec: 2.0,
+    waitLabel: "2.00 s",
+    macWait: "0.79 s on an M4 (Metal)",
+    frontierViews: ["everyday", "talks"],
+    wer: { everyday: 7.06, accented: 18.22, talks: 2.51 },
+    note: "Multilingual CPU workhorse: fewest errors on everyday speech and prepared talks, with a longer wait after you stop.",
+  },
+];
 
-const table = [...points].sort((a, b) => Number(b.offered) - Number(a.offered) || a.wer - b.wer);
-const deviceLabel = (p: AsrPoint) => (p.device === "both" ? "CPU, GPU" : p.device);
+const views = [
+  {
+    id: "everyday",
+    label: "Everyday speech",
+    test: "People’s Speech & Common Voice spontaneous clips (5,282 words)",
+    takeaway:
+      "Closest to real dictation. SonoJot Parakeet sits right beside Qwen 1.7B in accuracy while answering in 0.15 seconds on a plain CPU.",
+    yMin: 6.5,
+    yMax: 9.2,
+    yTicks: [7, 7.5, 8, 8.5, 9],
+  },
+  {
+    id: "accented",
+    label: "Accented English",
+    test: "VoxPopuli accented English (400 clips, 10,675 words)",
+    takeaway:
+      "Fine-tuning cut Parakeet’s accented-English word errors by 2.67 points (−14%), outperforming both Qwen 1.7B builds at a fraction of the wait.",
+    yMin: 14.8,
+    yMax: 19.6,
+    yTicks: [15, 16, 17, 18, 19],
+  },
+  {
+    id: "talks",
+    label: "Prepared talks",
+    test: "12 TED talks decoded whole (1,233 words)",
+    takeaway:
+      "Qwen 1.7B makes fewer errors on scripted talks. SonoJot Parakeet gives up about 1.3 points to answer in 0.15 s instead of 2 s, at well under half the download.",
+    yMin: 2.0,
+    yMax: 4.5,
+    yTicks: [2.5, 3, 3.5, 4],
+  },
+];
 ---
 
-<Section
-  id="models"
-  title="Why these models."
-  lede="We compared open speech models by download size and published accuracy before choosing which ones SonoJot offers."
->
-  <div class="stock stock--card card research" style="--grain-x:-260px;--grain-y:-180px">
-    <p class="takeaway">
-      Qwen makes fewer English word errors than Whisper at a similar size, which is why SonoJot recommends it.
-    </p>
+<section id="models" class="band bench-band">
+  <div class="column">
+    <header class="bench-head">
+      <div>
+        <h2 class="section-title text-grain" data-text-surface="emboss">
+          Measured on real speech, not hype.
+        </h2>
+        <p class="lede" data-text-surface="flat">
+          Every model SonoJot recommends was scored through the same desktop runtimes. Switch kinds of speech below and click any point to inspect wait time, errors, and footprint.
+        </p>
+      </div>
 
-    <div class="legend small" data-text-surface="flat">
-      <span><i class="key key--offered"></i>Offered in SonoJot</span>
-      <span><i class="key key--left-out"></i>Left out</span>
-      <span><i class="key key--frontier"></i>Best accuracy for its size</span>
-    </div>
+      <a class="out-link small" href="https://huggingface.co/SonoJot/sonojot-parakeet-v1" rel="noreferrer noopener">
+        <span>SonoJot Parakeet v1 on Hugging Face</span>
+        <Icon name="external" size={13} stroke={1.6} />
+      </a>
+    </header>
 
-    <div class="charts">
-      {
-        views.map((view) => (
-          <figure class="chart">
-            <figcaption data-text-surface="flat">{view.title}</figcaption>
-            {view.sizes.map(({ key, width, rows, layout, line }) => (
-              <div class={`plot-wrap plot--${key}`}>
-                <svg
-                  class="plot"
-                  viewBox={`0 0 ${width} ${height}`}
-                  role="img"
-                  aria-label={`${view.title}: download size against published English word error rate. Details are in the model table below.`}
-                >
-                  <text x="0" y="18">Word errors (%), lower is better</text>
-                  {[6, 7, 8, 9].map((tick) => (
-                    <>
-                      <line class="grid" x1="30" x2={width - 18} y1={r(layout.y(tick))} y2={r(layout.y(tick))} />
-                      <text x="20" y={r(layout.y(tick) + 4)} text-anchor="end">{tick}</text>
-                    </>
-                  ))}
-                  {[0.1, 0.3, 1, 3, 10].map((tick) => (
-                    <text x={r(layout.x(tick))} y="301" text-anchor="middle">{tick}</text>
-                  ))}
-                  <text x={width / 2} y="324" text-anchor="middle">Download GB (log scale)</text>
-                  <polyline class="frontier" points={line} />
-                  {layout.labels.map(({ leader }) =>
-                    leader && <line class="leader" x1={r(leader.x1)} y1={r(leader.y1)} x2={r(leader.x2)} y2={r(leader.y2)} />,
-                  )}
-                  {rows.map((point) => (
-                    <circle class:list={{ offered: point.offered }} cx={r(layout.x(point.gb))} cy={r(layout.y(point.wer))} r="5">
-                      <title>{describe(point)}</title>
-                    </circle>
-                  ))}
-                  {layout.labels.map((label) => (
-                    <text
-                      class:list={["model-label", { "offered-label": label.point.offered, "key-label": label.key }]}
-                      x={r(label.textX ?? label.x + 2)}
-                      y={r(label.y + 12)}
-                      text-anchor={label.anchor ?? "start"}
-                      aria-hidden="true"
-                    >
-                      {label.text}
-                    </text>
-                  ))}
-                </svg>
-                {layout.key.length > 0 && (
-                  <ol class="chart-key small" data-text-surface="flat">
-                    {layout.key.map(({ key: n, point }) => (
-                      <li><span class="key-n">{n}</span>{point.name}</li>
-                    ))}
-                  </ol>
-                )}
-              </div>
-            ))}
-          </figure>
-        ))
-      }
-    </div>
+    <div class="stock stock--card card bench-sheet" data-bench style="--grain-x:-270px;--grain-y:-170px">
+      <div class="bench-controls">
+        <div class="impression speech-tabs" role="tablist" aria-label="Kind of speech">
+          {
+            views.map((v, i) => (
+              <button
+                type="button"
+                role="tab"
+                class="speech-tab"
+                aria-selected={i === 0 ? "true" : "false"}
+                data-view-btn={v.id}
+              >
+                {v.label}
+              </button>
+            ))
+          }
+        </div>
 
-    <div class="method small" data-text-surface="flat">
-      <p>
-        Word errors are the Open ASR Leaderboard's published English average across seven public test sets,
-        excluding TED-LIUM, from the snapshot of {snapshot} (revision {revision}). They are scores for each model
-        family, not measurements of the quantized files SonoJot downloads, and they say nothing about speed or other
-        languages. Error rates do not depend on hardware; the two views only separate models by where they run.
-      </p>
-      <p>
-        Sizes exclude runtimes, and some sizes for models SonoJot does not ship are estimates. Whisper Small and
-        Medium use their English-only sibling's scores. Models without a comparable score, including Apple Speech,
-        are not shown. SonoJot's own tests on real dictation also shaped which models it offers.
-      </p>
-      <a class="out" href={source.url} rel="noreferrer noopener"><span>Leaderboard data</span><Icon name="external" size={13} stroke={1.6} /></a>
-    </div>
+        <div class="impression mode-switch" role="tablist" aria-label="View format">
+          <button type="button" role="tab" class="fmt-btn" aria-selected="true" data-fmt="chart">Chart</button>
+          <button type="button" role="tab" class="fmt-btn" aria-selected="false" data-fmt="table">Table</button>
+        </div>
+      </div>
 
-    <details class="values">
-      <summary>Model table</summary>
-      <div class="table-wrap">
-        <table class="small">
-          <thead>
-            <tr><th scope="col">Model</th><th scope="col">Download</th><th scope="col">Word errors</th><th scope="col">Runs on</th><th scope="col">In SonoJot</th><th scope="col">Why</th></tr>
-          </thead>
-          <tbody>
+      <p class="bench-takeaway" data-bench-takeaway>{views[0].takeaway}</p>
+
+      <div class="bench-body" data-bench-chart-wrap>
+        <div class="plot-area">
+          <div class="plot-legend small quiet" data-text-surface="flat">
+            <span><i class="leg-dot leg-cpu"></i>CPU (no GPU needed)</span>
+            <span><i class="leg-dot leg-gpu"></i>GPU</span>
+            <span><i class="leg-line"></i>Accuracy–speed frontier</span>
+            <span>Higher = fewer errors · Left = faster</span>
+          </div>
+
+          <svg class="pareto-svg" viewBox="0 0 640 360" role="img" aria-label="Word error rate versus wait time after stopping speech" data-pareto-svg>
+            <g data-grid-layer></g>
+            <polyline class="frontier-path" data-frontier-line points="" />
+            <g data-points-layer></g>
+          </svg>
+
+          <p class="small quiet" data-bench-test data-text-surface="flat">{views[0].test}</p>
+        </div>
+
+        <aside class="stock inspector" data-inspector style="--grain-x:-90px;--grain-y:-220px">
+          <div class="insp-head">
+            <h3 data-insp-name data-text-surface="emboss">{models[0].name}</h3>
+            <span class="ticket" data-insp-device data-text-surface="flat">{models[0].device}</span>
+          </div>
+
+          <div class="insp-stats num">
+            <div>
+              <span class="small quiet" data-text-surface="flat">Word errors</span>
+              <strong data-insp-wer>{models[0].wer.everyday.toFixed(2)}%</strong>
+            </div>
+            <div>
+              <span class="small quiet" data-text-surface="flat">Wait after speech</span>
+              <strong data-insp-wait>{models[0].waitLabel}</strong>
+              <span class="insp-sub small quiet" data-insp-wait-sub data-text-surface="flat">{models[0].macWait ?? ""}</span>
+            </div>
+            <div>
+              <span class="small quiet" data-text-surface="flat">Download</span>
+              <strong data-insp-dl>{models[0].download}</strong>
+            </div>
+            <div>
+              <span class="small quiet" data-text-surface="flat">Memory</span>
+              <strong class="insp-ram" data-insp-ram>{models[0].ram}</strong>
+              <span class="insp-sub small quiet" data-insp-ram-sub data-text-surface="flat">{models[0].ramSub}</span>
+            </div>
+          </div>
+
+          <p class="small" data-insp-note>{models[0].note}</p>
+
+          <div class="insp-pills" role="list" aria-label="Select model to inspect">
             {
-              table.map((p) => (
-                <tr>
-                  <th scope="row">{p.name}</th>
-                  <td>{p.gb.toFixed(2)} GB</td>
-                  <td>{p.wer.toFixed(2)}%</td>
-                  <td>{deviceLabel(p)}</td>
-                  <td>{p.offered ? "Offered" : "Left out"}</td>
-                  <td>{p.reason}</td>
-                </tr>
+              models.map((m, idx) => (
+                <button
+                  type="button"
+                  class="insp-pill"
+                  aria-pressed={idx === 0 ? "true" : "false"}
+                  data-pick-model={m.id}
+                >
+                  {m.shortName}
+                </button>
               ))
             }
-          </tbody>
-        </table>
+          </div>
+        </aside>
       </div>
-    </details>
+
+      <div class="table-panel" data-bench-table-wrap hidden>
+        <div class="table-scroll">
+          <table class="bench-table num small">
+            <thead>
+              <tr>
+                <th scope="col">Model</th>
+                <th scope="col">Hardware</th>
+                <th scope="col">Download</th>
+                <th scope="col">Wait</th>
+                <th scope="col">Everyday</th>
+                <th scope="col">Accented</th>
+                <th scope="col">Talks</th>
+              </tr>
+            </thead>
+            <tbody>
+              {
+                models.map((m) => (
+                  <tr class:list={[m.featured && "is-featured"]}>
+                    <th scope="row">{m.name}</th>
+                    <td>{m.device}</td>
+                    <td>{m.download}</td>
+                    <td>{m.waitLabel}</td>
+                    <td>{m.wer.everyday.toFixed(2)}%</td>
+                    <td>{m.wer.accented.toFixed(2)}%</td>
+                    <td>{m.wer.talks.toFixed(2)}%</td>
+                  </tr>
+                ))
+              }
+            </tbody>
+          </table>
+        </div>
+        <p class="small quiet" data-text-surface="flat">
+          All accuracy scores come from one test run per dataset (sherpa-onnx 1.13.8 for Parakeet, llama-server b10900 for Qwen, Whisper English normalizer). Note: SonoJot Parakeet was trained on other VoxPopuli speakers (test speakers held out).
+        </p>
+      </div>
+    </div>
   </div>
-</Section>
+</section>
+
+<script is:inline define:vars={{ models, views }}>
+  (function () {
+    const root = document.querySelector("[data-bench]");
+    if (!root) return;
+
+    const svg = root.querySelector("[data-pareto-svg]");
+    const gridLayer = root.querySelector("[data-grid-layer]");
+    const frontierLine = root.querySelector("[data-frontier-line]");
+    const pointsLayer = root.querySelector("[data-points-layer]");
+    const takeawayEl = root.querySelector("[data-bench-takeaway]");
+    const testEl = root.querySelector("[data-bench-test]");
+
+    const inspName = root.querySelector("[data-insp-name]");
+    const inspDevice = root.querySelector("[data-insp-device]");
+    const inspWer = root.querySelector("[data-insp-wer]");
+    const inspWait = root.querySelector("[data-insp-wait]");
+    const inspWaitSub = root.querySelector("[data-insp-wait-sub]");
+    const inspDl = root.querySelector("[data-insp-dl]");
+    const inspRam = root.querySelector("[data-insp-ram]");
+    const inspRamSub = root.querySelector("[data-insp-ram-sub]");
+    const inspNote = root.querySelector("[data-insp-note]");
+
+    const viewBtns = Array.from(root.querySelectorAll("[data-view-btn]"));
+    const fmtBtns = Array.from(root.querySelectorAll("[data-fmt]"));
+    const pickBtns = Array.from(root.querySelectorAll("[data-pick-model]"));
+    const chartWrap = root.querySelector("[data-bench-chart-wrap]");
+    const tableWrap = root.querySelector("[data-bench-table-wrap]");
+
+    const NS = "http://www.w3.org/2000/svg";
+    const PAD = { left: 56, right: 32, top: 28, bottom: 52 };
+    const W = 640;
+    const H = 360;
+
+    let currentView = views[0];
+    let selectedId = models[0].id;
+    let hoveredId = null;
+
+    // Log scale for wait time (0.10 s .. 3.0 s)
+    function xOf(sec) {
+      const minL = Math.log10(0.11);
+      const maxL = Math.log10(2.9);
+      const t = (Math.log10(sec) - minL) / (maxL - minL);
+      return PAD.left + t * (W - PAD.left - PAD.right);
+    }
+
+    // Fewer word errors sit HIGHER (better at top-left!)
+    function yOf(wer, view) {
+      const t = (wer - view.yMin) / (view.yMax - view.yMin);
+      return PAD.top + t * (H - PAD.top - PAD.bottom);
+    }
+
+    function radiusOf(gb) {
+      return 6 + Math.sqrt(gb) * 3.8;
+    }
+
+    function svgEl(tag, attrs) {
+      const el = document.createElementNS(NS, tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+      return el;
+    }
+
+    function updateInspector(previewId) {
+      const activeId = previewId || selectedId;
+      const m = models.find((x) => x.id === activeId) || models[0];
+      inspName.textContent = m.name;
+      inspDevice.textContent = m.device;
+      inspWer.textContent = m.wer[currentView.id].toFixed(2) + "%";
+      inspWait.textContent = m.waitLabel;
+      if (inspWaitSub) {
+        inspWaitSub.textContent = m.macWait || "";
+        inspWaitSub.hidden = !m.macWait;
+      }
+      inspDl.textContent = m.download;
+      inspRam.textContent = m.ram;
+      if (inspRamSub) inspRamSub.textContent = m.ramSub || "";
+      inspNote.textContent = m.note;
+
+      pickBtns.forEach((b) =>
+        b.setAttribute("aria-pressed", b.dataset.pickModel === selectedId ? "true" : "false"),
+      );
+      pointsLayer.querySelectorAll(".pt-group").forEach((g) => {
+        g.classList.toggle("is-selected", g.dataset.modelId === selectedId);
+        g.classList.toggle("is-preview", Boolean(hoveredId && g.dataset.modelId === hoveredId && hoveredId !== selectedId));
+      });
+    }
+
+    function renderChart() {
+      gridLayer.textContent = "";
+      pointsLayer.textContent = "";
+
+      // Y grid lines & labels
+      currentView.yTicks.forEach((tick) => {
+        const y = yOf(tick, currentView);
+        gridLayer.appendChild(
+          svgEl("line", { class: "g-line", x1: PAD.left, x2: W - PAD.right, y1: y.toFixed(1), y2: y.toFixed(1) }),
+        );
+        const lbl = svgEl("text", { class: "g-text", x: PAD.left - 10, y: (y + 4).toFixed(1), "text-anchor": "end" });
+        lbl.textContent = `${tick}%`;
+        gridLayer.appendChild(lbl);
+      });
+
+      // X ticks
+      [0.15, 0.25, 0.5, 1, 2].forEach((sec) => {
+        const x = xOf(sec);
+        gridLayer.appendChild(
+          svgEl("line", { class: "g-line g-line--v", x1: x.toFixed(1), x2: x.toFixed(1), y1: PAD.top, y2: H - PAD.bottom }),
+        );
+        const lbl = svgEl("text", { class: "g-text", x: x.toFixed(1), y: H - PAD.bottom + 20, "text-anchor": "middle" });
+        lbl.textContent = `${sec} s`;
+        gridLayer.appendChild(lbl);
+      });
+
+      const xTitle = svgEl("text", { class: "g-axis", x: (PAD.left + W - PAD.right) / 2, y: H - 10, "text-anchor": "middle" });
+      xTitle.textContent = "Wait after you stop speaking (log scale, faster left)";
+      gridLayer.appendChild(xTitle);
+
+      const yTitle = svgEl("text", { class: "g-axis", x: PAD.left, y: 15, "text-anchor": "start" });
+      yTitle.textContent = "Word errors (%), fewer at top";
+      gridLayer.appendChild(yTitle);
+
+      // Compute Pareto frontier (lower wait AND lower WER)
+      const scored = models.map((m) => ({ m, x: xOf(m.waitSec), y: yOf(m.wer[currentView.id], currentView), w: m.wer[currentView.id] }));
+      const front = scored
+        .filter((a) => !scored.some((b) => b.m.waitSec <= a.m.waitSec && b.w <= a.w && (b.m.waitSec < a.m.waitSec || b.w < a.w)))
+        .sort((a, b) => a.m.waitSec - b.m.waitSec);
+      frontierLine.setAttribute("points", front.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" "));
+
+      // Per-view label placement offsets so points and labels never collide
+      const labelOffsets = {
+        "sonojot-parakeet": currentView.id === "talks" ? { dx: 15, dy: -8, anchor: "start" } : { dx: 16, dy: 5, anchor: "start" },
+        "stock-parakeet": currentView.id === "talks" ? { dx: 15, dy: 16, anchor: "start" } : { dx: 15, dy: 5, anchor: "start" },
+        "qwen-1.7b-gpu": { dx: 0, dy: -16, anchor: "middle" },
+        "qwen-0.6b-cpu": { dx: -15, dy: 5, anchor: "end" },
+        "qwen-1.7b-cpu": { dx: 0, dy: -16, anchor: "end" },
+      };
+
+      scored.forEach(({ m, x, y }) => {
+        const g = svgEl("g", {
+          class: `pt-group pt--${m.device.toLowerCase()}${m.id === selectedId ? " is-selected" : ""}${m.featured ? " is-featured" : ""}`,
+          transform: `translate(${x.toFixed(1)}, ${y.toFixed(1)})`,
+          tabindex: "0",
+          role: "button",
+          "aria-label": `${m.name}: ${m.wer[currentView.id]}% word errors, ${m.waitLabel} wait`,
+        });
+        g.dataset.modelId = m.id;
+
+        const r = radiusOf(m.downloadGb);
+
+        // Selection ring
+        g.appendChild(svgEl("circle", { class: "pt-ring", cx: 0, cy: 0, r: (r + 5).toFixed(1) }));
+
+        if (m.device === "GPU") {
+          const d = r * 1.18;
+          g.appendChild(
+            svgEl("polygon", {
+              class: "pt-shape",
+              points: `0,${(-d).toFixed(1)} ${d.toFixed(1)},0 0,${d.toFixed(1)} ${(-d).toFixed(1)},0`,
+            }),
+          );
+        } else {
+          g.appendChild(svgEl("circle", { class: "pt-shape", cx: 0, cy: 0, r: r.toFixed(1) }));
+        }
+
+        const off = labelOffsets[m.id] || { dx: 12, dy: 4, anchor: "start" };
+        const txt = svgEl("text", {
+          class: "pt-label",
+          x: off.dx,
+          y: off.dy,
+          "text-anchor": off.anchor,
+        });
+        txt.textContent = m.shortName;
+        g.appendChild(txt);
+
+        const commit = () => {
+          selectedId = m.id;
+          hoveredId = null;
+          updateInspector();
+        };
+        g.addEventListener("click", commit);
+        g.addEventListener("mouseenter", () => {
+          hoveredId = m.id;
+          updateInspector(hoveredId);
+        });
+        g.addEventListener("mouseleave", () => {
+          hoveredId = null;
+          updateInspector();
+        });
+        g.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            commit();
+          }
+        });
+
+        pointsLayer.appendChild(g);
+      });
+
+      takeawayEl.textContent = currentView.takeaway;
+      testEl.textContent = currentView.test;
+      updateInspector();
+    }
+
+    function setFormat(fmt) {
+      const isChart = fmt === "chart";
+      fmtBtns.forEach((b) => b.setAttribute("aria-selected", b.dataset.fmt === fmt ? "true" : "false"));
+      chartWrap.hidden = !isChart;
+      tableWrap.hidden = isChart;
+    }
+
+    viewBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const v = views.find((x) => x.id === btn.dataset.viewBtn);
+        if (!v) return;
+        currentView = v;
+        viewBtns.forEach((b) => b.setAttribute("aria-selected", b.dataset.viewBtn === v.id ? "true" : "false"));
+        renderChart();
+      });
+    });
+
+    fmtBtns.forEach((btn) => {
+      btn.addEventListener("click", () => setFormat(btn.dataset.fmt));
+    });
+
+    pickBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        selectedId = btn.dataset.pickModel;
+        hoveredId = null;
+        updateInspector();
+      });
+    });
+
+    renderChart();
+    if (window.matchMedia("(max-width: 40rem)").matches) {
+      setFormat("table");
+    }
+  })();
+</script>
 
 <style>
-  .research {
-    display: grid;
-    gap: var(--space-3);
-    padding: clamp(1.25rem, 3vw, 2.25rem);
-  }
-
-  .takeaway {
-    font-size: 1.1rem;
-    max-width: 46rem;
-  }
-
-  .legend {
+  .bench-head {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.5rem 1.4rem;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem 2rem;
+    margin-bottom: clamp(1.5rem, 3vw, 2.2rem);
+  }
+
+  .bench-head > div {
+    display: grid;
+    gap: 0.85rem;
+    max-width: 52rem;
+  }
+
+  .bench-sheet {
+    display: grid;
+    gap: 1.2rem;
+    padding: clamp(1.15rem, 2.4vw, 2rem);
+  }
+
+  .bench-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .speech-tabs,
+  .mode-switch {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.2rem;
+    padding: 0.24rem;
+  }
+
+  .speech-tab,
+  .fmt-btn {
+    padding: 0.38rem 0.82rem 0.42rem;
+    border: 0.5px solid transparent;
+    border-radius: 10px;
+    background: transparent;
+    font-size: 0.85rem;
+    font-weight: 560;
     color: var(--soft-ink);
   }
 
-  .legend span {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
+  .speech-tab[aria-selected="true"],
+  .fmt-btn[aria-selected="true"] {
+    border-color: var(--ink-edge-light) transparent transparent var(--ink-edge-light);
+    background-color: var(--dye);
+    background-image: var(--dye-layers);
+    background-size: var(--dye-size);
+    background-blend-mode: var(--dye-blend);
+    background-origin: border-box;
+    color: var(--dye-ink);
+    box-shadow: 0 1.5px 0 #1f2a1c;
   }
 
-  .key {
-    display: inline-block;
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
+  .bench-takeaway {
+    font-size: 1.04rem;
+    max-width: 60ch;
   }
 
-  .key--offered {
-    background: var(--dye);
-    border: 1.5px solid var(--dye);
-  }
-
-  .key--left-out {
-    border: 1.5px solid var(--soft-ink);
-  }
-
-  .key--frontier {
-    width: 22px;
-    height: 0;
-    border-radius: 0;
-    border-top: 1.5px dashed var(--dye);
-  }
-
-  .charts {
+  .bench-body {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-4);
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.9fr);
+    gap: clamp(1.2rem, 2.4vw, 2rem);
+    align-items: start;
   }
 
-  .chart {
-    margin: 0;
-    min-width: 0;
-  }
-
-  figcaption {
-    margin-bottom: 0.4rem;
-    font-weight: 600;
-  }
-
-  .plot {
-    display: block;
-    width: 100%;
-    height: auto;
-    color: var(--ink);
-    /* WebKit paints stray copies of SVG text that inherits the page's
-       sub-pixel print shadow. Chart labels stay flat. */
-    text-shadow: none;
-  }
-
-  .plot--narrow {
+  .bench-body[hidden] {
     display: none;
   }
 
-  .chart-key {
+  .plot-area {
+    display: grid;
+    gap: 0.65rem;
+  }
+
+  .plot-legend {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.2rem 1rem;
-    margin: 0.5rem 0 0;
-    padding: 0;
-    list-style: none;
-    color: var(--soft-ink);
+    gap: 0.4rem 1.2rem;
   }
 
-  .key-n {
-    margin-right: 0.35rem;
-    font-weight: 650;
+  .plot-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .leg-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+  }
+
+  .leg-cpu {
+    border-radius: 50%;
+    background: var(--ochre);
+  }
+
+  .leg-gpu {
+    background: var(--dye);
+    transform: rotate(45deg) scale(0.84);
+  }
+
+  .leg-line {
+    display: inline-block;
+    width: 18px;
+    border-top: 1.5px dashed var(--dye);
+  }
+
+  .pareto-svg {
+    width: 100%;
+    height: auto;
     color: var(--ink);
+    text-shadow: none;
+    overflow: visible;
   }
 
-  .plot text {
-    fill: currentColor;
-    font-family: inherit;
-    font-size: 12px;
-  }
-
-  .grid {
+  .pareto-svg :global(.g-line) {
     stroke: currentColor;
-    opacity: 0.15;
+    opacity: 0.14;
   }
 
-  .frontier {
+  .pareto-svg :global(.g-line--v) {
+    opacity: 0.08;
+  }
+
+  .pareto-svg :global(.g-text),
+  .pareto-svg :global(.g-axis) {
+    fill: var(--soft-ink);
+    font-family: inherit;
+    font-size: 11.5px;
+  }
+
+  .pareto-svg :global(.frontier-path) {
     fill: none;
     stroke: var(--dye);
-    stroke-width: 1.5;
-    stroke-dasharray: 4 3;
+    stroke-width: 1.75;
+    stroke-dasharray: 5 4;
+    opacity: 0.72;
   }
 
-  .leader {
-    stroke: var(--soft-ink);
-    stroke-width: 0.8;
-    opacity: 0.8;
+  .pareto-svg :global(.pt-group) {
+    cursor: pointer;
   }
 
-  .plot .model-label {
+  .pareto-svg :global(.pt-group:focus) {
+    outline: none;
+  }
+
+  .pareto-svg :global(.pt-ring) {
+    fill: none;
+    stroke: var(--focus);
+    stroke-width: 2;
+    opacity: 0;
+    transition: opacity 180ms var(--ease-settle);
+  }
+
+  .pareto-svg :global(.pt-group.is-preview .pt-ring) {
+    opacity: 0.45;
+  }
+
+  .pareto-svg :global(.pt-group.is-selected .pt-ring),
+  .pareto-svg :global(.pt-group:focus-visible .pt-ring) {
+    opacity: 1;
+  }
+
+  .pareto-svg :global(.pt--cpu .pt-shape) {
+    fill: var(--ochre);
+    stroke: var(--card);
+    stroke-width: 1.8;
+  }
+
+  .pareto-svg :global(.pt--gpu .pt-shape) {
+    fill: var(--dye);
+    stroke: var(--card);
+    stroke-width: 1.8;
+  }
+
+  .pareto-svg :global(.pt-label) {
+    fill: var(--ink);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 560;
     paint-order: stroke;
     stroke: var(--card);
-    stroke-width: 3px;
+    stroke-width: 4px;
     stroke-linejoin: round;
   }
 
-  .plot .offered-label {
-    fill: var(--dye);
-    font-weight: 650;
+  .pareto-svg :global(.pt-group.is-featured .pt-label) {
+    font-weight: 700;
+    fill: var(--ochre-ink);
   }
 
-  .plot .key-label {
-    font-weight: 650;
-  }
-
-  circle {
-    fill: var(--card);
-    stroke: var(--soft-ink);
-    stroke-width: 1.5;
-  }
-
-  circle.offered {
-    fill: var(--dye);
-    stroke: var(--dye);
-  }
-
-  .method {
+  /* ---- Inspector card --------------------------------------------------- */
+  .inspector {
+    padding: 1.15rem 1.25rem;
+    border-radius: 18px;
     display: grid;
-    gap: 0.6rem;
-    max-width: 52rem;
+    gap: 0.9rem;
+    box-shadow: var(--raise-sm);
+  }
+
+  .insp-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .insp-head h3 {
+    font-size: 1.22rem;
+  }
+
+  .insp-stats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.7rem;
+    padding-block: 0.7rem;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .insp-stats > div {
+    display: grid;
+    gap: 0.12rem;
+  }
+
+  .insp-stats strong {
+    font-size: 1.08rem;
+    font-weight: 650;
+  }
+
+  .insp-stats .insp-ram {
+    font-size: 0.94rem;
+  }
+
+  .insp-sub {
+    font-size: 0.74rem;
+    line-height: 1.3;
+  }
+
+  .insp-sub[hidden] {
+    display: none;
+  }
+
+  .insp-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .insp-pill {
+    padding: 0.28rem 0.62rem;
+    border: 0.5px solid transparent;
+    border-radius: 8px;
+    background: var(--well);
+    font-size: 0.76rem;
     color: var(--soft-ink);
   }
 
-  .out {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    justify-self: start;
-    color: var(--ink);
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 3px;
+  .insp-pill[aria-pressed="true"] {
+    border-color: var(--ink-edge-light) transparent transparent var(--ink-edge-light);
+    background-color: var(--dye);
+    background-image: var(--dye-layers);
+    background-size: var(--dye-size);
+    background-blend-mode: var(--dye-blend);
+    background-origin: border-box;
+    color: var(--dye-ink);
   }
 
-  .values summary {
-    cursor: pointer;
-    font-weight: 600;
+  /* ---- Full data table -------------------------------------------------- */
+  .table-panel[hidden] {
+    display: none;
   }
 
-  .table-wrap {
+  .table-panel {
+    display: grid;
+    gap: 0.9rem;
+  }
+
+  .table-scroll {
     overflow-x: auto;
-    margin-top: var(--space-2);
   }
 
-  table {
+  .bench-table {
     width: 100%;
     border-collapse: collapse;
   }
 
-  th,
-  td {
-    padding: 0.5em 0.7em 0.5em 0;
+  .bench-table th,
+  .bench-table td {
+    padding: 0.6rem 0.7rem 0.6rem 0;
     text-align: left;
-    vertical-align: top;
     border-bottom: 1px solid var(--line);
+    white-space: nowrap;
   }
 
-  thead th {
+  .bench-table thead th {
     color: var(--soft-ink);
     font-weight: 600;
   }
 
-  td:nth-child(2),
-  td:nth-child(3) {
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
+  .bench-table tr.is-featured th,
+  .bench-table tr.is-featured td {
+    font-weight: 650;
+    color: var(--ochre-ink);
+  }
+
+  @media (max-width: 40rem) {
+    .mode-switch {
+      display: none;
+    }
   }
 
   @media (max-width: 60rem) {
-    .charts {
+    .bench-body {
       grid-template-columns: minmax(0, 1fr);
-    }
-
-    .chart {
-      max-width: 40rem;
-    }
-  }
-
-  @media (max-width: 34rem) {
-    .plot--wide {
-      display: none;
-    }
-
-    .plot--narrow {
-      display: block;
     }
   }
 </style>

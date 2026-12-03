@@ -117,10 +117,12 @@ pub fn begin_onboarding(state: State<'_, Arc<Runtime>>) -> Result<bool, String> 
 }
 
 fn download_ids(settings: &Settings) -> Vec<String> {
-    let mut ids = vec![
-        settings.asr_model.clone(),
-        crate::punctuation_model::Package::offered().id().into(),
-    ];
+    let mut ids = vec![settings.asr_model.clone()];
+    // SonoJot's own speech models carry their own format head; only a
+    // third-party model needs the separate punctuation download.
+    if crate::sonojot_models::needs_standalone_punctuation(&settings.asr_model) {
+        ids.push(crate::punctuation_model::Package::offered().id().into());
+    }
     if settings.notes_model != "openrouter" && !ids.contains(&settings.notes_model) {
         ids.push(settings.notes_model.clone());
     }
@@ -231,7 +233,8 @@ async fn commit(
             let mut snapshot = lock(&r.snapshot)?;
             snapshot.settings = next.clone();
             if shortcut_changed {
-                snapshot.capabilities.global_shortcut = registered;
+                snapshot.capabilities.global_shortcut = registered && crate::app::global_shortcut_live();
+                snapshot.capabilities.shortcut_help = crate::app::shortcut_help();
             }
             Ok(())
         })?;
@@ -266,7 +269,7 @@ pub async fn confirm_onboarding_profile(
 }
 
 /// Optional meeting extras setup may queue behind the profile downloads.
-const OPTIONAL_DOWNLOADS: &[&str] = &["nemotron-3-diarization", crate::live_preview::MODEL_ID];
+const OPTIONAL_DOWNLOADS: &[&str] = &["nemotron-3-diarization"];
 
 /// Setup queues its optional extras and, when a tour keeps the saved
 /// profile, any of that profile's own downloads that are missing.
@@ -310,29 +313,83 @@ pub async fn queue_onboarding_download(
     .map_err(|e| e.to_string())?
 }
 
+/// Apply the user's onboarding Start-at-login choice without blocking setup
+/// completion. Sync Test never registers autostart, and Cargo build outputs
+/// skip silently so local development runs do not raise a setup error.
+fn apply_onboarding_startup_with<F, G>(
+    requested: bool,
+    current: bool,
+    sync_test: bool,
+    resolve_executable: F,
+    register: G,
+) -> (bool, Option<String>)
+where
+    F: FnOnce() -> Result<std::path::PathBuf, String>,
+    G: FnOnce(bool, &Path) -> Result<bool, String>,
+{
+    if sync_test || requested == current {
+        return (current, None);
+    }
+    let executable = match resolve_executable() {
+        Ok(exe) => exe,
+        Err(error) => return (current, Some(error)),
+    };
+    if crate::platform::is_cargo_build_executable(&executable) {
+        return (current, None);
+    }
+    match register(requested, &executable) {
+        Ok(actual) => (actual, None),
+        Err(error) => (current, Some(error)),
+    }
+}
+
 #[tauri::command]
 pub async fn finish_onboarding(
     app: AppHandle,
     state: State<'_, Arc<Runtime>>,
+    launch_at_login: Option<bool>,
 ) -> Result<Snapshot, String> {
     let _settings = state.settings_gate.lock().await;
-    require_terms(&state.snapshot()?.settings)?;
-    let _marker = lock(&MARKER_GATE)?;
-    let mut progress = read(state.store.root())?.unwrap_or_default();
-    if !required(&state.snapshot()?.settings, Some(&progress)) {
-        return state.snapshot();
-    }
-    let profile = progress
-        .profile
-        .ok_or("Confirm a model profile before finishing setup.")?;
-    let mut next = state.snapshot()?.settings;
-    next.setup_profile = Some(profile);
-    state.store.save_settings(&next)?;
-    lock(&state.snapshot)?.settings = next;
-    progress.seen = true;
-    write(state.store.root(), &progress)?;
-    state.emit(&app);
-    state.snapshot()
+    let runtime = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        require_terms(&runtime.snapshot()?.settings)?;
+        let _marker = lock(&MARKER_GATE)?;
+        let mut progress = read(runtime.store.root())?.unwrap_or_default();
+        if !required(&runtime.snapshot()?.settings, Some(&progress)) {
+            return runtime.snapshot();
+        }
+        let profile = progress
+            .profile
+            .ok_or("Confirm a model profile before finishing setup.")?;
+        let mut next = runtime.snapshot()?.settings;
+        next.setup_profile = Some(profile);
+        let mut startup_warning = None;
+        if let Some(requested) = launch_at_login {
+            let (actual, warning) = apply_onboarding_startup_with(
+                requested,
+                next.launch_at_login,
+                crate::flavor::SYNC_TEST,
+                || crate::executable::installed().map_err(|e| e.to_string()),
+                crate::platform::set_startup_enabled,
+            );
+            next.launch_at_login = actual;
+            startup_warning = warning;
+        }
+        runtime.store.save_settings(&next)?;
+        {
+            let mut snapshot = lock(&runtime.snapshot)?;
+            snapshot.settings = next;
+            if let Some(error) = startup_warning {
+                snapshot.error = Some(error);
+            }
+        }
+        progress.seen = true;
+        write(runtime.store.root(), &progress)?;
+        runtime.emit(&app);
+        runtime.snapshot()
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 pub(crate) async fn close_early(_app: &AppHandle, runtime: &Arc<Runtime>) -> Result<(), String> {
@@ -372,6 +429,8 @@ fn punctuation_default_due(
         && !settings.punctuation_v2_recommendation_acknowledged
         && !settings.punctuation_v3_recommendation_acknowledged
         && Package::ALL.iter().all(|package| !package.path(models_root).exists())
+        // SonoJot's own speech models format their own text.
+        && crate::sonojot_models::needs_standalone_punctuation(&settings.asr_model)
 }
 
 async fn adopt_default_punctuation(runtime: &Arc<Runtime>) -> Result<bool, String> {
@@ -406,7 +465,7 @@ fn acknowledge_recommendation(settings: &mut Settings, package: crate::punctuati
         Package::V1 => settings.punctuation_recommendation_acknowledged = true,
         Package::V2 => settings.punctuation_v2_recommendation_acknowledged = true,
         Package::V3 => settings.punctuation_v3_recommendation_acknowledged = true,
-        Package::V4 | Package::P4 => {}, // Local-only: no download recommendation.
+        Package::V4 | Package::P4 | Package::FormatHead => {}, // No separate recommendation flag.
     }
 }
 
@@ -645,6 +704,18 @@ mod tests {
         );
     }
     #[test]
+    fn sonojot_speech_models_skip_the_separate_punctuation_download() {
+        let settings = Settings {
+            asr_model: crate::sonojot_models::DESKTOP_EN_V1.into(),
+            notes_model: "openrouter".into(),
+            ..Settings::default()
+        };
+        assert_eq!(chosen_downloads(&settings, &[]), [crate::sonojot_models::DESKTOP_EN_V1]);
+        let third_party = Settings { asr_model: "parakeet-tdt-0.6b-v2".into(), ..settings };
+        assert_eq!(chosen_downloads(&third_party, &[]), ["parakeet-tdt-0.6b-v2", "sonojot-format-head-en-v1"]);
+    }
+
+    #[test]
     fn setup_queues_extras_and_the_saved_profiles_own_models_only() {
         let settings = Settings {
             asr_model: "speech".into(),
@@ -850,5 +921,81 @@ mod tests {
         assert!(!read(&root).unwrap().unwrap().seen);
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn onboarding_startup_registers_installed_apps_and_skips_sync_test_and_cargo_builds() {
+        let installed = std::path::PathBuf::from("/usr/bin/SonoJot");
+        let cargo_dev = std::path::PathBuf::from("/tmp/sonojot/target/debug/SonoJot");
+
+        // Installed app enabling start at login succeeds cleanly.
+        let mut called = None;
+        let (actual, warning) = apply_onboarding_startup_with(
+            true,
+            false,
+            false,
+            || Ok(installed.clone()),
+            |enabled, path| {
+                called = Some((enabled, path.to_path_buf()));
+                Ok(enabled)
+            },
+        );
+        assert!(actual);
+        assert_eq!(warning, None);
+        assert_eq!(called, Some((true, installed.clone())));
+
+        // Installed app turning off an existing registration removes it.
+        let (actual, warning) = apply_onboarding_startup_with(
+            false,
+            true,
+            false,
+            || Ok(installed.clone()),
+            |enabled, _| Ok(enabled),
+        );
+        assert!(!actual);
+        assert_eq!(warning, None);
+
+        // Unchanged choice does not call into OS registration.
+        let (actual, warning) = apply_onboarding_startup_with(
+            false,
+            false,
+            false,
+            || panic!("unchanged choice should not resolve startup target"),
+            |_, _| panic!("unchanged choice should not write login entry"),
+        );
+        assert!(!actual);
+        assert_eq!(warning, None);
+
+        // Sync Test never registers autostart.
+        let (actual, warning) = apply_onboarding_startup_with(
+            true,
+            false,
+            true,
+            || panic!("sync test should not resolve startup target"),
+            |_, _| panic!("sync test should not write login entry"),
+        );
+        assert!(!actual);
+        assert_eq!(warning, None);
+
+        // Cargo dev builds skip quietly without raising a setup error.
+        let (actual, warning) = apply_onboarding_startup_with(
+            true,
+            false,
+            false,
+            || Ok(cargo_dev),
+            |_, _| panic!("cargo build output should not write login entry"),
+        );
+        assert!(!actual);
+        assert_eq!(warning, None);
+
+        // OS registration failures preserve the prior state and report a warning.
+        let (actual, warning) = apply_onboarding_startup_with(
+            true,
+            false,
+            false,
+            || Ok(installed),
+            |_, _| Err("permission denied".into()),
+        );
+        assert!(!actual);
+        assert_eq!(warning.as_deref(), Some("permission denied"));
     }
 }

@@ -1,11 +1,8 @@
 /*
- * SonoJot site material system.
+ * SonoJot site material system — Acoustic Paper Kinetics.
  *
- * Palette, stock recipe, contact shadows and motion timings are lifted from the
- * application's own tokens (rewrite/src/styles.css) so the site and the product
- * are cut from the same stock. Material before texture: thickness, contact
- * shadow and one soft upper-left light do the work. The grain is a quiet tile at
- * a fixed physical scale. It never rescales, centers or stretches.
+ * Built from the application's Fog and Basalt stationery stock, fixed-scale
+ * grain, directional upper-left light, and the Trust Layer's proofreader ochre.
  */
 
 @font-face {
@@ -17,7 +14,6 @@
 }
 
 :root {
-  /* One tile, one physical size, everywhere. */
   --paper-tile: 620px 620px;
   --paper-image: image-set(
     url("/material/paper-tile-1x.webp") 1x,
@@ -31,34 +27,35 @@
   --space-5: 3rem;
   --space-6: 4.5rem;
 
-  /* Light caught on the hairline edge of dyed stock (see .stock below). */
   --ink-edge-light: #f7f4dc40;
 
   --motion-control: 140ms;
-  --motion-paper: 200ms;
-  --motion-lay: 620ms;
-  --motion-ink: 1100ms;
+  --motion-paper: 220ms;
+  --motion-spring: 420ms;
+  --motion-ink: 900ms;
   --ease-settle: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease-spring: cubic-bezier(0.22, 1.15, 0.36, 1);
 
-  --measure: 34ch;
-  --column: 68rem;
+  --measure: 36ch;
+  --column: 72rem;
 
   font-family: Stationery, "Iowan Old Style", Georgia, serif;
   font-synthesis: none;
   font-optical-sizing: auto;
   text-rendering: optimizeLegibility;
-  font-size: clamp(17px, 0.72vw + 13.2px, 20px);
+  font-size: clamp(16.5px, 0.55vw + 13.8px, 19.5px);
 }
 
-/* ---- Fog: the light stock ------------------------------------------------ */
+/* ---- Fog: unbleached stationery stock ----------------------------------- */
 :root,
 [data-theme="fog"] {
   --ink: #28352c;
-  --soft-ink: #5b6052;
+  --soft-ink: #575d4f;
   --desk: #e7e0cd;
   --sheet: #f9f7ef;
-  --card: #fffdf7;
+  --card: #f5f1e4;
   --dye: #34432e;
+  --dye-deep: #253121;
   --dye-ink: #f6efdc;
   --edge: #b3aa90;
   --well: #bcbba755;
@@ -71,10 +68,26 @@
   --line: #9387693a;
   --focus: #386d99;
   --danger: #833c2d;
-  --screen: #2b3127;
+  --screen: #d5ceba;
+
+  /* Proofreader's ochre from TrustOverlay.svelte */
+  --ochre: #a2690f;
+  --ochre-fill: rgba(222, 160, 40, 0.32);
+  --ochre-fill-hover: rgba(222, 160, 40, 0.48);
+  --ochre-ink: #5a3805;
+
+  /* Tactile paper elevations (no flat white) */
+  --raise-sm:
+    inset 1px 1px 1px var(--surface-highlight-color),
+    0 1px 0 var(--edge),
+    1px 3px 5px -2px var(--contact);
+  --press:
+    inset 0 2px 2.5px rgba(48, 43, 23, 0.24),
+    inset 1px 0 1px rgba(48, 43, 23, 0.12),
+    0 1px 0 var(--surface-highlight-color);
+
   color-scheme: light;
 
-  /* Cream stock: broad light, a warm cast, then the grain. */
   --stock-layers:
     radial-gradient(ellipse at 43% 26%, var(--light), transparent 66%),
     linear-gradient(104deg, #6c583816, transparent 28%, #47361413),
@@ -85,40 +98,50 @@
   --stock-blend: soft-light, multiply, multiply;
   --desk-attach: fixed, fixed, scroll;
 
-  /* Dyed stock: a printed wash over the same grain. */
   --dye-layers: linear-gradient(110deg, #fff3, #18201030), var(--paper-image);
   --dye-size: auto, 570px 570px;
   --dye-blend: soft-light, multiply;
 }
 
-/* ---- Basalt: the charcoal stock, approved September 11, 2026 --------------
- * Charcoal stock takes its texture from the cream tile blended in soft-light
- * alone. Its base colours are deliberately darker than the palette tokens
- * because that blend lifts them; this is the application's own compensation.
- */
+/* ---- Basalt: charcoal stock --------------------------------------------- */
 [data-theme="basalt"] {
   --ink: #f3eedf;
   --soft-ink: #c6cbbe;
-  --desk: #0b0d0d;
-  --sheet: #141a18;
-  --card: #1a211e;
+  --desk: #0d100f;
+  --sheet: #161c19;
+  --card: #1d2521;
   --dye: #c7d1b7;
-  --dye-ink: #253024;
+  --dye-deep: #b3bf9f;
+  --dye-ink: #222d21;
   --edge: #1d251d;
-  --well: #18201855;
+  --well: #0f151178;
   --light: rgba(243, 238, 223, 0.12);
   --surface-highlight-color: rgba(243, 238, 223, 0.07);
   --surface-highlight-blur: 1.5px;
   --surface-highlight-spread: -0.5px;
   --surface-border-color: #e8eedc14;
-  --contact: rgba(7, 12, 8, 0.65);
+  --contact: rgba(5, 9, 6, 0.72);
   --line: #e8eedc26;
   --focus: #b4d0ea;
   --danger: #ffd1bd;
-  --screen: #1c211b;
+  --screen: #2c3730;
+
+  --ochre: #e9b65a;
+  --ochre-fill: rgba(240, 190, 92, 0.28);
+  --ochre-fill-hover: rgba(240, 190, 92, 0.44);
+  --ochre-ink: #fce4b2;
+
+  --raise-sm:
+    inset 1px 1px 1.5px var(--surface-highlight-color),
+    0 1px 0 var(--edge),
+    1px 3px 6px -2px var(--contact);
+  --press:
+    inset 0 2px 3px rgba(4, 8, 5, 0.55),
+    inset 1px 0 1px rgba(4, 8, 5, 0.35),
+    0 1px 1px var(--surface-highlight-color);
+
   color-scheme: dark;
 
-  /* Charcoal stock takes its whole surface from the grain in soft-light. */
   --stock-layers: var(--paper-image);
   --stock-size: var(--paper-tile);
   --stock-repeat: repeat;
@@ -137,25 +160,19 @@
 
 html {
   scroll-behavior: smooth;
-  scroll-padding-top: 6.5rem;
+  scroll-padding-top: 5.75rem;
 }
 
 body {
   margin: 0;
   color: var(--ink);
   background-color: var(--desk);
-  line-height: 1.5;
+  line-height: 1.52;
   overflow-x: hidden;
   position: relative;
   -webkit-font-smoothing: antialiased;
 }
 
-/*
- * The desk is printed with the page: it spans the whole document and travels
- * with it, so a fleck of grain stays under the same word as you scroll. The
- * studio light is the exception. It is fixed to the viewport, because the lamp
- * is in the room and not on the paper.
- */
 .desk-plane {
   position: absolute;
   inset: 0;
@@ -170,13 +187,8 @@ body {
   background-blend-mode: var(--stock-blend);
 }
 
-/* ---- Stock ---------------------------------------------------------------
- * Any piece of paper. Each piece is lit locally and carries its own grain
- * offset, because two pieces cut from the same roll never land identically.
- * The recipe is a set of variables so component styles inherit it untouched.
- */
+/* ---- Physical stock pieces ---------------------------------------------- */
 .stock {
-  /* Resolve ink at the painted sheet so WebKit repaints it on theme changes. */
   color: var(--ink);
   position: relative;
   background-color: var(--sheet);
@@ -191,13 +203,6 @@ body {
   background-color: var(--card);
 }
 
-/*
- * WebKit (Safari) clips each background layer of a rounded box on its own. A
- * blended grain layer then leaks its raw cream colour through the anti-aliased
- * curve: a pale rim on every dark corner. Any border makes WebKit paint the
- * whole background into one layer and clip it once, so every rounded piece
- * with blended stock carries a transparent hairline. The stock runs under it.
- */
 .stock,
 .dyed,
 .action {
@@ -205,9 +210,8 @@ body {
   background-origin: border-box;
 }
 
-/* ---- Mounted pieces ------------------------------------------------------ */
 .sheet {
-  border-radius: 28px 30px 27px 29px;
+  border-radius: 26px 28px 25px 27px;
   box-shadow:
     inset calc(1px * var(--material-light-x, 1))
       calc(1.6px * var(--material-light-y, 1))
@@ -220,20 +224,8 @@ body {
     4px 16px 26px -12px #3e321f66;
 }
 
-.mounted {
-  border-radius: 24px 27px 26px 25px;
-  box-shadow:
-    inset calc(1px * var(--material-light-x, 1))
-      calc(1px * var(--material-light-y, 1))
-      calc(1px + var(--surface-highlight-blur))
-      var(--surface-highlight-spread) var(--surface-highlight-color),
-    -2px 0 3px #4a42301c,
-    0 2px 0 var(--edge),
-    0 4px 2px -2px #2925198c;
-}
-
 .card {
-  border-radius: 25px 23px 24px 26px;
+  border-radius: 24px 22px 23px 25px;
   box-shadow:
     inset calc(1px * var(--material-light-x, 1))
       calc(1.4px * var(--material-light-y, 1))
@@ -243,27 +235,20 @@ body {
       calc(-0.6px * var(--material-light-y, 1)) 0.7px #7b6a4826,
     0 2px 0 var(--edge),
     0 4px 2px -1px var(--contact),
-    3px 9px 12px -5px #3e321f59;
+    3px 10px 16px -6px #3e321f52;
 }
 
-/* An inset impression: a field pressed into the stock rather than laid on it. */
 .impression {
   background-color: var(--well);
   border-radius: 14px 12px 13px 15px;
-  box-shadow:
-    inset 0 1.5px 2px var(--contact),
-    inset 0 -1px var(--surface-highlight-blur)
-      var(--surface-highlight-spread) var(--surface-highlight-color),
-    0 1px var(--surface-highlight-blur) var(--surface-highlight-spread)
-      var(--surface-highlight-color);
+  box-shadow: var(--press);
 }
 
-/* A small pressed ticket: shortcuts, labels, status. */
 .ticket {
   display: inline-flex;
   align-items: center;
-  gap: 0.4em;
-  padding: 0.18em 0.62em 0.24em;
+  gap: 0.38em;
+  padding: 0.16em 0.6em 0.22em;
   border-radius: 7px 6px 7px 6px;
   background: var(--well);
   box-shadow:
@@ -275,7 +260,6 @@ body {
   white-space: nowrap;
 }
 
-/* Dyed stock: a piece dyed through, not a coloured fill. */
 .dyed {
   border-color: var(--ink-edge-light) transparent transparent var(--ink-edge-light);
   background-color: var(--dye);
@@ -290,14 +274,14 @@ body {
     2px 5px 5px -3px #1b211bcc;
 }
 
-/* ---- Type ---------------------------------------------------------------- */
+/* ---- Type --------------------------------------------------------------- */
 h1,
 h2,
 h3 {
   font-weight: 650;
   margin: 0;
-  letter-spacing: -0.028em;
-  line-height: 1.04;
+  letter-spacing: -0.03em;
+  line-height: 1.02;
   text-wrap: balance;
 }
 
@@ -306,31 +290,27 @@ p {
   text-wrap: pretty;
 }
 
-/*
- * Display type sets below a single line height, so descenders hang outside the
- * box. Both the print impression and the reveal mask clip to that box, so the
- * box is padded to contain them and the padding is taken back as margin.
- */
 .display,
 .section-title {
-  padding-bottom: 0.16em;
-  margin-bottom: -0.13em;
+  padding-bottom: 0.14em;
+  margin-bottom: -0.12em;
 }
 
 .display {
-  font-size: clamp(2.9rem, 7.4vw, 5.4rem);
-  line-height: 0.97;
-  letter-spacing: -0.038em;
+  font-size: clamp(2.45rem, 4.5vw, 3.85rem);
+  line-height: 0.95;
+  letter-spacing: -0.04em;
 }
 
 .section-title {
-  font-size: clamp(1.9rem, 3.2vw, 2.9rem);
+  font-size: clamp(2rem, 3.6vw, 3.1rem);
+  line-height: 1.03;
 }
 
 .lede {
-  font-size: clamp(1.06rem, 0.5vw + 0.95rem, 1.32rem);
-  line-height: 1.42;
-  max-width: var(--measure);
+  font-size: clamp(1.04rem, 0.48vw + 0.94rem, 1.28rem);
+  line-height: 1.44;
+  max-width: 54ch;
   color: var(--ink);
 }
 
@@ -339,11 +319,15 @@ p {
 }
 
 .small {
-  font-size: 0.82rem;
-  line-height: 1.45;
+  font-size: 0.84rem;
+  line-height: 1.46;
 }
 
-/* ---- Links and controls -------------------------------------------------- */
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Controls & links --------------------------------------------------- */
 a {
   color: inherit;
 }
@@ -365,9 +349,9 @@ button:disabled {
 }
 
 :focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 4px;
-  border-radius: 4px;
+  outline: 2.5px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 6px;
 }
 
 button:focus:not(:focus-visible) {
@@ -392,17 +376,15 @@ img {
   height: auto;
 }
 
-/* The pressed action: a piece of dyed stock you push into the sheet. */
 .action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.55em;
-  /* The padding gives back the hairline border declared with the stock. */
   padding: calc(0.72em - 0.5px) calc(1.25em - 0.5px) calc(0.78em - 0.5px);
   border-radius: 15px 13px 14px 16px;
-  font-size: 1rem;
-  font-weight: 550;
+  font-size: 0.98rem;
+  font-weight: 580;
   text-decoration: none;
   transition:
     transform var(--motion-control) var(--ease-settle),
@@ -411,7 +393,6 @@ img {
 }
 
 .action--ink {
-  /* The lit hairline keeps the highlight at the very edge, where it was. */
   border-color: var(--ink-edge-light) transparent transparent var(--ink-edge-light);
   background-color: var(--dye);
   background-image: var(--dye-layers);
@@ -421,8 +402,8 @@ img {
   box-shadow:
     inset calc(1px * var(--material-light-x, 1))
       calc(1px * var(--material-light-y, 1)) 1px #f7f4dc80,
-    0 2px 0 #1f2a1c,
-    2px 6px 8px -4px #1b211bcc;
+    0 2.5px 0 #1f2a1c,
+    2px 7px 10px -4px #1b211bcc;
 }
 
 .action--ink:hover {
@@ -430,15 +411,15 @@ img {
   box-shadow:
     inset calc(1px * var(--material-light-x, 1))
       calc(1px * var(--material-light-y, 1)) 1px #f7f4dc80,
-    0 1px 0 #1f2a1c,
-    2px 4px 6px -4px #1b211bcc;
+    0 1.5px 0 #1f2a1c,
+    2px 5px 7px -4px #1b211bcc;
 }
 
 .action--ink:active {
   border-color: transparent;
-  transform: translateY(2px);
+  transform: translateY(2.5px);
   box-shadow:
-    inset 0 1px 3px #0b110a99,
+    inset 0 1.5px 3px #0b110a99,
     0 0 0 #1f2a1c;
 }
 
@@ -453,7 +434,7 @@ img {
       calc(1px + var(--surface-highlight-blur))
       var(--surface-highlight-spread) var(--surface-highlight-color),
     0 2px 0 var(--edge),
-    0 4px 4px -3px var(--contact);
+    0 4px 5px -3px var(--contact);
 }
 
 [data-theme="basalt"] .action--stock {
@@ -487,14 +468,28 @@ img {
     0 0 0 var(--edge);
 }
 
-/* ---- Layout -------------------------------------------------------------- */
+.out-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.out-link:hover {
+  color: var(--ochre);
+}
+
+/* ---- Layout ------------------------------------------------------------- */
 .column {
-  width: min(100% - 2.5rem, var(--column));
+  width: min(100% - 2.2rem, var(--column));
   margin-inline: auto;
 }
 
 .band {
-  padding-block: clamp(3.25rem, 7vw, 6rem);
+  padding-block: clamp(3rem, 6.2vw, 5.4rem);
 }
 
 .skip-link {
@@ -503,7 +498,7 @@ img {
   top: 0;
   z-index: 100;
   padding: 0.6rem 1rem;
-  background: var(--card);
+  background: var(--sheet);
 }
 
 .skip-link:focus {
@@ -511,29 +506,16 @@ img {
   top: 1rem;
 }
 
-/* ---- Reveal: paper is laid down, ink is drawn on -------------------------
- * Gated on `.has-js`. Without scripting every section is simply already there.
- */
-[data-reveal] {
-  --delay: 0ms;
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-.has-js [data-reveal="lay"] {
-  opacity: 0;
-  transform: translateY(1.15rem) scale(0.9945);
-  transition:
-    opacity var(--motion-lay) var(--ease-settle) var(--delay),
-    transform var(--motion-lay) var(--ease-settle) var(--delay);
-}
-
-.has-js [data-reveal="rise"] {
-  opacity: 0;
-  transform: translateY(0.55rem);
-  transition:
-    opacity 460ms var(--ease-settle) var(--delay),
-    transform 460ms var(--ease-settle) var(--delay);
-}
-
+/* ---- Hero-only ink reveal ----------------------------------------------- */
 .has-js [data-reveal="ink"] {
   -webkit-mask-image: linear-gradient(
     92deg,
@@ -549,14 +531,8 @@ img {
   -webkit-mask-position: 100% 0;
   mask-position: 100% 0;
   transition:
-    -webkit-mask-position var(--motion-ink) var(--ease-settle) var(--delay),
-    mask-position var(--motion-ink) var(--ease-settle) var(--delay);
-}
-
-.has-js .is-revealed[data-reveal="lay"],
-.has-js .is-revealed[data-reveal="rise"] {
-  opacity: 1;
-  transform: none;
+    -webkit-mask-position var(--motion-ink) var(--ease-settle) var(--delay, 0ms),
+    mask-position var(--motion-ink) var(--ease-settle) var(--delay, 0ms);
 }
 
 .has-js .is-revealed[data-reveal="ink"] {

@@ -53,8 +53,11 @@ function model(id: string, patch: Partial<ModelEntry> = {}): ModelEntry {
 }
 const cleanup = model(settings.cleanupModel);
 const notes = model(settings.notesModel);
-const reason = (patch: Partial<Settings>, models: ModelEntry[], sonojot = false) =>
-  smartLayoutUnavailableReason({ ...settings, ...patch }, models, sonojot);
+const reason = (
+  patch: Partial<Settings>,
+  models: ModelEntry[],
+  sonojot = false,
+) => smartLayoutUnavailableReason({ ...settings, ...patch }, models, sonojot);
 
 test("layout runs on the cleanup model, never on Notes", () => {
   assert.equal(reason({}, [cleanup, notes]), null);
@@ -83,7 +86,13 @@ test("the SonoJot model shapes text; online models say why they cannot", () => {
 });
 
 test("layout requires an installed cleanup model", () => {
-  for (const state of ["checking", "queued", "downloading", "failed", "future-state"])
+  for (const state of [
+    "checking",
+    "queued",
+    "downloading",
+    "failed",
+    "future-state",
+  ])
     assert.match(
       reason({}, [model(cleanup.id, { state }), notes]) ?? "",
       /Install the cleanup model/,
@@ -125,7 +134,9 @@ test("local general text models qualify, installed or not", () => {
     false,
   );
   assert.equal(
-    qualifiesForSmartLayout(model("moonshine", { kind: "asr", roles: ["asr"] })),
+    qualifiesForSmartLayout(
+      model("moonshine", { kind: "asr", roles: ["asr"] }),
+    ),
     false,
   );
 });

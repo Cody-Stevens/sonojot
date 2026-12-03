@@ -110,8 +110,8 @@ the VM's 3.9 GiB `/tmp` tmpfs. The audio spool correctly refuses to write below
 its temporary-disk safety floor:
 
 ```bash
-mkdir -p /home/digory/src/sonojot-runtimes/test-tmp
-TMPDIR=/home/digory/src/sonojot-runtimes/test-tmp cargo test -j 6 --lib
+mkdir -p "$HOME/src/sonojot-runtimes/test-tmp"
+TMPDIR="$HOME/src/sonojot-runtimes/test-tmp" cargo test -j 6 --lib
 ```
 
 The full library suites passed: Windows 1,001 passed / 15 ignored; Linux 960

@@ -106,8 +106,7 @@
             readonly
             aria-label="Desktop diagnostics"
             value={diagnostics}
-            use:scrollEdges={{ frame: true }}
-          ></textarea>
+            use:scrollEdges={{ frame: true }}></textarea>
         </div>
       {/if}
       <div class="nested-fold">

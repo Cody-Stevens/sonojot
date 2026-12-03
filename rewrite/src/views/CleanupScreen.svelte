@@ -21,7 +21,11 @@
     onlineCleanupName,
   } from "../lib/cleanup-choice";
   import { smartLayoutUnavailableReason } from "../lib/smart-layout";
-  import { activePunctuation, PUNCTUATION_MODEL } from "../lib/punctuation";
+  import {
+    activePunctuation,
+    bringsOwnPunctuation,
+    PUNCTUATION_MODEL,
+  } from "../lib/punctuation";
   import { textCost, type AiModel } from "../lib/ai";
   import { SMART_CLEANUP_MODEL } from "../lib/smart-cleanup";
   import {
@@ -35,6 +39,8 @@
   let catalog = $state<AiModel[]>([]);
   let disposed = false;
   const settings = $derived(app.snapshot.settings);
+  // SonoJot's own speech models bring their punctuation; nothing to install.
+  const ownPunctuation = $derived(bringsOwnPunctuation(settings.asrModel));
   const models = $derived(library.data?.models ?? []);
   const choice = $derived(
     cleanupChoice(settings, app.snapshot.localProofreaderAvailable),
@@ -126,39 +132,40 @@
         </div>
       </div>
     </SettingRow>
-    {#if app.snapshot.capabilities.platform !== "linux"}
-      <SettingRow
-        label="Punctuation"
-        layout="action"
-        help={!settings.sonojotPunctuation
-          ? "Off · basic rules only"
+    <SettingRow
+      label="Formatting"
+      layout="action"
+      help={!settings.sonojotPunctuation
+        ? "Off · basic rules only"
+        : ownPunctuation
+          ? "Included with speech"
           : (punctuation?.name ?? "Basic rules until installed")}
-      >
-        {#snippet info()}
-          <p>
-            Adds punctuation, capitals and sentence breaks on this computer,
-            right after you stop. In Clean, SonoJot Cleanup v4 also removes
-            fillers, repeated words and restarts.
-          </p>
-          <p>
-            It does not fix misheard words or grammar; that is what a
-            proofreader does.
-          </p>
-        {/snippet}
-        {#if !punctuation && settings.sonojotPunctuation}<button
-            class="button small"
-            aria-label="Install punctuation model"
-            onclick={() => onmanage("punctuation")}>Install</button
-          >{/if}
-        <Toggle
-          label="Punctuation model"
-          checked={settings.sonojotPunctuation}
-          disabled={locked || settings.cleanupMode === "original"}
-          onchange={(sonojotPunctuation) =>
-            void app.saveSettings({ sonojotPunctuation })}
-        />
-      </SettingRow>
-    {/if}
+    >
+      {#snippet info()}
+        <p>
+          Adds punctuation, capitals and sentence breaks on this computer, right
+          after you stop. In Clean, it also writes numbers, dates and amounts
+          the way you would type them and removes fillers, repeated words and
+          restarts. SonoJot's own speech models include it.
+        </p>
+        <p>
+          It does not fix misheard words or grammar; that is what a proofreader
+          does.
+        </p>
+      {/snippet}
+      {#if !punctuation && !ownPunctuation && settings.sonojotPunctuation}<button
+          class="button small"
+          aria-label="Install formatting model"
+          onclick={() => onmanage("punctuation")}>Install</button
+        >{/if}
+      <Toggle
+        label="Formatting model"
+        checked={settings.sonojotPunctuation}
+        disabled={locked || settings.cleanupMode === "original"}
+        onchange={(sonojotPunctuation) =>
+          void app.saveSettings({ sonojotPunctuation })}
+      />
+    </SettingRow>
   </section>
 
   <div class="section-heading">
@@ -221,9 +228,7 @@
             : ""}</small
         ></span
       ><MemoryBar
-        bytes={choice.kind === "sonojot"
-          ? null
-          : (local?.ramMaxBytes ?? null)}
+        bytes={choice.kind === "sonojot" ? null : (local?.ramMaxBytes ?? null)}
         total={library.data?.hardware.totalRamBytes ?? null}
       /><span class="option-chevron" aria-hidden="true"
         ><Icon name="chevron-right" size={15} /></span
@@ -309,13 +314,11 @@
         />
       </SettingRow>
     {/if}
-    {#if app.snapshot.capabilities.platform !== "linux"}
-      <div class="sheet-fold">
-        <Disclosure title="Punctuation details">
-          <PunctuationDetails id={punctuation?.id ?? PUNCTUATION_MODEL} inline />
-        </Disclosure>
-      </div>
-    {/if}
+    <div class="sheet-fold">
+      <Disclosure title="Formatting details">
+        <PunctuationDetails id={punctuation?.id ?? PUNCTUATION_MODEL} inline />
+      </Disclosure>
+    </div>
   </Sheet>{/if}
 
 <style>

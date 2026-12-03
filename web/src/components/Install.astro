@@ -1,91 +1,178 @@
 ---
-import Section from "./Section.astro";
 import Icon from "./Icon.astro";
 import { site, platforms } from "../site.config.mjs";
 ---
 
-<Section
-  id="install"
-  title="Install."
-  lede="Download the SonoJot dictation app for Windows or macOS on Apple Silicon, or build the Linux alpha."
->
-  <div class="rack">
-    {
-      platforms.map((platform, index) => {
-        const released = platform.status === "released";
-        const source = platform.status === "source";
-        const href = released ? site.asset(platform.asset) : site.latestRelease;
+<section id="install" class="band install-band">
+  <div class="column">
+    <header class="install-head">
+      <h2 class="section-title text-grain" data-text-surface="emboss">Install.</h2>
+      <p class="lede" data-text-surface="flat">
+        Download SonoJot for Windows or macOS on Apple Silicon, build the Linux alpha from source, or run the web and micro pipelines.
+      </p>
+    </header>
 
-        return (
-          <article
-            class="stock stock--card card slab"
-            style={`--grain-x:${-140 * (index + 1)}px;--grain-y:${-95 * (index + 2)}px`}
-          >
-            <header class="slab-head">
-              <div class="slab-title">
-                <h3 data-text-surface="emboss">{platform.name}</h3>
-                <span class="ticket stage" data-text-surface="flat">{platform.stage}</span>
-              </div>
-              <p class="small quiet" data-text-surface="flat">{platform.detail}</p>
-              {platform.note && <p class="small note" data-text-surface="flat">{platform.note}</p>}
-            </header>
+    <div class="rack" data-install-rack>
+      {
+        platforms.map((platform, index) => {
+          const released = platform.status === "released";
+          const source = platform.status === "source";
+          const href = released ? site.asset(platform.asset) : site.latestRelease;
 
-            {released ? (
-              <a class="action action--ink slab-action" href={href} download aria-label={`Download SonoJot for ${platform.name}`}>
-                <Icon name="download" size={17} stroke={1.6} />
-                Download
-              </a>
-            ) : source ? (
-              <a class="action action--stock slab-action" href={site.repoUrl}>
-                <Icon name="terminal" size={17} stroke={1.6} />
-                Build from source
-              </a>
-            ) : (
-              <span class="action action--stock slab-action" aria-disabled="true">
-                Not published yet
-              </span>
-            )}
+          return (
+            <article
+              class="stock stock--card card slab"
+              data-platform={platform.id}
+              style={`--grain-x:${-140 * (index + 1)}px;--grain-y:${-95 * (index + 2)}px`}
+            >
+              <header class="slab-head">
+                <div class="slab-title">
+                  <h3 data-text-surface="emboss">{platform.name}</h3>
+                  <span class="ticket stage" data-text-surface="flat">{platform.stage}</span>
+                  <span class="os-match small" data-os-match hidden>Your computer</span>
+                </div>
+                <p class="small quiet" data-text-surface="flat">{platform.detail}</p>
+                {platform.note && <p class="small note" data-text-surface="flat">{platform.note}</p>}
+              </header>
 
-            {[platform.command].map((command) => (
+              {released ? (
+                <a class="action action--ink slab-action" href={href} download aria-label={`Download SonoJot for ${platform.name}`}>
+                  <Icon name="download" size={17} stroke={1.65} />
+                  Download for {platform.name}
+                </a>
+              ) : source ? (
+                <a class="action action--ink slab-action" href={site.repoUrl}>
+                  <Icon name="terminal" size={17} stroke={1.65} />
+                  Build from source
+                </a>
+              ) : (
+                <span class="action action--stock slab-action" aria-disabled="true">
+                  Not published yet
+                </span>
+              )}
+
               <div class="command">
-                <span class="ticket command-label" data-text-surface="flat">{command.label}</span>
-                <pre><code>{command.lines.join("\n")}</code></pre>
+                <span class="ticket command-label" data-text-surface="flat">{platform.command.label}</span>
+                <pre><code>{platform.command.lines.join("\n")}</code></pre>
                 <button
                   class="copy"
                   type="button"
-                  data-copy={command.lines.join("\n")}
-                  aria-label={`Copy the ${platform.name} ${command.label} command`}
+                  data-copy={platform.command.lines.join("\n")}
+                  aria-label={`Copy the ${platform.name} ${platform.command.label} command`}
                 >
                   <span class="copy-idle">
                     <Icon name="copy" size={15} stroke={1.6} />
                   </span>
                   <span class="copy-done">
-                    <Icon name="check" size={15} stroke={1.8} />
+                    <Icon name="check" size={15} stroke={1.85} />
                   </span>
                 </button>
               </div>
-            ))}
-          </article>
-        );
-      })
-    }
-  </div>
+            </article>
+          );
+        })
+      }
+    </div>
 
-  <div class="rack-foot" data-text-surface="flat">
-    <p class="small quiet">
-      Windows may show a SmartScreen prompt because the installer is not Authenticode-signed yet; choose More info → Run anyway.
-    </p>
-    <p class="small quiet disclaimer">
-      <span class="disclaimer-label">Disclaimer:</span>
-      I made SonoJot for myself and use it daily. It is free and open source under the Apache License 2.0: fork it, change it, keep it. It comes with no warranty. Reported problems
-      may or may not be addressed, and the app will change as I see fit, without
-      notice.
-    </p>
+    <div class="more-rack" id="install-more">
+      <article class="stock stock--card card more-card" style="--grain-x:-110px;--grain-y:-260px">
+        <div class="slab-title">
+          <h3 data-text-surface="emboss">Web pipeline</h3>
+          <span class="ticket stage" data-text-surface="flat">npm</span>
+        </div>
+        <p class="small quiet" data-text-surface="flat">
+          Run SonoJot Parakeet and Punctuation v4 directly in the browser on WebGPU or WebAssembly, with no server.
+        </p>
+        <div class="command">
+          <span class="ticket command-label" data-text-surface="flat">npm</span>
+          <pre><code>npm install @sonojot/transcribe</code></pre>
+          <button
+            class="copy"
+            type="button"
+            data-copy="npm install @sonojot/transcribe"
+            aria-label="Copy the @sonojot/transcribe npm install command"
+          >
+            <span class="copy-idle"><Icon name="copy" size={15} stroke={1.6} /></span>
+            <span class="copy-done"><Icon name="check" size={15} stroke={1.85} /></span>
+          </button>
+        </div>
+        <div class="more-links small">
+          <a class="out-link" href="https://www.npmjs.com/package/@sonojot/transcribe" rel="noreferrer noopener">
+            <span>@sonojot/transcribe</span>
+            <Icon name="external" size={13} stroke={1.6} />
+          </a>
+          <a class="out-link" href={site.repoUrl + "/tree/main/rewrite/web-pipeline#readme"} rel="noreferrer noopener">
+            <span>Package docs</span>
+            <Icon name="external" size={13} stroke={1.6} />
+          </a>
+        </div>
+      </article>
+
+      <article class="stock stock--card card more-card" style="--grain-x:-290px;--grain-y:-230px">
+        <div class="slab-title">
+          <h3 data-text-surface="emboss">Mobile</h3>
+          <span class="ticket stage" data-text-surface="flat">iOS &amp; Android</span>
+        </div>
+        <p class="small quiet" data-text-surface="flat">
+          Coming to iOS and Android — local dictation keyboard and meeting recorder built on the shared SonoJot core.
+        </p>
+        <div class="more-links small">
+          <a class="out-link" href={site.repoUrl} rel="noreferrer noopener">
+            <span>Follow mobile on GitHub</span>
+            <Icon name="external" size={13} stroke={1.6} />
+          </a>
+        </div>
+      </article>
+
+      <article class="stock stock--card card more-card" style="--grain-x:-430px;--grain-y:-290px">
+        <div class="slab-title">
+          <h3 data-text-surface="emboss">Micro pipeline</h3>
+          <span class="ticket stage" data-text-surface="flat">new · upcoming</span>
+        </div>
+        <p class="small quiet" data-text-surface="flat">
+          Optimized compact speech recognition and cleanup pipeline built for embedded devices and mobile apps.
+        </p>
+        <div class="more-links small">
+          <a class="out-link" href={site.repoUrl} rel="noreferrer noopener">
+            <span>Follow updates on GitHub</span>
+            <Icon name="external" size={13} stroke={1.6} />
+          </a>
+        </div>
+      </article>
+    </div>
+
+    <div class="rack-foot" data-text-surface="flat">
+      <p class="small quiet">
+        Windows may show a SmartScreen prompt because the installer is not Authenticode-signed yet; choose More info → Run anyway.
+      </p>
+      <p class="small quiet disclaimer">
+        <span class="disclaimer-label">Disclaimer:</span>
+        I made SonoJot for myself and use it daily. It is free and open source under the Apache License 2.0: fork it, change it, keep it. It comes with no warranty. Reported problems may or may not be addressed, and the app will change as I see fit, without notice.
+      </p>
+    </div>
   </div>
-</Section>
+</section>
 
 <script>
-  // Copying stamps the button for a moment, then the ink fades.
+  // Highlight the visitor's OS without hiding the other platforms
+  const ua = navigator.userAgent || "";
+  const detected = /Windows/i.test(ua)
+    ? "windows"
+    : /Mac/i.test(ua) && !/iPhone|iPad/i.test(ua)
+      ? "macos"
+      : /Linux/i.test(ua) && !/Android/i.test(ua)
+        ? "linux"
+        : null;
+
+  if (detected) {
+    const slab = document.querySelector<HTMLElement>(`[data-platform="${detected}"]`);
+    if (slab) {
+      slab.classList.add("is-recommended");
+      const badge = slab.querySelector<HTMLElement>("[data-os-match]");
+      if (badge) badge.hidden = false;
+    }
+  }
+
   document.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((button) => {
     button.addEventListener("click", async () => {
       const text = button.dataset.copy ?? "";
@@ -102,62 +189,75 @@ import { site, platforms } from "../site.config.mjs";
         field.remove();
       }
       button.classList.add("is-copied");
-      setTimeout(() => button.classList.remove("is-copied"), 1400);
+      setTimeout(() => button.classList.remove("is-copied"), 1500);
     });
   });
 </script>
 
 <style>
-  /* The last section hands off to the footer's own top spacing. */
   :global(#install.band) {
     padding-bottom: var(--space-2);
   }
 
+  .install-head {
+    display: grid;
+    gap: 0.85rem;
+    margin-bottom: clamp(1.5rem, 3vw, 2.2rem);
+    max-width: 54rem;
+  }
+
   .rack {
     display: grid;
-    gap: var(--space-3);
-    grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
-    align-items: start;
+    gap: 1.35rem;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: stretch;
   }
 
   .slab {
-    display: grid;
-    gap: var(--space-2);
-    padding: clamp(1.15rem, 2vw, 1.6rem);
-    transition:
-      transform 260ms var(--ease-settle),
-      box-shadow 260ms var(--ease-settle);
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding: clamp(1.15rem, 2vw, 1.55rem);
+    min-width: 0;
   }
 
-  .slab:hover {
-    transform: translateY(-2px);
+  .slab.is-recommended {
+    border: 1.5px solid var(--dye);
     box-shadow:
-      inset 1px 1.4px calc(1px + var(--surface-highlight-blur))
-        var(--surface-highlight-spread) var(--surface-highlight-color),
-      inset -1px -0.6px 0.7px #7b6a4826,
-      0 4px 0 var(--edge),
-      0 9px 8px -5px var(--contact),
-      5px 16px 22px -10px #3e321f59;
+      inset 1px 1.4px 1px var(--surface-highlight-color),
+      0 3px 0 var(--edge),
+      0 10px 18px -8px var(--contact);
   }
 
   .slab-title {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
-    gap: 0.6rem;
+    gap: 0.55rem;
   }
 
   .slab-head h3 {
-    font-size: 1.5rem;
+    font-size: 1.45rem;
   }
 
   .stage {
     color: var(--soft-ink);
-    letter-spacing: 0.05em;
+    letter-spacing: 0.04em;
     text-transform: lowercase;
   }
 
+  .os-match {
+    margin-left: auto;
+    padding: 0.12rem 0.52rem 0.16rem;
+    border-radius: 7px;
+    background: var(--ochre-fill);
+    color: var(--ochre-ink);
+    font-size: 0.74rem;
+    font-weight: 630;
+  }
+
   .slab-head p {
-    margin-top: 0.25rem;
+    margin-top: 0.3rem;
   }
 
   .note {
@@ -176,15 +276,13 @@ import { site, platforms } from "../site.config.mjs";
       "code code";
     gap: 0.15rem 0.4rem;
     align-items: center;
+    margin-top: auto;
     padding: 0.55rem 0.75rem 0.75rem;
+    min-width: 0;
+    overflow: hidden;
     background-color: var(--well);
     border-radius: 14px 12px 13px 15px;
-    box-shadow:
-      inset 0 1.5px 2px var(--contact),
-      inset 0 -1px var(--surface-highlight-blur)
-        var(--surface-highlight-spread) var(--surface-highlight-color),
-      0 1px var(--surface-highlight-blur) var(--surface-highlight-spread)
-        var(--surface-highlight-color);
+    box-shadow: var(--press);
   }
 
   .command-label {
@@ -194,7 +292,7 @@ import { site, platforms } from "../site.config.mjs";
     background: transparent;
     padding-inline: 0;
     color: var(--soft-ink);
-    letter-spacing: 0.05em;
+    letter-spacing: 0.04em;
     text-transform: lowercase;
   }
 
@@ -202,35 +300,46 @@ import { site, platforms } from "../site.config.mjs";
     grid-area: code;
     margin: 0;
     min-width: 0;
+    overflow-x: auto;
+    padding-bottom: 0.18rem;
   }
 
   .command code {
     font-family: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
     font-size: 0.74rem;
     line-height: 1.55;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
+    white-space: pre;
   }
 
   .copy {
     grid-area: copy;
     display: grid;
     place-items: center;
-    width: 1.9rem;
-    height: 1.9rem;
+    width: 1.95rem;
+    height: 1.95rem;
     padding: 0;
-    border: 0;
-    border-radius: 8px 7px 8px 7px;
+    border: 0.5px solid transparent;
+    border-radius: 8px;
     background: transparent;
     color: var(--soft-ink);
     transition:
       background-color var(--motion-control) var(--ease-settle),
+      box-shadow var(--motion-control) var(--ease-settle),
       color var(--motion-control) var(--ease-settle);
   }
 
   .copy:hover {
-    background-color: var(--card);
+    background-color: var(--sheet);
+    background-image: var(--paper-image);
+    background-size: var(--paper-tile);
+    background-blend-mode: multiply;
+    background-origin: border-box;
+    box-shadow: var(--raise-sm);
     color: var(--ink);
+  }
+
+  :global([data-theme="basalt"]) .copy:hover {
+    background-blend-mode: soft-light;
   }
 
   .copy > span {
@@ -256,27 +365,57 @@ import { site, platforms } from "../site.config.mjs";
     transform: none;
     transition:
       opacity 120ms var(--ease-settle),
-      transform 220ms var(--ease-settle);
+      transform 220ms var(--ease-spring);
+  }
+
+  .more-rack {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1.35rem;
+    margin-top: 1.35rem;
+    align-items: stretch;
+    scroll-margin-top: 5.5rem;
+  }
+
+  .more-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: clamp(1.05rem, 1.8vw, 1.35rem);
+    min-width: 0;
+  }
+
+  .more-card h3 {
+    font-size: 1.2rem;
+  }
+
+  .more-card .stage {
+    text-transform: none;
+  }
+
+  .more-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem 1.1rem;
+    margin-top: auto;
+    padding-top: 0.25rem;
   }
 
   .rack-foot {
     display: grid;
     gap: var(--space-2);
     margin-top: var(--space-3);
-    max-width: 70ch;
+    max-width: 72ch;
   }
 
   .disclaimer-label {
     display: block;
+    font-weight: 600;
   }
 
-  .rack-foot a {
-    text-decoration-thickness: 1px;
-    text-underline-offset: 3px;
-  }
-
-  @media (max-width: 58rem) {
-    .rack {
+  @media (max-width: 60rem) {
+    .rack,
+    .more-rack {
       grid-template-columns: minmax(0, 1fr);
     }
   }

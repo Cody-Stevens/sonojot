@@ -76,7 +76,8 @@ export function setupLabel(
   const labels = {
     checking: "Checking…",
     missing: kind === "mediaImport" ? "Not installed" : "Needs setup",
-    loading: kind === "mediaImport" ? "Installing media support…" : "Preparing…",
+    loading:
+      kind === "mediaImport" ? "Installing media support…" : "Preparing…",
     ready: kind === "shortcut" ? "Registered" : "Ready",
     failed: "Needs attention",
     unsupported: "Unavailable here",
@@ -90,11 +91,13 @@ export function setupHelp(
 ): string {
   if (!capability) return "Checking this computer.";
   const state = capability.state;
-  if (state === "checking") return "Checking installed files in the background.";
+  if (state === "checking")
+    return "Checking installed files in the background.";
   if (kind === "mediaImport") {
     if (state === "ready" || state === "installed")
       return "The converter is ready to use.";
-    if (state === "loading") return "Installing media support in the background.";
+    if (state === "loading")
+      return "Installing media support in the background.";
     if (state === "unsupported")
       return "Automatic install is unavailable on this system. Locate an existing FFmpeg to convert recordings.";
     if (state === "failed")

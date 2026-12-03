@@ -191,8 +191,12 @@ for (const theme of ["fog", "slate"]) {
         const metrics = await h1.evaluate((el) => {
           const rect = el.getBoundingClientRect();
           const cs = getComputedStyle(el);
-          const frame = document.querySelector(".page-frame").getBoundingClientRect();
-          const flow = document.querySelector(".page-flow").getBoundingClientRect();
+          const frame = document
+            .querySelector(".page-frame")
+            .getBoundingClientRect();
+          const flow = document
+            .querySelector(".page-flow")
+            .getBoundingClientRect();
           return {
             text: el.textContent?.trim(),
             left: Math.round(rect.left),
@@ -381,7 +385,9 @@ test("truthful rail highlight, two-step Back stack, and root-chip single-step Ba
   await expect(
     mainNavigation(page).locator('[data-nav="settings"]'),
   ).toHaveAttribute("aria-current", "page");
-  await page.getByRole("button", { name: "Back to Dictation settings" }).click();
+  await page
+    .getByRole("button", { name: "Back to Dictation settings" })
+    .click();
   await expect(
     page.getByRole("heading", { name: "Dictation settings", exact: true }),
   ).toBeVisible();
@@ -442,7 +448,10 @@ test("truthful rail highlight, two-step Back stack, and root-chip single-step Ba
 
   // Root chip from Dictation -> Speech: rail stays on Dictation, Back returns to Dictation in one step.
   await mainNavigation(page).locator('[data-nav="dictation"]').click();
-  await page.locator(".pipeline-band").getByRole("button", { name: "Speech" }).click();
+  await page
+    .locator(".pipeline-band")
+    .getByRole("button", { name: "Speech" })
+    .click();
   await expect(
     mainNavigation(page).locator('[data-nav="dictation"]'),
   ).toHaveAttribute("aria-current", "page");
@@ -483,7 +492,9 @@ test("Notebook day cards on Meetings, concentric row pockets, and preserved Lear
   await expect(
     page.getByRole("button", { name: "Back to Meetings" }),
   ).toBeFocused();
-  const activeTab = page.locator('.seg-control[role="tablist"] [aria-selected="true"]');
+  const activeTab = page.locator(
+    '.seg-control[role="tablist"] [aria-selected="true"]',
+  );
   await activeTab.focus();
   await page.keyboard.press("ArrowRight");
   await expect(
@@ -525,7 +536,9 @@ test("Notebook day cards on Meetings, concentric row pockets, and preserved Lear
     .click();
   const reviewPocket = page.locator(".review-paper .row-pocket").first();
   await expect(reviewPocket).toBeVisible();
-  await reviewPocket.getByRole("button", { name: "Cancel", exact: true }).click();
+  await reviewPocket
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
 });
 
 test("SettingRow 200px grid, full-width 860px choice cards, InfoTip binding, Sync now width, and Help layout", async ({
@@ -606,9 +619,7 @@ test("SettingRow 200px grid, full-width 860px choice cards, InfoTip binding, Syn
     const control = row.querySelector(".row-control");
     const lBox = label.getBoundingClientRect();
     const cBox = control.getBoundingClientRect();
-    return Math.abs(
-      lBox.top + lBox.height / 2 - (cBox.top + cBox.height / 2),
-    );
+    return Math.abs(lBox.top + lBox.height / 2 - (cBox.top + cBox.height / 2));
   });
   expect(cliAlignment).toBeLessThanOrEqual(6);
 
@@ -700,17 +711,27 @@ test("review regressions: Words alignment, Cleanup Level/Proofreader alignment, 
   await mainNavigation(page).locator('[data-nav="words"]').click();
   const writtenLefts = await page
     .locator(".word-row .word-written")
-    .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)));
+    .evaluateAll((els) =>
+      els.map((el) => Math.round(el.getBoundingClientRect().left)),
+    );
   expect(writtenLefts.length).toBeGreaterThanOrEqual(2);
-  expect(Math.max(...writtenLefts) - Math.min(...writtenLefts)).toBeLessThanOrEqual(1);
+  expect(
+    Math.max(...writtenLefts) - Math.min(...writtenLefts),
+  ).toBeLessThanOrEqual(1);
 
   // 2. Cleanup: Level segmented control fits content (< 340px), Proofreader memory bars align.
   await page.evaluate(() =>
     window.__testNavigatePage({ tab: "dictation", stage: "cleanup" }),
   );
   const cleanupChecks = await page.evaluate(() => {
-    const seg = document.querySelector('.seg-control[aria-label="Cleanup level"]');
-    const bars = [...document.querySelectorAll('.option-card .memory-bar, .option-card [class*="memory"]')];
+    const seg = document.querySelector(
+      '.seg-control[aria-label="Cleanup level"]',
+    );
+    const bars = [
+      ...document.querySelectorAll(
+        '.option-card .memory-bar, .option-card [class*="memory"]',
+      ),
+    ];
     const barRights = bars
       .filter((el) => el.getBoundingClientRect().width > 20)
       .map((el) => Math.round(el.getBoundingClientRect().right));
@@ -722,7 +743,8 @@ test("review regressions: Words alignment, Cleanup Level/Proofreader alignment, 
   expect(cleanupChecks.segWidth).toBeLessThan(340);
   if (cleanupChecks.barRights.length >= 2) {
     expect(
-      Math.max(...cleanupChecks.barRights) - Math.min(...cleanupChecks.barRights),
+      Math.max(...cleanupChecks.barRights) -
+        Math.min(...cleanupChecks.barRights),
     ).toBeLessThanOrEqual(2);
   }
 
@@ -737,7 +759,9 @@ test("review regressions: Words alignment, Cleanup Level/Proofreader alignment, 
   const selectedOpt = listbox.locator('[role="option"][aria-selected="true"]');
   await expect(selectedOpt).toBeFocused();
   const pickerVis = await page.evaluate(() => {
-    const box = document.querySelector('[role="listbox"][aria-label="Microphone"]');
+    const box = document.querySelector(
+      '[role="listbox"][aria-label="Microphone"]',
+    );
     const opt = box.querySelector('[aria-selected="true"]');
     const br = box.getBoundingClientRect();
     const or = opt.getBoundingClientRect();
@@ -769,7 +793,9 @@ test("review regressions: Words alignment, Cleanup Level/Proofreader alignment, 
   await page.locator('[data-meeting-id="meeting-18"]').click();
   await expect(page.locator(".meeting-heading")).toBeVisible();
   // Rename mode keeps an h1 and Escape returns focus to Rename meeting button.
-  await page.getByRole("button", { name: "Rename meeting", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Rename meeting", exact: true })
+    .click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
   await page.keyboard.press("Escape");
   await expect(
@@ -777,9 +803,7 @@ test("review regressions: Words alignment, Cleanup Level/Proofreader alignment, 
   ).toBeFocused();
   await page.getByRole("button", { name: "Back to Meetings" }).click();
   await expect
-    .poll(() =>
-      page.locator(".page-content").evaluate((el) => el.scrollTop),
-    )
+    .poll(() => page.locator(".page-content").evaluate((el) => el.scrollTop))
     .toBeGreaterThan(200);
   await expect(page.locator('[data-meeting-id="meeting-18"]')).toBeFocused();
 
@@ -867,7 +891,9 @@ test("review regressions: Words alignment, Cleanup Level/Proofreader alignment, 
   await mainNavigation(page).locator('[data-nav="words"]').click();
   const movedDelta = await page.evaluate(() => {
     const thumb = document.querySelector(".rail-thumb").getBoundingClientRect();
-    const active = document.querySelector('[data-nav="words"]').getBoundingClientRect();
+    const active = document
+      .querySelector('[data-nav="words"]')
+      .getBoundingClientRect();
     return Math.abs(thumb.top - active.top);
   });
   expect(movedDelta).toBeLessThanOrEqual(1);

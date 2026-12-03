@@ -79,11 +79,7 @@ function english(fixture, { dictation, other, firstRun, extras = [] }) {
     settings: firstRun
       ? { ...fixture.settings, setupProfile: null }
       : { ...fixture.settings, setupProfile: "balanced", asrModel: ft2 },
-    libraryModels: [
-      ...fixture.libraryModels,
-      ...extras,
-      sonojot(!firstRun),
-    ],
+    libraryModels: [...fixture.libraryModels, ...extras, sonojot(!firstRun)],
     hardwareProfile: {
       ...fixture.hardwareProfile,
       recommendations: { ...recommendations, balanced },

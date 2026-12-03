@@ -164,7 +164,7 @@ mod algorithm {
                 if entry.compression() != zip::CompressionMethod::Stored || entry.size() > 8192 {
                     return Err("Unexpected diarization constants ZIP entry.".into());
                 }
-                let name = entry.name().to_owned();
+                let name = entry.name().map_err(|e| e.to_string())?.into_owned();
                 let mut bytes = Vec::new();
                 entry.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
                 if entries.insert(name, bytes).is_some() {

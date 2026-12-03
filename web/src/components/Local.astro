@@ -1,40 +1,314 @@
 ---
-import Section from "./Section.astro";
-import Facts from "./Facts.astro";
-import Shot from "./Shot.astro";
+import Icon from "./Icon.astro";
 
-const facts = [
-  "Recognition and cleanup run offline.",
-  "No account. Nothing is uploaded unless you send a report.",
-  "An outside model is used only if you connect one yourself.",
+const guarantees = [
+  {
+    title: "Runs offline",
+    body: "Speech recognition and Punctuation v4 run on your CPU or GPU with no network connection.",
+  },
+  {
+    title: "No account required",
+    body: "Install and dictate. No sign-up wall, no subscription, no tracking.",
+  },
+  {
+    title: "Raw text stays intact",
+    body: "Every dictation keeps the original recognition beside the cleaned version so nothing is lost.",
+  },
+  {
+    title: "Open source",
+    body: "Published under the Apache License 2.0. Inspect the code, fork it, or build it yourself.",
+  },
 ];
 ---
 
-<Section
-  id="local"
-  title="Local and private."
-  lede="Everything is processed on your own computer."
->
-  <div class="local-grid">
-    <Facts items={facts} />
+<section id="local" class="band local-band">
+  <div class="column">
+    <div class="dyed colophon-sheet" data-offline-demo data-mode="offline">
+      <div class="colophon-top">
+        <div class="colophon-intro">
+          <h2 class="section-title" data-text-surface="flat">
+            Local by construction.
+          </h2>
+          <p class="colophon-lede" data-text-surface="flat">
+            Switch off Wi-Fi and SonoJot keeps dictating, punctuating, and transcribing meetings. Nothing leaves your computer unless you ask it to.
+          </p>
+        </div>
 
-    <Shot
-      name="dictation-demo"
-      alt="The Dictation page showing the text cleanup choice and the local cleanup model."
-    />
+        <div class="cable-switch">
+          <button
+            type="button"
+            class="cable-btn is-active"
+            aria-pressed="true"
+            data-net-mode="offline"
+          >
+            <Icon name="wifi-off" size={16} stroke={1.7} />
+            <span>Offline (default)</span>
+          </button>
+          <button
+            type="button"
+            class="cable-btn"
+            aria-pressed="false"
+            data-net-mode="external"
+          >
+            <Icon name="shield" size={16} stroke={1.7} />
+            <span>Optional outside model</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="pipeline-bar" aria-live="polite">
+        <div class="pipe-node">
+          <span class="pipe-name">Microphone</span>
+          <span class="pipe-sub">16 kHz local buffer</span>
+        </div>
+        <span class="pipe-link" aria-hidden="true"></span>
+        <div class="pipe-node">
+          <span class="pipe-name">SonoJot Parakeet</span>
+          <span class="pipe-sub">On your disk</span>
+        </div>
+        <span class="pipe-link" aria-hidden="true"></span>
+        <div class="pipe-node">
+          <span class="pipe-name" data-pipe-clean>Punctuation v4</span>
+          <span class="pipe-sub" data-pipe-clean-sub>Local CPU, 181 MB</span>
+        </div>
+        <span class="pipe-link" aria-hidden="true"></span>
+        <div class="pipe-node">
+          <span class="pipe-name">Your cursor</span>
+          <span class="pipe-sub">Pasted, raw saved</span>
+        </div>
+
+        <div class="bytes-stamp num" data-bytes-stamp>
+          0 bytes uploaded
+        </div>
+      </div>
+
+      <div class="guarantees">
+        {
+          guarantees.map((g) => (
+            <div class="guarantee">
+              <h3>{g.title}</h3>
+              <p class="small" data-text-surface="flat">{g.body}</p>
+            </div>
+          ))
+        }
+      </div>
+    </div>
   </div>
-</Section>
+</section>
+
+<script>
+  const wrap = document.querySelector<HTMLElement>("[data-offline-demo]");
+  if (wrap) {
+    const btns = Array.from(wrap.querySelectorAll<HTMLButtonElement>("[data-net-mode]"));
+    const cleanName = wrap.querySelector<HTMLElement>("[data-pipe-clean]")!;
+    const cleanSub = wrap.querySelector<HTMLElement>("[data-pipe-clean-sub]")!;
+    const stamp = wrap.querySelector<HTMLElement>("[data-bytes-stamp]")!;
+
+    btns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mode = btn.dataset.netMode ?? "offline";
+        wrap.dataset.mode = mode;
+        btns.forEach((b) => {
+          const active = b === btn;
+          b.classList.toggle("is-active", active);
+          b.setAttribute("aria-pressed", String(active));
+        });
+        if (mode === "offline") {
+          cleanName.textContent = "Punctuation v4";
+          cleanSub.textContent = "Local CPU, 181 MB";
+          stamp.textContent = "0 bytes uploaded";
+        } else {
+          cleanName.textContent = "Your chosen API";
+          cleanSub.textContent = "Only if you connect one";
+          stamp.textContent = "Opt-in only";
+        }
+      });
+    });
+  }
+</script>
 
 <style>
-  .local-grid {
+  .colophon-sheet {
+    border-radius: 28px 26px 27px 29px;
+    padding: clamp(1.6rem, 3.6vw, 3rem);
     display: grid;
-    gap: clamp(1.5rem, 3vw, 2.5rem);
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr);
-    align-items: center;
+    gap: clamp(1.5rem, 3vw, 2.3rem);
+    color: var(--dye-ink);
   }
 
-  @media (max-width: 54rem) {
-    .local-grid {
+  .colophon-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1.2rem 2rem;
+  }
+
+  .colophon-intro {
+    display: grid;
+    gap: 0.75rem;
+    max-width: 44rem;
+  }
+
+  .colophon-intro h2 {
+    color: var(--dye-ink);
+  }
+
+  .colophon-lede {
+    font-size: clamp(1.02rem, 0.45vw + 0.92rem, 1.22rem);
+    line-height: 1.46;
+    opacity: 0.9;
+  }
+
+  .cable-switch {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    padding: 0.28rem;
+    border-radius: 13px;
+    background: color-mix(in srgb, var(--dye-deep) 68%, transparent);
+    box-shadow: inset 0 1.5px 3px color-mix(in srgb, var(--dye-deep) 78%, transparent);
+  }
+
+  :global([data-theme="basalt"]) .cable-switch {
+    background: color-mix(in srgb, var(--dye-ink) 9%, transparent);
+    box-shadow: inset 0 1.5px 3px color-mix(in srgb, var(--dye-ink) 14%, transparent);
+  }
+
+  .cable-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.45rem 0.85rem;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--dye-ink);
+    font-size: 0.84rem;
+    font-weight: 560;
+    transition:
+      background-color var(--motion-control) var(--ease-settle),
+      box-shadow var(--motion-control) var(--ease-settle);
+  }
+
+  .cable-btn.is-active {
+    background: color-mix(in srgb, var(--dye-ink) 18%, transparent);
+    font-weight: 640;
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--dye-ink) 28%, transparent);
+  }
+
+  /* ---- Local pipeline diagram ------------------------------------------- */
+  .pipeline-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 1.6rem minmax(0, 1fr) 1.6rem minmax(0, 1fr) 1.6rem minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 1rem 1.15rem;
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--dye-deep) 56%, transparent);
+    border: 1px solid color-mix(in srgb, var(--dye-ink) 18%, transparent);
+  }
+
+  :global([data-theme="basalt"]) .pipeline-bar {
+    background: color-mix(in srgb, var(--dye-ink) 8%, transparent);
+    border-color: color-mix(in srgb, var(--dye-ink) 18%, transparent);
+  }
+
+  .pipe-node {
+    display: grid;
+    gap: 0.12rem;
+    padding: 0.55rem 0.7rem;
+    border-radius: 11px;
+    background: color-mix(in srgb, var(--dye-ink) 9%, transparent);
+  }
+
+  :global([data-theme="basalt"]) .pipe-node {
+    background: color-mix(in srgb, var(--dye) 72%, var(--dye-ink) 5%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 245, 0.25);
+  }
+
+  .pipe-name {
+    font-size: 0.9rem;
+    font-weight: 640;
+    color: var(--dye-ink);
+  }
+
+  .pipe-sub {
+    font-size: 0.76rem;
+    color: color-mix(in srgb, var(--dye-ink) 88%, var(--dye));
+  }
+
+  :global([data-theme="basalt"]) .pipe-sub {
+    color: var(--dye-ink);
+  }
+
+  .pipe-link {
+    display: block;
+    height: 1.5px;
+    background: color-mix(in srgb, var(--dye-ink) 45%, transparent);
+  }
+
+  .bytes-stamp {
+    margin-left: 0.5rem;
+    padding: 0.45rem 0.8rem;
+    border-radius: 10px;
+    border: 1.5px solid color-mix(in srgb, var(--dye-ink) 45%, transparent);
+    font-size: 0.84rem;
+    font-weight: 660;
+    white-space: nowrap;
+  }
+
+  [data-mode="external"] .bytes-stamp {
+    border-color: var(--ochre);
+  }
+
+  /* ---- Four guarantees -------------------------------------------------- */
+  .guarantees {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1.25rem;
+    padding-top: 1.2rem;
+    border-top: 1px solid color-mix(in srgb, var(--dye-ink) 18%, transparent);
+  }
+
+  .guarantee {
+    display: grid;
+    gap: 0.4rem;
+    align-content: start;
+  }
+
+  .guarantee h3 {
+    font-size: 1.06rem;
+    font-weight: 640;
+    color: var(--dye-ink);
+  }
+
+  .guarantee p {
+    opacity: 0.86;
+  }
+
+  @media (max-width: 64rem) {
+    .pipeline-bar {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.55rem;
+    }
+
+    .pipe-link {
+      display: none;
+    }
+
+    .bytes-stamp {
+      margin-left: 0;
+      justify-self: start;
+    }
+
+    .guarantees {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 34rem) {
+    .guarantees {
       grid-template-columns: minmax(0, 1fr);
     }
   }

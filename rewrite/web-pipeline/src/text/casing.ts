@@ -99,7 +99,7 @@ export function modelCase(word: string, p: readonly number[], positional: boolea
   const lower = word.toLowerCase();
   const form = mixedCase(lower.replaceAll("’", "'"));
   if (form !== undefined) return form !== word && form.toLowerCase() === lower ? form : undefined;
-  if (!run && caseClass(word) === 1 && [...word].length > 1 && functionWord(lower)) return lower;
+  if ((!run || (positional && p[0]! >= t.lower_positional)) && caseClass(word) === 1 && [...word].length > 1 && functionWord(lower)) return lower;
   const letters = [...word].filter(isLetter).length;
   const acronym = letters >= 2 && letters <= 6 && p[2]! >= t.upper;
   switch (caseClass(word)) {

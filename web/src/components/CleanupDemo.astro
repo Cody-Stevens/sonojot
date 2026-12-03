@@ -1,298 +1,707 @@
 ---
-import Section from "./Section.astro";
+import Icon from "./Icon.astro";
 
-// One spoken sentence in its three forms: as heard, formatted, cleaned. `null`
-// means the word is not in that version at all. The forms match what the
-// application actually does; Format only keeps every recognised word, including
-// the ones it got wrong. A fourth flag marks a genuine correction, so the quiet
-// rule under a word never appears for mere capitalisation.
-const tokens: Array<[string, string | null, string | null, boolean?]> = [
-  ["so", "So,", "So"],
-  ["um", "um,", null],
-  ["i", "I", "I"],
-  ["think", "think", "think"],
-  ["we", "we", "we"],
-  ["should", "should", "should"],
-  ["ship", "ship", "ship"],
-  ["the", "the", "the"],
-  ["beta", "beta", "beta"],
-  ["on", "on", "on"],
-  ["friday", "Friday.", "Friday."],
-  ["uh", "Uh,", null],
-  ["let's", "let's", "Let's"],
-  ["keep", "keep", "keep"],
-  ["teh", "teh", "the", true],
-  ["old", "old", "old"],
-  ["installer", "installer", "installer"],
-  ["around", "around", "around"],
-  ["until", "until", "until"],
-  ["we're", "we're", "we're"],
-  ["sure", "sure.", "sure."],
+interface Token {
+  heard: string;
+  format: string | null;
+  clean: string | null;
+  kind?: "filler" | "written" | "case" | "punct";
+}
+
+interface Clip {
+  id: string;
+  label: string;
+  rawText: string;
+  tokens: Token[];
+}
+
+const clips: Clip[] = [
+  {
+    id: "numbers",
+    label: "Money & schedule",
+    rawText:
+      "so um let's budget twelve hundred dollars on march fifth uh and meet priya at two thirty p m to review the oauth flow",
+    tokens: [
+      { heard: "so", format: "So,", clean: "So", kind: "punct" },
+      { heard: "um", format: "um,", clean: null, kind: "filler" },
+      { heard: "let's", format: "let's", clean: "let’s" },
+      { heard: "budget", format: "budget", clean: "budget" },
+      { heard: "twelve hundred dollars", format: "twelve hundred dollars", clean: "$1,200", kind: "written" },
+      { heard: "on", format: "on", clean: "on" },
+      { heard: "march fifth", format: "March fifth,", clean: "March 5", kind: "written" },
+      { heard: "uh", format: "uh,", clean: null, kind: "filler" },
+      { heard: "and", format: "and", clean: "and" },
+      { heard: "meet", format: "meet", clean: "meet" },
+      { heard: "priya", format: "Priya", clean: "Priya", kind: "case" },
+      { heard: "at", format: "at", clean: "at" },
+      { heard: "two thirty p m", format: "two thirty p.m.", clean: "2:30 p.m.", kind: "written" },
+      { heard: "to", format: "to", clean: "to" },
+      { heard: "review", format: "review", clean: "review" },
+      { heard: "the", format: "the", clean: "the" },
+      { heard: "oauth", format: "OAuth", clean: "OAuth", kind: "case" },
+      { heard: "flow", format: "flow.", clean: "flow.", kind: "punct" },
+    ],
+  },
+  {
+    id: "fillers",
+    label: "Fillers",
+    rawText:
+      "i think we should um ship the beta on friday you know uh keep the old installer around until we're sure it loads cleanly",
+    tokens: [
+      { heard: "i", format: "I", clean: "I", kind: "case" },
+      { heard: "think", format: "think", clean: "think" },
+      { heard: "we", format: "we", clean: "we" },
+      { heard: "should", format: "should", clean: "should" },
+      { heard: "um", format: "um,", clean: null, kind: "filler" },
+      { heard: "ship", format: "ship", clean: "ship" },
+      { heard: "the", format: "the", clean: "the" },
+      { heard: "beta", format: "beta", clean: "beta" },
+      { heard: "on", format: "on", clean: "on" },
+      { heard: "friday", format: "Friday,", clean: "Friday.", kind: "punct" },
+      { heard: "you know", format: "you know,", clean: null, kind: "filler" },
+      { heard: "uh", format: "uh,", clean: null, kind: "filler" },
+      { heard: "keep", format: "keep", clean: "Keep", kind: "case" },
+      { heard: "the", format: "the", clean: "the" },
+      { heard: "old", format: "old", clean: "old" },
+      { heard: "installer", format: "installer", clean: "installer" },
+      { heard: "around", format: "around", clean: "around" },
+      { heard: "until", format: "until", clean: "until" },
+      { heard: "we're", format: "we're", clean: "we’re" },
+      { heard: "sure", format: "sure", clean: "sure" },
+      { heard: "it", format: "it", clean: "it" },
+      { heard: "loads", format: "loads", clean: "loads" },
+      { heard: "cleanly", format: "cleanly.", clean: "cleanly.", kind: "punct" },
+    ],
+  },
+  {
+    id: "names",
+    label: "Names & acronyms",
+    rawText:
+      "send the rtf export to sam by friday uh and test sonojot parakeet on hyprland and mac os",
+    tokens: [
+      { heard: "send", format: "Send", clean: "Send", kind: "case" },
+      { heard: "the", format: "the", clean: "the" },
+      { heard: "rtf", format: "RTF", clean: "RTF", kind: "case" },
+      { heard: "export", format: "export", clean: "export" },
+      { heard: "to", format: "to", clean: "to" },
+      { heard: "sam", format: "Sam", clean: "Sam", kind: "case" },
+      { heard: "by", format: "by", clean: "by" },
+      { heard: "friday", format: "Friday,", clean: "Friday,", kind: "case" },
+      { heard: "uh", format: "uh,", clean: null, kind: "filler" },
+      { heard: "and", format: "and", clean: "and" },
+      { heard: "test", format: "test", clean: "test" },
+      { heard: "sonojot", format: "SonoJot", clean: "SonoJot", kind: "case" },
+      { heard: "parakeet", format: "Parakeet", clean: "Parakeet", kind: "case" },
+      { heard: "on", format: "on", clean: "on" },
+      { heard: "hyprland", format: "Hyprland", clean: "Hyprland", kind: "case" },
+      { heard: "and", format: "and", clean: "and" },
+      { heard: "mac os", format: "macOS.", clean: "macOS.", kind: "case" },
+    ],
+  },
 ];
 
 const modes = [
   {
     id: "heard",
     name: "As heard",
-    caption: "Keep the raw original",
-    detail: "Exactly what the recogniser returned. Nothing is added or removed.",
+    caption: "Raw recognizer words",
+    detail: "Exactly what the speech model heard. Nothing added, capitalized, or removed.",
   },
   {
     id: "format",
     name: "Format only",
     caption: "Keep every word",
-    detail: "Adjust capitalisation and punctuation. Preserve every recognised word.",
+    detail: "Places punctuation and casing with Punctuation v4 while keeping every spoken word.",
   },
   {
     id: "clean",
     name: "Clean",
-    caption: "Correct and format",
-    detail:
-      "Remove ‘um’ and ‘uh’, correct supported spellings and vocabulary, and format without rewriting.",
+    caption: "Trim fillers & write figures",
+    detail: "Drops ‘um’, ‘uh’, and ‘you know’, writes spoken amounts and times as figures, and preserves your voice.",
   },
 ];
 ---
 
-<Section
-  id="dictation"
-  title="How dictation works"
-  lede="You control how much cleanup is applied to your voice typing."
->
-  <div class="stock stock--card card demo" data-cleanup data-mode="clean" style="--grain-x:-140px;--grain-y:-80px">
-    <div class="impression segmented" role="tablist" aria-label="Text cleanup">
-      {
-        modes.map((mode) => (
-          <button
-            class="segment"
-            type="button"
-            role="tab"
-            id={`seg-${mode.id}`}
-            aria-controls="cleanup-output"
-            aria-selected={mode.id === "clean" ? "true" : "false"}
-            data-mode-button={mode.id}
-          >
-            <strong>{mode.name}</strong>
-            <span data-text-surface="flat">{mode.caption}</span>
-          </button>
-        ))
-      }
-    </div>
-
-    <p class="mode-detail" data-text-surface="flat" data-detail>{modes[2].detail}</p>
-
-    <div class="impression output" id="cleanup-output" role="tabpanel" aria-live="polite">
-      <p class="transcript" data-transcript>
-        {
-          tokens.map(([heard, format, clean, mended], i) => (
-            <span
-              class:list={["tok", clean === null && "is-dropped"]}
-              data-heard={heard}
-              data-format={format ?? ""}
-              data-clean={clean ?? ""}
-              data-mended={mended ? "" : undefined}
-              data-index={i}
-            ><span class="tok-text">{clean ?? ""}</span></span>
-          ))
-        }
+<section id="dictation" class="band cleanup-band">
+  <div class="column">
+    <header class="band-head">
+      <h2 class="section-title text-grain" data-text-surface="emboss">
+        Your words, cleaned without rewriting.
+      </h2>
+      <p class="lede" data-text-surface="flat">
+        SonoJot fixes sentence breaks, capitalizes names and acronyms, drops fillers, and writes numbers as figures. It never adds a word you didn’t say.
       </p>
+    </header>
+
+    <div class="cleanup-layout">
+      <div class="stock stock--card card press-board" data-cleanup-board data-mode="clean" style="--grain-x:-140px;--grain-y:-90px">
+        <div class="press-top">
+          <div class="clip-pills" role="tablist" aria-label="Example dictation">
+            {
+              clips.map((c, idx) => (
+                <button
+                  type="button"
+                  role="tab"
+                  class="clip-pill"
+                  aria-selected={idx === 0 ? "true" : "false"}
+                  data-clip-btn={c.id}
+                >
+                  {c.label}
+                </button>
+              ))
+            }
+          </div>
+
+          <label class="marks-toggle">
+            <input type="checkbox" checked data-marks-toggle />
+            <span class="switch-slot" aria-hidden="true"><span class="switch-tab"></span></span>
+            <span class="small" data-text-surface="flat">Show edit marks</span>
+          </label>
+        </div>
+
+        <div class="impression mode-rail" role="tablist" aria-label="Cleanup level">
+          <span class="mode-thumb" data-mode-thumb aria-hidden="true"></span>
+          {
+            modes.map((m) => (
+              <button
+                type="button"
+                role="tab"
+                class="mode-btn"
+                aria-selected={m.id === "clean" ? "true" : "false"}
+                data-mode-btn={m.id}
+              >
+                <strong>{m.name}</strong>
+                <span data-text-surface="flat">{m.caption}</span>
+              </button>
+            ))
+          }
+        </div>
+
+        <p class="mode-explain small quiet" data-mode-explain data-text-surface="flat">{modes[2].detail}</p>
+
+        <div class="impression proof-well" role="tabpanel" aria-live="polite">
+          <p class="proof-text" data-proof-text></p>
+          <div class="proof-legend small quiet" data-proof-legend data-text-surface="flat">
+            <span><i class="swatch swatch--written"></i>Written form</span>
+            <span><i class="swatch swatch--case"></i>Capitalized</span>
+            <span><i class="swatch swatch--filler"></i>Removed filler</span>
+          </div>
+        </div>
+
+        <details class="raw-peek">
+          <summary>Peek raw recognition kept underneath</summary>
+          <p class="raw-copy small" data-raw-copy data-text-surface="flat">{clips[0].rawText}</p>
+        </details>
+      </div>
+
+      <aside class="stock card v4-card" style="--grain-x:-360px;--grain-y:-140px">
+        <div class="v4-top">
+          <h3 data-text-surface="emboss">SonoJot Punctuation v4</h3>
+          <p class="small quiet" data-text-surface="flat">
+            A compact local model trained for spoken dictation, built to stop recognizers from dropping periods on every pause.
+          </p>
+        </div>
+
+        <dl class="v4-metrics num">
+          <div>
+            <dt class="small quiet" data-text-surface="flat">Download size</dt>
+            <dd>181 MB <span class="small quiet">(147 MB model, 34 MB tokenizer)</span></dd>
+          </div>
+          <div>
+            <dt class="small quiet" data-text-surface="flat">Hardware</dt>
+            <dd>CPU only <span class="small quiet">(no GPU needed)</span></dd>
+          </div>
+          <div>
+            <dt class="small quiet" data-text-surface="flat">Adds in v4</dt>
+            <dd class="dd-prose">Casing for names, places, and acronyms, plus filler deletion</dd>
+          </div>
+          <div>
+            <dt class="small quiet" data-text-surface="flat">Mid-sentence breaks</dt>
+            <dd>16.7 → 0.8 <span class="small quiet">per 1k words (model vs. rules)</span></dd>
+          </div>
+        </dl>
+
+        <div class="v4-foot">
+          <p class="small quiet" data-text-surface="flat">
+            Works the same with every speech model. Open weights under CC BY-SA 4.0.
+          </p>
+
+          <a class="out-link small" href="https://huggingface.co/SonoJot/sonojot-punct-v4" rel="noreferrer noopener">
+            <span>SonoJot Punctuation v4 on Hugging Face</span>
+            <Icon name="external" size={13} stroke={1.6} />
+          </a>
+        </div>
+      </aside>
     </div>
-
-    <p class="small quiet footnote" data-text-surface="flat">
-      Whichever you pick, the raw recognition is saved unchanged alongside it.
-    </p>
   </div>
-</Section>
+</section>
 
-<script>
-  const root = document.querySelector<HTMLElement>("[data-cleanup]");
-  if (root) {
-    const detail = root.querySelector<HTMLElement>("[data-detail]")!;
-    const tokens = Array.from(root.querySelectorAll<HTMLElement>(".tok"));
-    const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-mode-button]"));
-    const details: Record<string, string> = {
-      heard: "Exactly what the recogniser returned. Nothing is added or removed.",
-      format: "Adjust capitalisation and punctuation. Preserve every recognised word.",
-      clean:
-        "Remove ‘um’ and ‘uh’, correct supported spellings and vocabulary, and format without rewriting.",
-    };
+<script is:inline define:vars={{ clips, modes }}>
+  (function () {
+    const board = document.querySelector("[data-cleanup-board]");
+    if (!board) return;
 
-    let first = true;
+    const proofEl = board.querySelector("[data-proof-text]");
+    const explainEl = board.querySelector("[data-mode-explain]");
+    const rawEl = board.querySelector("[data-raw-copy]");
+    const thumb = board.querySelector("[data-mode-thumb]");
+    const marksToggle = board.querySelector("[data-marks-toggle]");
+    const legendEl = board.querySelector("[data-proof-legend]");
+    const modeBtns = Array.from(board.querySelectorAll("[data-mode-btn]"));
+    const clipBtns = Array.from(board.querySelectorAll("[data-clip-btn]"));
 
-    function apply(mode: "heard" | "format" | "clean") {
-      root!.dataset.mode = mode;
-      detail.textContent = details[mode];
+    let activeClip = clips[0];
+    let activeMode = "clean";
+    let showMarks = true;
 
-      buttons.forEach((button) => {
-        const selected = button.dataset.modeButton === mode;
-        button.setAttribute("aria-selected", selected ? "true" : "false");
-      });
+    function moveThumb() {
+      const idx = modes.findIndex((m) => m.id === activeMode);
+      if (thumb && idx >= 0) {
+        thumb.style.setProperty("--idx", String(idx));
+      }
+    }
 
-      tokens.forEach((token) => {
-        const next = token.dataset[mode] ?? "";
-        const text = token.querySelector<HTMLElement>(".tok-text")!;
-        const previous = text.textContent ?? "";
+    function render(animate) {
+      board.dataset.mode = activeMode;
+      board.classList.toggle("marks-off", !showMarks);
+      if (legendEl) legendEl.style.opacity = showMarks && activeMode !== "heard" ? "1" : "0.4";
 
-        token.classList.remove("is-swapping", "is-mended");
-        token.classList.toggle("is-dropped", next === "");
+      const m = modes.find((x) => x.id === activeMode);
+      if (m) explainEl.textContent = m.detail;
+      rawEl.textContent = activeClip.rawText;
 
-        if (next === "") return;
+      modeBtns.forEach((b) =>
+        b.setAttribute("aria-selected", b.dataset.modeBtn === activeMode ? "true" : "false"),
+      );
+      clipBtns.forEach((b) =>
+        b.setAttribute("aria-selected", b.dataset.clipBtn === activeClip.id ? "true" : "false"),
+      );
+      moveThumb();
 
-        const mended = mode === "clean" && token.dataset.mended !== undefined;
-        if (next !== previous) {
-          // Restart the ink swap even if the class was already present.
-          void token.offsetWidth;
-          text.textContent = next;
-          if (!first) token.classList.add("is-swapping");
+      proofEl.textContent = "";
+      activeClip.tokens.forEach((tok, i) => {
+        const val = activeMode === "heard" ? tok.heard : activeMode === "format" ? tok.format : tok.clean;
+        const wrap = document.createElement("span");
+        wrap.className = "ptok";
+
+        if (val === null) {
+          if (showMarks && activeMode === "clean") {
+            wrap.classList.add("is-struck");
+            wrap.textContent = tok.heard;
+            proofEl.appendChild(wrap);
+            proofEl.appendChild(document.createTextNode(" "));
+          }
+          return;
         }
-        if (mended) token.classList.add("is-mended");
+
+        wrap.textContent = val;
+        if (showMarks && activeMode !== "heard") {
+          if (tok.kind === "written" && activeMode === "clean") wrap.classList.add("is-written");
+          else if (tok.kind === "case") wrap.classList.add("is-case");
+        }
+        if (animate) {
+          wrap.classList.add("is-pop");
+          wrap.style.setProperty("--stagger", `${Math.min(i * 12, 220)}ms`);
+        }
+        proofEl.appendChild(wrap);
+        proofEl.appendChild(document.createTextNode(" "));
       });
     }
 
-    buttons.forEach((button) => {
-      button.addEventListener("click", () => apply(button.dataset.modeButton as never));
+    modeBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeMode = btn.dataset.modeBtn;
+        render(true);
+      });
     });
 
-    // Arrow keys move between the three pieces of stock, as in a tab list.
-    root.querySelector(".segmented")?.addEventListener("keydown", (event) => {
-      const key = (event as KeyboardEvent).key;
-      if (key !== "ArrowRight" && key !== "ArrowLeft") return;
-      const current = buttons.findIndex((b) => b.getAttribute("aria-selected") === "true");
-      const next = buttons[(current + (key === "ArrowRight" ? 1 : buttons.length - 1)) % buttons.length];
-      next.focus();
-      next.click();
-      event.preventDefault();
+    clipBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const found = clips.find((c) => c.id === btn.dataset.clipBtn);
+        if (found) {
+          activeClip = found;
+          render(true);
+        }
+      });
     });
 
-    apply("clean");
-    first = false;
-  }
+    marksToggle?.addEventListener("change", () => {
+      showMarks = Boolean(marksToggle.checked);
+      render(false);
+    });
+
+    render(false);
+  })();
 </script>
 
 <style>
-  .demo {
-    padding: clamp(1.2rem, 2.4vw, 1.9rem);
+  .band-head {
     display: grid;
-    gap: var(--space-3);
+    gap: 0.9rem;
+    margin-bottom: clamp(1.6rem, 3vw, 2.3rem);
+    max-width: 58rem;
   }
 
-  .segmented {
+  .cleanup-layout {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 0.85fr);
+    gap: clamp(1.2rem, 2.4vw, 2rem);
+    align-items: stretch;
+  }
+
+  .press-board {
+    display: grid;
+    gap: 1.15rem;
+    padding: clamp(1.15rem, 2.3vw, 1.85rem);
+  }
+
+  .press-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .clip-pills {
+    display: flex;
+    flex-wrap: wrap;
     gap: 0.35rem;
-    padding: 0.35rem;
   }
 
-  .segment {
-    display: grid;
-    gap: 0.1rem;
-    padding: calc(0.7rem - 0.5px) calc(0.6rem - 0.5px) calc(0.8rem - 0.5px);
-    /* A hairline border keeps WebKit's grain inside the rounded edge; see paper.css. */
+  .clip-pill {
+    padding: 0.36rem 0.78rem 0.4rem;
     border: 0.5px solid transparent;
-    border-radius: 14px 12px 13px 15px;
-    background: transparent;
-    background-origin: border-box;
-    text-align: center;
+    border-radius: 10px;
+    background: var(--well);
     color: var(--soft-ink);
+    font-size: 0.82rem;
+    font-weight: 560;
     transition:
       background-color var(--motion-control) var(--ease-settle),
       color var(--motion-control) var(--ease-settle),
-      box-shadow var(--motion-control) var(--ease-settle),
-      transform var(--motion-control) var(--ease-settle);
+      box-shadow var(--motion-control) var(--ease-settle);
   }
 
-  .segment strong {
-    font-size: clamp(1rem, 1.4vw, 1.18rem);
-    font-weight: 600;
-  }
-
-  .segment span {
-    font-size: 0.76rem;
-    line-height: 1.3;
-  }
-
-  .segment:hover[aria-selected="false"] {
-    background-color: var(--well);
+  .clip-pill[aria-selected="true"] {
+    background-color: var(--sheet);
+    background-image: var(--paper-image);
+    background-size: var(--paper-tile);
+    background-blend-mode: multiply;
+    background-origin: border-box;
     color: var(--ink);
+    box-shadow: var(--raise-sm);
   }
 
-  .segment[aria-selected="true"] {
-    border-color: #f7f4dc40 transparent transparent #f7f4dc40;
+  :global([data-theme="basalt"]) .clip-pill[aria-selected="true"] {
+    background-blend-mode: soft-light;
+  }
+
+  /* Physical paper switch */
+  .marks-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .marks-toggle input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .switch-slot {
+    position: relative;
+    width: 2.35rem;
+    height: 1.32rem;
+    border-radius: 999px;
+    background: var(--well);
+    box-shadow: var(--press);
+    transition: background-color 180ms var(--ease-settle);
+  }
+
+  .switch-tab {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: calc(1.32rem - 4px);
+    height: calc(1.32rem - 4px);
+    border-radius: 50%;
+    background-color: var(--sheet);
+    background-image: var(--paper-image);
+    background-size: var(--paper-tile);
+    background-blend-mode: multiply;
+    box-shadow: var(--raise-sm);
+    transition: transform 220ms var(--ease-spring);
+  }
+
+  :global([data-theme="basalt"]) .switch-tab {
+    background-blend-mode: soft-light;
+  }
+
+  .marks-toggle input:checked + .switch-slot {
+    background: color-mix(in srgb, var(--dye) 42%, var(--well));
+  }
+
+  .marks-toggle input:checked + .switch-slot .switch-tab {
+    transform: translateX(1.02rem);
+  }
+
+  :global([data-theme="basalt"]) .marks-toggle input:checked + .switch-slot .switch-tab {
+    background-color: var(--dye);
+    background-blend-mode: multiply;
+  }
+
+  .marks-toggle input:focus-visible + .switch-slot {
+    outline: 2.5px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  /* Sliding 3-stop dyed paper selector */
+  .mode-rail {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 0.3rem;
+    gap: 0.25rem;
+  }
+
+  .mode-thumb {
+    position: absolute;
+    top: 0.3rem;
+    bottom: 0.3rem;
+    left: 0.3rem;
+    width: calc((100% - 0.6rem) / 3);
+    transform: translateX(calc(var(--idx, 2) * 100%));
+    border: 0.5px solid transparent;
+    border-color: var(--ink-edge-light) transparent transparent var(--ink-edge-light);
+    border-radius: 12px 11px 12px 13px;
     background-color: var(--dye);
     background-image: var(--dye-layers);
     background-size: var(--dye-size);
     background-blend-mode: var(--dye-blend);
-    color: var(--dye-ink);
+    background-origin: border-box;
     box-shadow:
-      inset 1px 1px 1px #f7f4dc80,
+      inset 1px 1px 1px #f7f4dc66,
       0 2px 1px #26302180,
-      2px 5px 5px -3px #1b211bcc;
+      2px 5px 7px -3px #1b211bcc;
+    transition: transform 280ms var(--ease-spring);
+    pointer-events: none;
   }
 
-  .mode-detail {
-    font-size: 0.95rem;
-    line-height: 1.45;
+  .mode-btn {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    gap: 0.1rem;
+    padding: 0.65rem 0.55rem 0.7rem;
+    border: 0;
+    border-radius: 11px;
+    background: transparent;
+    text-align: center;
     color: var(--soft-ink);
-    min-height: 2.9em;
+    transition: color 180ms var(--ease-settle);
   }
 
-  .output {
-    padding: clamp(1rem, 2vw, 1.5rem) clamp(1.1rem, 2.2vw, 1.7rem);
+  .mode-btn strong {
+    font-size: clamp(0.95rem, 1.25vw, 1.12rem);
+    font-weight: 630;
   }
 
-  .transcript {
-    font-size: clamp(1.05rem, 1.7vw, 1.42rem);
-    line-height: 1.62;
-    letter-spacing: -0.006em;
+  .mode-btn span {
+    font-size: 0.74rem;
+    line-height: 1.25;
   }
 
-  .tok {
-    display: inline-block;
-    max-width: 14ch;
-    white-space: nowrap;
-    margin-right: 0.25em;
-    transition:
-      max-width 280ms var(--ease-settle),
-      margin-right 280ms var(--ease-settle),
-      opacity 200ms var(--ease-settle),
-      filter 200ms var(--ease-settle);
+  .mode-btn[aria-selected="true"] {
+    color: var(--dye-ink);
   }
 
-  /* A removed filler is struck through, then the paper closes over the gap. */
-  .tok.is-dropped {
-    max-width: 0;
-    margin-right: 0;
-    opacity: 0;
-    overflow: hidden;
-    filter: blur(0.4px);
+  .mode-explain {
+    min-height: 2.6em;
   }
 
-  .tok.is-swapping .tok-text {
-    animation: swap 320ms var(--ease-settle);
+  .proof-well {
+    padding: clamp(1rem, 2.2vw, 1.55rem);
+    display: grid;
+    gap: 1rem;
   }
 
-  @keyframes swap {
-    0% {
-      opacity: 0.15;
-      transform: translateY(2px);
+  .proof-text {
+    font-size: clamp(1.08rem, 1.65vw, 1.44rem);
+    line-height: 1.64;
+    letter-spacing: -0.008em;
+  }
+
+  .proof-text :global(.ptok) {
+    display: inline;
+  }
+
+  .proof-text :global(.ptok.is-pop) {
+    animation: tok-rise 260ms var(--ease-settle) both;
+    animation-delay: var(--stagger, 0ms);
+  }
+
+  @keyframes tok-rise {
+    from {
+      opacity: 0.35;
     }
-    100% {
+    to {
       opacity: 1;
-      transform: none;
     }
   }
 
-  /* A word the vocabulary fixed keeps a quiet correction rule under it. */
-  .tok.is-mended .tok-text {
-    box-shadow: inset 0 -2px 0 -1px color-mix(in srgb, var(--dye) 62%, transparent);
+  .proof-text :global(.ptok.is-written) {
+    padding: 0.02em 0.18em 0.06em;
+    border-radius: 4px;
+    background: var(--ochre-fill);
+    border-bottom: 2px solid var(--ochre);
+    white-space: nowrap;
   }
 
-  @media (max-width: 38rem) {
-    .segmented {
+  .proof-text :global(.ptok.is-case) {
+    border-bottom: 1.5px solid color-mix(in srgb, var(--dye) 58%, transparent);
+  }
+
+  .proof-text :global(.ptok.is-struck) {
+    color: var(--soft-ink);
+    opacity: 0.6;
+    text-decoration: line-through;
+    text-decoration-color: var(--danger);
+    text-decoration-thickness: 1.5px;
+    font-size: 0.88em;
+  }
+
+  .proof-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem 1.2rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--line);
+    transition: opacity 200ms var(--ease-settle);
+  }
+
+  .proof-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .swatch {
+    display: inline-block;
+    width: 12px;
+    height: 10px;
+    border-radius: 3px;
+  }
+
+  .swatch--written {
+    background: var(--ochre-fill);
+    border-bottom: 2px solid var(--ochre);
+  }
+
+  .swatch--case {
+    border-bottom: 2px solid var(--dye);
+    height: 6px;
+    border-radius: 0;
+  }
+
+  .swatch--filler {
+    background: transparent;
+    border-top: 2px solid var(--danger);
+    height: 2px;
+    border-radius: 0;
+  }
+
+  .raw-peek {
+    border-top: 1px solid var(--line);
+    padding-top: 0.75rem;
+  }
+
+  .raw-peek summary {
+    cursor: pointer;
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--soft-ink);
+  }
+
+  .raw-copy {
+    margin-top: 0.55rem;
+    padding: 0.65rem 0.85rem;
+    border-radius: 10px;
+    background: var(--well);
+    color: var(--soft-ink);
+    font-style: italic;
+  }
+
+  /* ---- Punctuation v4 side card ----------------------------------------- */
+  .v4-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 1.1rem;
+    padding: clamp(1.2rem, 2.2vw, 1.7rem);
+  }
+
+  .v4-top,
+  .v4-foot {
+    display: grid;
+    gap: 0.65rem;
+  }
+
+  .v4-card h3 {
+    font-size: 1.38rem;
+  }
+
+  .v4-metrics {
+    display: grid;
+    gap: 0.75rem;
+    margin: 0;
+    padding-block: 0.7rem;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .v4-metrics > div {
+    display: grid;
+    gap: 0.1rem;
+  }
+
+  .v4-metrics dt,
+  .v4-metrics dd {
+    margin: 0;
+  }
+
+  .v4-metrics dd {
+    font-size: 1.24rem;
+    font-weight: 640;
+    color: var(--ink);
+  }
+
+  .v4-metrics dd.dd-prose {
+    font-size: 0.94rem;
+    font-weight: 550;
+    line-height: 1.38;
+  }
+
+  @media (max-width: 60rem) {
+    .cleanup-layout {
       grid-template-columns: minmax(0, 1fr);
     }
+  }
 
-    .segment span {
-      font-size: 0.72rem;
+  @media (max-width: 34rem) {
+    .mode-btn {
+      padding: 0.52rem 0.35rem 0.56rem;
+    }
+
+    .mode-btn strong {
+      font-size: 0.84rem;
+    }
+
+    .mode-btn span {
+      display: none;
     }
   }
 </style>

@@ -268,9 +268,12 @@ fn extract_zip(
         let mut entry = zip
             .by_index(index)
             .map_err(|e| format!("Cannot read Granite's CUDA archive: {e}"))?;
+        let entry_name = entry
+            .name()
+            .map_err(|e| format!("Cannot read Granite's CUDA archive: {e}"))?;
         let Some(member) = members
             .iter()
-            .find(|member| member.archive_path == entry.name())
+            .find(|member| member.archive_path == entry_name.as_ref())
         else {
             continue;
         };

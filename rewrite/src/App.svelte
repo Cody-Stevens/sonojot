@@ -347,7 +347,7 @@
             (pageRoute.stage === "dictation" || pageRoute.stage === "meetings")
           ? "settings-group"
           : route.from;
-    if (target === "punctuation")
+    if (target === "punctuation" || target === "disk")
       await navigate({ tab: "settings", stage: "disk" });
     else if (target === "notes")
       await navigate({ tab: "meetings", stage: "notes", from: origin });
@@ -591,6 +591,7 @@
                           />
                         {:else if (pageRoute.tab === "dictation" || pageRoute.tab === "meetings") && pageRoute.stage === "speech"}<SpeechScreen
                             meeting={pageRoute.tab === "meetings"}
+                            onmanage={manageModels}
                           />
                         {:else if pageRoute.tab === "meetings" && pageRoute.stage === "notes"}<MeetingNotesScreen
                             onmanage={manageModels}

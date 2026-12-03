@@ -7,9 +7,14 @@ use std::sync::OnceLock;
 /// Retain attribution beside exported model folders without changing recognition.
 pub(crate) fn write_punctuation_notices(root: &std::path::Path, id: &str) -> Result<(), String> {
     let package = crate::punctuation_model::Package::from_id(id).ok_or("Unknown punctuation model.")?;
+    // The format head's pinned Apache-2.0 LICENSE ships inside its package.
+    if package.is_format_head() {
+        return Ok(());
+    }
     let directory = package.path(root);
     crate::optional_asr::ensure_within(root, &directory)?;
     let notice = match package {
+        crate::punctuation_model::Package::FormatHead => unreachable!("handled above"),
         crate::punctuation_model::Package::V1 => include_str!("../../licenses/punctuation/NOTICE-v1.txt"),
         crate::punctuation_model::Package::V2 => include_str!("../../licenses/punctuation/NOTICE-v2.txt"),
         crate::punctuation_model::Package::V4 => include_str!("../../licenses/punctuation/NOTICE-v4.txt"),

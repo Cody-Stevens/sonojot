@@ -1,6 +1,6 @@
 [package]
 name = "sonojot"
-version = "0.28.10"
+version = "0.28.11"
 description = "Private local dictation and meetings"
 authors = ["Cody Stevens Studio"]
 license = "Apache-2.0"
@@ -49,7 +49,7 @@ tauri-plugin-notification = "=2.3.3"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-deep-link = "2"
-tauri-plugin-updater = "=2.10.1"
+tauri-plugin-updater = "=2.14.1"
 tauri-plugin-process = "=2.3.1"
 serde = { version = "1", features = ["derive"] }
 semver = "1"
@@ -76,8 +76,8 @@ sha2 = "0.10.9"
 chacha20poly1305 = "=0.10.1"
 hkdf = "=0.12.4"
 hpke = { version = "=0.12.0", default-features = false, features = ["std", "x25519"] }
-rand = "=0.8.5"
-zeroize = { version = "=1.8.2", features = ["derive"] }
+rand = "=0.8.8"
+zeroize = { version = "=1.9.2", features = ["derive"] }
 subtle = "=2.6.1"
 bzip2 = "0.4.4"
 tar = "0.4"
@@ -86,7 +86,7 @@ flate2 = "1"
 # Speaker labels load ONNX Runtime dynamically on Windows x64 and Apple Silicon.
 [target.'cfg(any(windows, all(target_os = "linux", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))'.dependencies]
 ort = { version = "=2.0.0-rc.13", default-features = false, features = ["load-dynamic", "api-17"] }
-zip = { version = "4", default-features = false, features = ["deflate"] }
+zip = { version = "=9.8.1", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Threading", "Win32_System_Performance", "Win32_System_JobObjects", "Win32_Security", "Win32_Security_Cryptography", "Win32_Graphics_Gdi"] }
@@ -106,8 +106,12 @@ libc = "0.2"
 # The screen tab's input region on Linux (Tauri already links GTK 0.18).
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
-# AT-SPI (accessibility bus) word locator for doubtful words.
+# AT-SPI (accessibility bus) word locator for doubtful words, and the
+# GlobalShortcuts portal on Wayland desktops other than Hyprland.
 zbus = { version = "5", features = ["blocking-api"] }
+# Paste in X11 sessions: EWMH focus, the XKB layout and XTest keys. Pure Rust; the same crate
+# global-hotkey already uses for its X11 key grab.
+x11rb = { version = "0.13", features = ["xkb", "xtest"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.4"

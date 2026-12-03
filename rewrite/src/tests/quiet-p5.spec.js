@@ -30,8 +30,7 @@ async function shot(page, name) {
   await page.screenshot({ path: fileURLToPath(new URL(name, folder)) });
 }
 // The choose button of a speech card; its information button sits beside it.
-const card = (page, id) =>
-  page.locator(`[data-model-id="${id}"] .card-choose`);
+const card = (page, id) => page.locator(`[data-model-id="${id}"] .card-choose`);
 const settings = (page) =>
   page.evaluate(() => window.__testSnapshot().settings);
 test("NVIDIA speech shows separate pools, measured waits and switching back", async ({
@@ -49,7 +48,7 @@ test("NVIDIA speech shows separate pools, measured waits and switching back", as
   await expect.poll(async () => (await settings(page)).asrModel).toBe(parakeet);
   await page.getByRole("button", { name: /Back to Qwen3/ }).click();
   await expect.poll(async () => (await settings(page)).asrModel).toBe(qwen);
-  await page.getByRole("button", { name: "All models", exact: true }).click();
+  await page.getByRole("button", { name: "More models", exact: true }).click();
   await card(page, cpu).click();
   await expect(page.getByRole("dialog")).toContainText("Not recommended here");
   await shot(page, "02-force-warning.png");
@@ -73,8 +72,10 @@ test("CPU-only speech uses the CPU frontier without inventing a GPU", async ({
   await page.getByRole("button", { name: "Compare models" }).click();
   const compare = page.getByRole("dialog", { name: "Compare models" });
   await expect(compare).toContainText("no supported graphics card");
-  // No graphics marks without a graphics card.
-  await expect(compare.locator(".mark.gpu")).toHaveCount(0);
+  // No in-app graphics marks without a graphics card.
+  await expect(
+    compare.locator('.mark[data-availability="in-app"].gpu'),
+  ).toHaveCount(0);
   await page.keyboard.press("Escape");
   await shot(page, "03-cpu-speech.png");
 });
@@ -274,29 +275,82 @@ test("CPU meeting speech disables Granite and marks missing AMI data", async ({
     page.getByRole("note", { name: "About Same as dictation" }),
   ).toContainText("Not measured on this kind of computer");
 });
-test("retrying the preview download never chooses it as the speech model", async ({
+test("live preview is immediately available for every speech model without an extra download", async ({
   page,
 }) => {
   const id = "moonshine-tiny-streaming";
   const fixture = pc();
-  fixture.modelPatches[id] = { state: "available", downloadedBytes: 0 };
+  fixture.settings = { ...fixture.settings, livePreview: false };
+  fixture.modelPatches[id] = {
+    state: "unavailable",
+    supported: false,
+    installable: false,
+    downloadedBytes: 0,
+  };
   await open(page, fixture);
-  await page.evaluate(
-    (id) => window.__testFailModelInstall(id, "Download interrupted."),
-    id,
-  );
-  await page.getByRole("button", { name: /Install ·/ }).click();
-  await expect(page.getByRole("alert")).toContainText("Download interrupted");
-  await page.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(
-    page.getByRole("region", { name: "Model download" }),
-  ).toBeVisible();
-  await page.evaluate(
-    (id) => window.__testLibraryProgress(id, 1.7e9, "installed"),
-    id,
-  );
-  await expect(
-    page.getByRole("switch", { name: "Live preview" }),
-  ).toBeEnabled();
+  const toggle = page.getByRole("switch", { name: "Live preview" });
+  await expect(toggle).toBeEnabled();
+  await expect(page.getByRole("button", { name: /Install ·/ })).toHaveCount(0);
+  await toggle.click();
+  await expect.poll(async () => (await settings(page)).livePreview).toBe(true);
   expect((await settings(page)).asrModel).toBe(qwen);
+});
+test("installed Speech models can be removed inline and Manage on disk opens On disk", async ({
+  page,
+}) => {
+  const fixture = pc();
+  fixture.modelPatches[qwen] = {
+    supported: true,
+    state: "installed",
+    removable: true,
+  };
+  fixture.modelPatches[parakeet] = {
+    state: "installed",
+    removable: true,
+  };
+  fixture.modelPatches["moonshine-medium"] = {
+    state: "available",
+    removable: false,
+  };
+  fixture.modelPatches["mock-whisper-small-cpu"] = {
+    state: "available",
+    removable: false,
+  };
+  fixture.modelPatches[cpu] = {
+    state: "available",
+    removable: false,
+  };
+  fixture.modelPatches[granite] = {
+    supported: true,
+    state: "available",
+    removable: false,
+  };
+  await open(page, fixture);
+  await expect(
+    page.getByRole("button", { name: "Remove Parakeet TDT 0.6B v2" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Remove Qwen3-ASR 1.7B · GPU" }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Remove Parakeet TDT 0.6B v2" })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Remove Parakeet TDT 0.6B v2?",
+  });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Remove", exact: true }).click();
+  // Once Parakeet is gone, Qwen is the sole remaining usable speech model so its Remove button hides.
+  await expect(
+    page.getByRole("button", { name: "Remove Parakeet TDT 0.6B v2" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Remove Qwen3-ASR 1.7B · GPU" }),
+  ).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Manage on disk", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "On disk", exact: true }),
+  ).toBeVisible();
 });

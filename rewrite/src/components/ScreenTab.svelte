@@ -11,7 +11,10 @@
     recordingSystemNotice,
     tabMeetingWarning,
   } from "../lib/meeting-source";
-  import { fixSystemAudio, refreshSystemAudio } from "../lib/system-audio.svelte";
+  import {
+    fixSystemAudio,
+    refreshSystemAudio,
+  } from "../lib/system-audio.svelte";
   import {
     COLLAPSE_DELAY_MS,
     ScreenTabRequests,
@@ -191,6 +194,9 @@
   });
   $effect(() => {
     if (menubar) return;
+    // Reset pointer tracking whenever the tab hides or collapses so a missed
+    // Wayland pointerleave never pins the next open drawer down.
+    if (!visible || !expanded) pointerInside = false;
     // A shortcut can finish capture while the pointer remains in another app.
     if (expanded && visible) scheduleCollapse();
     else cancelCollapse();
@@ -396,8 +402,7 @@
       });
       return;
     }
-    const meetingSource =
-      choice === "primary" ? "both" : warning.start.source;
+    const meetingSource = choice === "primary" ? "both" : warning.start.source;
     await app.perform("screen-tab-meeting", () =>
       startTabMeeting(
         meetingSource !== app.snapshot.settings.meetingSource,
@@ -501,9 +506,11 @@
   </div>
 {/snippet}
 
+<svelte:document onpointerleave={leave} />
 <svelte:window
   onblur={() => {
     pointerAction = false;
+    pointerInside = false;
     keyboardInside = false;
     scheduleCollapse();
   }}
@@ -523,6 +530,12 @@
   class:recording
   class:hidden={!visible}
   onpointerenter={enter}
+  onpointermove={() => {
+    if (!menubar && visible && !pointerInside) {
+      pointerInside = true;
+      cancelCollapse();
+    }
+  }}
   onpointerleave={leave}
   onpointerdown={() => {
     pointerAction = true;
@@ -573,7 +586,9 @@
     {#if meetingWarning}
       <div class="tab-meeting-warning">
         <div class="tab-warning-copy">
-          <span role="alert" data-text-surface="flat">{meetingWarning.text}</span>
+          <span role="alert" data-text-surface="flat"
+            >{meetingWarning.text}</span
+          >
           <button
             type="button"
             class="start-anyway"
@@ -854,8 +869,16 @@
   .screen-tab:not(.native).expanded {
     transform: translateY(0);
   }
+  .screen-tab.native.linux:not(.expanded):not(.menubar) {
+    width: 50px;
+    height: 26px;
+  }
   .screen-tab.native.linux:not(.expanded):not(.menubar) .tab-sheet {
-    visibility: hidden;
+    display: none;
+  }
+  .screen-tab.native.linux:not(.expanded):not(.menubar) .tab-lip {
+    top: 0;
+    left: 0;
   }
   .tab-lip {
     position: absolute;

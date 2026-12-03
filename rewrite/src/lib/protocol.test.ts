@@ -42,7 +42,8 @@ test("smart layout defaults off for legacy settings and preserves saved choices"
     for (const cleanupMode of ["original", "format", "clean"] as const) {
       const settings = { ...legacySettings, cleanupMode, smartLayout: enabled };
       assert.deepEqual(
-        parseResponse("save_settings", { ...previewSnapshot, settings }).settings,
+        parseResponse("save_settings", { ...previewSnapshot, settings })
+          .settings,
         settings,
       );
     }
@@ -76,7 +77,8 @@ test("app hints default off and preserve choices while shape by type is inactive
           smartLayoutAppHint: enabled,
         };
         assert.deepEqual(
-          parseResponse("save_settings", { ...previewSnapshot, settings }).settings,
+          parseResponse("save_settings", { ...previewSnapshot, settings })
+            .settings,
           settings,
         );
       }
@@ -150,12 +152,23 @@ test("responses preserve literal user text and omit unexpected fields", () => {
 test("live meeting source notices default empty and stay separate from fatal errors", () => {
   const { meetingSourceStatus, ...legacy } = previewSnapshot;
   assert.deepEqual(meetingSourceStatus, []);
-  assert.deepEqual(parseResponse("get_snapshot", legacy).meetingSourceStatus, []);
-  const notices = ["Microphone lost — reconnecting", "System audio reconnected"];
-  const next = parseResponse("get_snapshot", { ...legacy, meetingSourceStatus: notices });
+  assert.deepEqual(
+    parseResponse("get_snapshot", legacy).meetingSourceStatus,
+    [],
+  );
+  const notices = [
+    "Microphone lost — reconnecting",
+    "System audio reconnected",
+  ];
+  const next = parseResponse("get_snapshot", {
+    ...legacy,
+    meetingSourceStatus: notices,
+  });
   assert.deepEqual(next.meetingSourceStatus, notices);
   assert.equal(next.error, null);
-  assert.throws(() => parseResponse("get_snapshot", { ...legacy, meetingSourceStatus: [12] }));
+  assert.throws(() =>
+    parseResponse("get_snapshot", { ...legacy, meetingSourceStatus: [12] }),
+  );
 });
 test("speaker labels default on for legacy settings and preserve an explicit opt-out", () => {
   const { meetingSpeakerLabels, ...legacySettings } = previewSnapshot.settings;
@@ -323,9 +336,16 @@ test("meeting responses retain structured text and remote provenance without cha
   });
   assert.equal(next.transcript, transcript);
   assert.equal(next.transcriptionModel, "openrouter:mock/audio");
-  assert.deepEqual(next.recordingWarnings, ["[0:12] Microphone lost; reconnected at 0:15."]);
+  assert.deepEqual(next.recordingWarnings, [
+    "[0:12] Microphone lost; reconnected at 0:15.",
+  ]);
   assert.deepEqual(next.recognitionWarnings, []);
-  assert.throws(() => parseResponse("get_meeting", { ...legacy, recordingWarnings: "lost audio" }));
+  assert.throws(() =>
+    parseResponse("get_meeting", {
+      ...legacy,
+      recordingWarnings: "lost audio",
+    }),
+  );
 });
 test("durations and suggested filenames handle edge cases", () => {
   assert.equal(duration(3661.9), "1:01:01");

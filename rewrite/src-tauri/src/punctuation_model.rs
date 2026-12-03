@@ -52,6 +52,22 @@ pub(crate) const V3_ID: &str = "sonojot-punct-v3";
 /// None keeps v3 local-only, including direct install requests.
 pub(crate) const V3_RELEASE_COMMIT: Option<&str> = Some("e023ae245a00bac1785bb6a022b16d181e346e48");
 pub(crate) const FILES: [&str; 3] = ["model.int8.onnx", "tokenizer.json", "punct-config.json"];
+/// SonoJot's Phase 10 format head for speech models that do not bring their
+/// own: the 6.25 MB desktop-tier graph run text-only. English only.
+pub(crate) const FORMAT_HEAD_ID: &str = "sonojot-format-head-en-v1";
+/// The public Hugging Face upload commit (December 1, 2026).
+pub(crate) const FORMAT_HEAD_RELEASE_COMMIT: Option<&str> = Some("4e6ca11b2dc4944241f92b4944a14feffefa8ae6");
+/// Sizes from the Hub tree, hashes from the repository's SHA256SUMS.
+pub(crate) const FORMAT_HEAD_PINS: &[PinnedFile] = &[
+    PinnedFile { relative: "format_head_desktop_int8.onnx", bytes: 6_251_134, sha256: "0d217b3098d2cafeff4e0584df9c0c8c51f79ad41600348fce4ffffab58340ad" },
+    PinnedFile { relative: "format_head_vocab.json", bytes: 167_527, sha256: "d627c4d2bad59ef55c86852a81fe09b7f443584ce0c009036462b0c34c748b86" },
+    PinnedFile { relative: "format_head_thresholds.json", bytes: 131, sha256: "ede90441262a27c7dbd227679dcfdba662fd88f6def41209b368b9e26ff64126" },
+    PinnedFile { relative: "format_head_inference_profiles.json", bytes: 5_040, sha256: "a8c380b3635d21527bbc24f08ef73ebb38806da6cfe88163c3518dd88affa832" },
+    PinnedFile { relative: "LICENSE", bytes: 11_358, sha256: "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30" },
+];
+/// Planning estimate for the warm helper with the format head loaded: a
+/// 6 MB graph, an 8,192-word table and ONNX Runtime's CPU arena.
+pub(crate) const FORMAT_HEAD_RAM_ESTIMATE_BYTES: u64 = 120_000_000;
 /// Planning estimate for the warm CPU helper, which is prewarmed while speech
 /// records. The library shows the same figure; it is not a measured peak.
 pub(crate) const RAM_ESTIMATE_BYTES: u64 = 400_000_000;
@@ -137,13 +153,15 @@ pub(crate) enum Package {
     V3,
     V4,
     P4,
+    /// The Phase 10 format head (Apache-2.0), replacing v1 to v4.
+    FormatHead,
 }
 
 impl Package {
     /// Selection order: the newest verified package wins.
-    pub(crate) const NEWEST_FIRST: [Self; 5] = [Self::P4, Self::V4, Self::V3, Self::V2, Self::V1];
+    pub(crate) const NEWEST_FIRST: [Self; 6] = [Self::FormatHead, Self::P4, Self::V4, Self::V3, Self::V2, Self::V1];
     /// Library order, oldest first.
-    pub(crate) const ALL: [Self; 5] = [Self::V1, Self::V2, Self::V3, Self::V4, Self::P4];
+    pub(crate) const ALL: [Self; 6] = [Self::V1, Self::V2, Self::V3, Self::V4, Self::P4, Self::FormatHead];
     /// The package first-run Setup installs and existing users are offered.
     pub(crate) const LATEST: Self = Self::V3;
 
@@ -160,12 +178,13 @@ impl Package {
             V3_ID => Some(Self::V3),
             V4_ID => Some(Self::V4),
             P4_ID => Some(Self::P4),
+            FORMAT_HEAD_ID => Some(Self::FormatHead),
             _ => None,
         }
     }
 
     pub(crate) fn id(self) -> &'static str {
-        match self { Self::V1 => ID, Self::V2 => V2_ID, Self::V3 => V3_ID, Self::V4 => V4_ID, Self::P4 => P4_ID }
+        match self { Self::V1 => ID, Self::V2 => V2_ID, Self::V3 => V3_ID, Self::V4 => V4_ID, Self::P4 => P4_ID, Self::FormatHead => FORMAT_HEAD_ID }
     }
 
     pub(crate) fn name(self) -> &'static str {
@@ -175,6 +194,7 @@ impl Package {
             Self::V3 => "SonoJot Punctuation v3",
             Self::V4 => "SonoJot Cleanup v4 (local test)",
             Self::P4 => "SonoJot Punctuation v4",
+            Self::FormatHead => "SonoJot Formatting",
         }
     }
 
@@ -185,6 +205,7 @@ impl Package {
             Self::V2 => "Writes numbers, money and dates in Clean dictation.",
             Self::V3 => "More accurate sentence breaks and commas.",
             Self::P4 => "Capitalises names and acronyms, and is a smaller download.",
+            Self::FormatHead => "A 6 MB download instead of 180 MB, and faster.",
         }
     }
 
@@ -195,7 +216,23 @@ impl Package {
             Self::V3 => "https://huggingface.co/SonoJot/sonojot-punct-v3",
             Self::V4 => "https://huggingface.co/SonoJot/sonojot-cleanup-v4",
             Self::P4 => "https://huggingface.co/SonoJot/sonojot-punct-v4",
+            Self::FormatHead => "https://huggingface.co/SonoJot/sonojot-format-head-en-v1",
         }
+    }
+
+    /// Whether this package is a Phase 10 format head.
+    pub(crate) fn is_format_head(self) -> bool {
+        self == Self::FormatHead
+    }
+
+    /// The file names its manifest must list.
+    pub(crate) fn file_names(self) -> Vec<&'static str> {
+        if self.is_format_head() { FORMAT_HEAD_PINS.iter().map(|pin| pin.relative).collect() } else { FILES.to_vec() }
+    }
+
+    /// Planning RAM for the warm helper with this package loaded.
+    pub(crate) fn ram_estimate_bytes(self) -> u64 {
+        if self.is_format_head() { FORMAT_HEAD_RAM_ESTIMATE_BYTES } else { RAM_ESTIMATE_BYTES }
     }
 
     pub(crate) fn path(self, root: &Path) -> PathBuf {
@@ -208,6 +245,7 @@ impl Package {
             Self::V2 => V2_RELEASE_COMMIT,
             Self::V3 => V3_RELEASE_COMMIT,
             Self::P4 => P4_RELEASE_COMMIT,
+            Self::FormatHead => FORMAT_HEAD_RELEASE_COMMIT,
             Self::V4 => None,
         };
         revision.filter(|value| value.len() == 40 && value.bytes().all(|ch| ch.is_ascii_hexdigit()))
@@ -216,7 +254,7 @@ impl Package {
     pub(crate) fn released(self) -> bool { self.revision().is_some() }
 
     pub(crate) fn pins(self) -> &'static [PinnedFile] {
-        match self { Self::V1 => PINS, Self::V2 => V2_PINS, Self::V3 => V3_PINS, Self::P4 => P4_PINS, Self::V4 => &[] }
+        match self { Self::V1 => PINS, Self::V2 => V2_PINS, Self::V3 => V3_PINS, Self::P4 => P4_PINS, Self::FormatHead => FORMAT_HEAD_PINS, Self::V4 => &[] }
     }
 
     /// Thresholds a downloaded package's manifest carries (v4 needs both).
@@ -243,6 +281,7 @@ impl Package {
             Self::V3 => "SonoJot/sonojot-punct-v3",
             Self::V4 => "SonoJot/sonojot-cleanup-v4",
             Self::P4 => "SonoJot/sonojot-punct-v4",
+            Self::FormatHead => "SonoJot/sonojot-format-head-en-v1",
         };
         Ok(format!("https://huggingface.co/{repo}/resolve/{revision}/{}", file.relative))
     }
@@ -275,6 +314,7 @@ impl Package {
 
 /// Background selection never hashes on the caller's thread. A worker may use
 /// Blocking to select on first load. None means neither package is ready.
+#[cfg(any(test, feature = "fidelity-eval"))]
 pub(crate) fn selected_path(root: &Path, check: Check) -> Option<PathBuf> {
     selected_package(root, check).map(|package| package.path(root))
 }
@@ -414,7 +454,7 @@ pub(crate) fn install_package(
         return Err(package.unreleased_error());
     }
     if !crate::diarization_model::AVAILABLE {
-        return Err("SonoJot Punctuation requires Windows x64 or an Apple Silicon Mac.".into());
+        return Err("SonoJot formatting requires Windows x64, Linux x64 or an Apple Silicon Mac.".into());
     }
     let total = package.download_bytes(root, Check::Blocking);
     let runtime_bytes = total - package.pinned_bytes();
@@ -515,10 +555,12 @@ fn stage_and_activate(
 
 fn parse_manifest(bytes: &[u8]) -> Option<Manifest> {
     let manifest: Manifest = serde_json::from_slice(bytes).ok()?;
-    if manifest.schema != 1 || Package::from_id(&manifest.id).is_none() || manifest.files.len() != FILES.len() {
+    let package = Package::from_id(&manifest.id)?;
+    let names = package.file_names();
+    if manifest.schema != 1 || manifest.files.len() != names.len() {
         return None;
     }
-    for name in FILES {
+    for name in names {
         if manifest
             .files
             .iter()
@@ -593,7 +635,7 @@ mod tests {
     fn write_fixture(root: &Path, package: Package) {
         let directory = package.path(root);
         fs::create_dir_all(&directory).unwrap();
-        let pins = fixture_pins();
+        let pins = fixture_pins_for(package);
         for pin in &pins {
             fs::write(directory.join(pin.relative), b"abc").unwrap();
         }
@@ -617,7 +659,8 @@ mod tests {
         write_fixture(&root, Package::V4);
         write_fixture(&root, Package::P4);
         assert!(Package::P4.released());
-        assert_eq!(Package::offered(), Package::P4);
+        assert_eq!(Package::offered(), Package::FormatHead);
+        // Without the format head, v4 is the newest token-classifier package.
         assert_eq!(selected_package_with_runtime(&root, Check::Blocking, Status::Ready), Some(Package::P4));
         let path = Package::P4.path(&root).join("manifest.json");
         let good = fs::read(&path).unwrap();
@@ -640,7 +683,7 @@ mod tests {
         write_fixture(&root, Package::V3);
         write_fixture(&root, Package::V4);
         assert!(!Package::V4.released());
-        assert_eq!(Package::offered(), Package::P4);
+        assert_eq!(Package::offered(), Package::FormatHead);
         assert_eq!(selected_package_with_runtime(&root, Check::Blocking, Status::Ready), Some(Package::V4));
         let path = Package::V4.path(&root).join("manifest.json");
         let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -693,7 +736,7 @@ mod tests {
         assert!(Package::V3.released());
         assert_eq!(Package::V3.revision(), V3_RELEASE_COMMIT);
         assert_eq!(Package::LATEST, Package::V3);
-        assert_eq!(Package::offered(), Package::P4);
+        assert_eq!(Package::offered(), Package::FormatHead);
         assert_eq!(Package::V3.page_url(), "https://huggingface.co/SonoJot/sonojot-punct-v3");
     }
 
@@ -714,7 +757,7 @@ mod tests {
             let url = Package::P4.download_url(file).unwrap();
             assert_eq!(url, format!("https://huggingface.co/SonoJot/sonojot-punct-v4/resolve/2c242cbb72f54cf698d6aabfad5d84cacccef91f/{name}"));
         }
-        assert_eq!(Package::offered(), Package::P4);
+        assert_eq!(Package::offered(), Package::FormatHead);
         assert!(P4_CASE_THRESHOLDS.valid());
         assert_eq!(Package::P4.name(), "SonoJot Punctuation v4");
         assert_eq!(Package::P4.page_url(), "https://huggingface.co/SonoJot/sonojot-punct-v4");
@@ -905,14 +948,43 @@ mod tests {
         for id in ["sonojot-punct-v5", "sonojot-punct-v3-s2", "../sonojot-punct-v3", ""] {
             assert_eq!(Package::from_id(id), None, "{id}");
         }
-        assert_eq!(Package::NEWEST_FIRST, [Package::P4, Package::V4, Package::V3, Package::V2, Package::V1]);
+        assert_eq!(Package::NEWEST_FIRST, [Package::FormatHead, Package::P4, Package::V4, Package::V3, Package::V2, Package::V1]);
+    }
+
+    #[test]
+    fn format_head_package_is_offered_preferred_and_needs_its_own_files() {
+        assert!(Package::FormatHead.released());
+        assert_eq!(Package::offered(), Package::FormatHead);
+        assert!(Package::FormatHead.pinned_bytes() < 7_000_000, "the format head is a 6.4 MB download");
+        assert!(Package::P4.pinned_bytes() > 180_000_000);
+        for file in FORMAT_HEAD_PINS {
+            assert_eq!(
+                Package::FormatHead.download_url(file).unwrap(),
+                format!("https://huggingface.co/SonoJot/sonojot-format-head-en-v1/resolve/4e6ca11b2dc4944241f92b4944a14feffefa8ae6/{}", file.relative),
+            );
+        }
+        let root = std::env::temp_dir().join(format!("format-head-pkg-{}", uuid::Uuid::new_v4()));
+        write_fixture(&root, Package::P4);
+        write_fixture(&root, Package::FormatHead);
+        assert_eq!(selected_package_with_runtime(&root, Check::Blocking, Status::Ready), Some(Package::FormatHead));
+        // A format head manifest listing the token-classifier files is invalid.
+        let path = Package::FormatHead.path(&root).join("manifest.json");
+        let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        manifest["files"][0]["name"] = serde_json::json!("model.int8.onnx");
+        fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        assert_eq!(selected_package_with_runtime(&root, Check::Blocking, Status::Ready), Some(Package::P4));
+        fs::remove_dir_all(root).unwrap();
     }
 
     fn fixture_pins() -> Vec<PinnedFile> {
-        FILES.map(|relative| PinnedFile {
+        fixture_pins_for(Package::V1)
+    }
+
+    fn fixture_pins_for(package: Package) -> Vec<PinnedFile> {
+        package.file_names().into_iter().map(|relative| PinnedFile {
             relative, bytes: 3,
             sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-        }).to_vec()
+        }).collect()
     }
 
     #[test]

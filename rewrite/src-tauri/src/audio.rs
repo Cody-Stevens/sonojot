@@ -88,10 +88,7 @@ fn discover_devices() -> Result<Vec<Device>, String> {
         // ALSA lists raw PCMs (hw:, plughw:, dsnoop: and so on) that bypass or
         // fight PipeWire. Keep the routed devices, such as `default`, which
         // follows the input chosen in the desktop's sound settings.
-        .filter(|d| {
-            !cfg!(target_os = "linux")
-                || d.name().is_ok_and(|name| !name.contains(':') && name != "null")
-        })
+        .filter(|d| !cfg!(target_os = "linux") || d.name().is_ok_and(|name| linux_routed_input(&name)))
         .map(|d| {
             let name = d.name().map_err(|e| e.to_string())?;
             Ok(Device {
@@ -101,6 +98,21 @@ fn discover_devices() -> Result<Vec<Device>, String> {
             })
         })
         .collect()
+}
+
+/// An ALSA PCM worth offering as a microphone on Linux: a routed device
+/// (`default`, `pipewire`, `pulse`, `jack`, or one the user defined) rather
+/// than raw hardware or a conversion plugin that Debian, Ubuntu and Fedora
+/// list from alsa-plugins (`samplerate`, `upmix`, `oss` and so on). `jack`
+/// records from the JACK graph (or PipeWire's JACK layer), as `pulse` records
+/// from PulseAudio, so it stays selectable as it was before this filter.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn linux_routed_input(name: &str) -> bool {
+    const PLUGINS: &[&str] = &[
+        "null", "oss", "speex", "speexrate", "samplerate", "lavrate", "lavcrate", "upmix",
+        "vdownmix", "a52", "usbstream", "dmix", "dsnoop",
+    ];
+    !name.is_empty() && !name.contains(':') && !PLUGINS.contains(&name)
 }
 
 #[derive(Debug)]
@@ -1344,6 +1356,16 @@ fn write_recording(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linux_lists_routed_inputs_not_hardware_or_plugins() {
+        for name in ["default", "pipewire", "pulse", "jack", "shotgun_gain"] {
+            assert!(linux_routed_input(name), "{name}");
+        }
+        for name in ["hw:CARD=PCH,DEV=0", "sysdefault:CARD=PCH", "null", "samplerate", "upmix", "oss", ""] {
+            assert!(!linux_routed_input(name), "{name}");
+        }
+    }
 
     fn replay_tail(rate: u32, before: &[f32], after: &[f32], block: usize) -> PostRoll {
         let mut policy = PostRoll::new(rate);

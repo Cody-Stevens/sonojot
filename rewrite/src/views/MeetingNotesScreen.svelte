@@ -164,8 +164,7 @@
       options={styleOptions}
       disabled={locked}
       onchange={(value) => {
-        preset =
-          notesStyles.find((style) => style.id === value)?.id ?? null;
+        preset = notesStyles.find((style) => style.id === value)?.id ?? null;
         instructionsTouched = false;
         void saveDefaults();
       }}
@@ -273,7 +272,8 @@
       ><span class="option-title"
         ><strong data-text-surface="emboss"
           >{online?.name || ai.data?.model || "OpenRouter"}</strong
-        >{#if ai.data?.connected}<span class="quiet-tag">Connected</span>{/if}</span
+        >{#if ai.data?.connected}<span class="quiet-tag">Connected</span
+          >{/if}</span
       ><small>Online · OpenRouter</small></span
     ><span class="option-meta">{onlineCostText}</span><span
       class="option-chevron"

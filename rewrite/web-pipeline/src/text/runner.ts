@@ -3,6 +3,8 @@
 // harness passes onnxruntime-node, so both run the graph the same way. The
 // engine is a parameter: this module imports none.
 import type { PunctuationInput, PunctuationOutput, PunctuationRunner } from "./contract.ts";
+import type { FormatHeadInput, FormatHeadOutput, FormatHeadRunner } from "./format-head.ts";
+import { HINT_DIM, PROSODY_DIM } from "./format-head.ts";
 
 /** The part of an onnxruntime tensor the runner reads. */
 export interface TensorLike {
@@ -12,7 +14,11 @@ export interface TensorLike {
 
 /** The part of an onnxruntime module (web or node) the runner uses. */
 export interface OrtLike<T extends TensorLike> {
-  Tensor: new (type: "int64", data: BigInt64Array, dims: readonly number[]) => T;
+  Tensor: {
+    new (type: "int64", data: BigInt64Array, dims: readonly number[]): T;
+    new (type: "float32", data: Float32Array, dims: readonly number[]): T;
+    new (type: "bool", data: Uint8Array, dims: readonly number[]): T;
+  };
 }
 
 /** The part of an `InferenceSession` the runner uses. */
@@ -55,6 +61,36 @@ export function punctuationRunner<T extends TensorLike>(ort: OrtLike<T>, session
         ...(caseLogits ? { caseLogits } : {}),
         ...(deleteLogits ? { deleteLogits } : {}),
       };
+    },
+  };
+}
+
+/**
+ * SonoJot Formatting (the format head), text-only: `word_ids` int64 [1 x words],
+ * `surface_hints` float32 [1 x words x 8], zero `h_audio` [1 x words x audioDim]
+ * and `prosody` [1 x words x 6], `audio_on` [1 x 1] = 0 and an all-false
+ * `pad_mask`. Reads `punct_logits`, `span_logits`, `delete_logits` and `case_logits`.
+ */
+export function formatHeadRunner<T extends TensorLike>(ort: OrtLike<T>, session: () => SessionLike<T>): FormatHeadRunner {
+  return {
+    async run({ wordIds, hints, audioDim }: FormatHeadInput): Promise<FormatHeadOutput> {
+      const words = wordIds.length;
+      if (hints.length !== words * HINT_DIM) throw new Error("Invalid format head hints");
+      const feeds: Record<string, T> = {
+        word_ids: new ort.Tensor("int64", BigInt64Array.from(wordIds, BigInt), [1, words]),
+        surface_hints: new ort.Tensor("float32", hints, [1, words, HINT_DIM]),
+        h_audio: new ort.Tensor("float32", new Float32Array(words * audioDim), [1, words, audioDim]),
+        prosody: new ort.Tensor("float32", new Float32Array(words * PROSODY_DIM), [1, words, PROSODY_DIM]),
+        audio_on: new ort.Tensor("float32", new Float32Array(1), [1, 1]),
+        pad_mask: new ort.Tensor("bool", new Uint8Array(words), [1, words]),
+      };
+      const output = await session().run(feeds);
+      const read = (name: string) => {
+        const data = head(output, name, words);
+        if (!data) throw new Error(`Missing ${name} tensor`);
+        return data;
+      };
+      return { punct: read("punct_logits"), span: read("span_logits"), delete: read("delete_logits"), case: read("case_logits") };
     },
   };
 }

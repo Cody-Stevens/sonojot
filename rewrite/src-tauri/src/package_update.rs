@@ -351,13 +351,17 @@ fn is_polkit_agent(comm: &str) -> bool {
         || matches!(comm.as_str(), "gnome-shell" | "cinnamon" | "soteria")
 }
 
-/// Terminals to try, in order: the desktop's choice, then common ones. Each
-/// is a program and the arguments that come before the command it runs.
+/// Terminals to try, in order: the desktop's choice (xdg-terminal-exec,
+/// `$TERMINAL`, Debian's `x-terminal-emulator` alternative), then common
+/// ones, including Fedora's Ptyxis and GNOME Console. Each is a program and
+/// the arguments that come before the command it runs.
 fn terminals(preferred: Option<&str>) -> Vec<(String, Vec<&'static str>)> {
     fn args(name: &str) -> Vec<&'static str> {
         match name {
             "xdg-terminal-exec" | "foot" | "kitty" => vec![],
-            "gnome-terminal" => vec!["--"],
+            "gnome-terminal" | "ptyxis" | "kgx" => vec!["--"],
+            // -e takes one string in these; -x runs the remaining arguments.
+            "xfce4-terminal" | "mate-terminal" => vec!["-x"],
             _ => vec!["-e"],
         }
     }
@@ -368,7 +372,10 @@ fn terminals(preferred: Option<&str>) -> Vec<(String, Vec<&'static str>)> {
     {
         list.push(name.to_owned());
     }
-    for name in ["foot", "kitty", "alacritty", "gnome-terminal", "konsole", "xterm"] {
+    for name in [
+        "x-terminal-emulator", "foot", "kitty", "alacritty", "gnome-terminal", "ptyxis", "kgx",
+        "konsole", "xfce4-terminal", "mate-terminal", "xterm",
+    ] {
         list.push(name.into());
     }
     let mut seen = Vec::new();
@@ -648,7 +655,10 @@ mod tests {
         let names: Vec<_> = list.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(
             names,
-            ["xdg-terminal-exec", "alacritty", "foot", "kitty", "gnome-terminal", "konsole", "xterm"]
+            [
+                "xdg-terminal-exec", "alacritty", "x-terminal-emulator", "foot", "kitty", "gnome-terminal",
+                "ptyxis", "kgx", "konsole", "xfce4-terminal", "mate-terminal", "xterm",
+            ]
         );
         let args = |name: &str| list.iter().find(|(n, _)| n == name).unwrap().1.clone();
         assert!(args("xdg-terminal-exec").is_empty());
@@ -656,12 +666,15 @@ mod tests {
         assert_eq!(args("alacritty"), ["-e"]);
         assert_eq!(args("gnome-terminal"), ["--"]);
         assert_eq!(args("xterm"), ["-e"]);
+        assert_eq!(args("x-terminal-emulator"), ["-e"]);
+        assert_eq!(args("ptyxis"), ["--"]);
+        assert_eq!(args("xfce4-terminal"), ["-x"]);
         let custom = terminals(Some("/opt/wezterm/bin/wezterm"));
         assert_eq!(custom[1], ("/opt/wezterm/bin/wezterm".into(), vec!["-e"]));
         // xdg-terminal-exec as $TERMINAL (Omarchy) and odd values add nothing.
-        assert_eq!(terminals(Some("xdg-terminal-exec")).len(), 7);
-        assert_eq!(terminals(Some("foot --server")).len(), 7);
-        assert_eq!(terminals(None).len(), 7);
+        assert_eq!(terminals(Some("xdg-terminal-exec")).len(), 12);
+        assert_eq!(terminals(Some("foot --server")).len(), 12);
+        assert_eq!(terminals(None).len(), 12);
     }
 
     #[test]

@@ -1,8 +1,9 @@
 //! Shortcut handoff on Linux. Wayland lets no application grab keys, so the
 //! compositor binds the shortcut and runs `SonoJot --shortcut press` (and
-//! `release` in hold mode). That short-lived process passes the event to the
-//! running app over a user-only Unix socket and exits before any GUI or
-//! worker code starts.
+//! `release` in hold mode). Desktop keybindings that report presses only
+//! (GNOME, KDE, Cinnamon custom shortcuts) run `--shortcut toggle`. That
+//! short-lived process passes the event to the running app over a user-only
+//! Unix socket and exits before any GUI or worker code starts.
 use std::{
     io::{Read, Write},
     os::unix::{
@@ -22,7 +23,7 @@ fn socket_path() -> Option<PathBuf> {
         .then(|| runtime.join(crate::flavor::SLUG).join("control.sock"))
 }
 
-/// Handle `--shortcut press|release` from argv. Returns the exit code when
+/// Handle `--shortcut press|release|toggle` from argv. Returns the exit code when
 /// this process was only a messenger.
 pub fn forward_from_args() -> Option<i32> {
     let mut args = std::env::args().skip(1);
@@ -42,8 +43,8 @@ pub fn forward_from_args() -> Option<i32> {
 }
 
 fn send(action: &str) -> Result<(), String> {
-    if !matches!(action, "press" | "release") {
-        return Err("Use --shortcut press or --shortcut release.".into());
+    if !matches!(action, "press" | "release" | "toggle") {
+        return Err("Use --shortcut toggle, --shortcut press or --shortcut release.".into());
     }
     let path = socket_path().ok_or("XDG_RUNTIME_DIR is not set.")?;
     let mut stream =
@@ -116,6 +117,10 @@ fn handle(app: &AppHandle, mut stream: UnixStream) {
         }
         Ok("release") => {
             crate::app::shortcut_event(app, ShortcutState::Released);
+            "ok"
+        }
+        Ok("toggle") => {
+            crate::app::shortcut_toggle(app);
             "ok"
         }
         _ => "unknown request",

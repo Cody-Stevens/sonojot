@@ -2,6 +2,38 @@
   "components": [
     {
       "catalogIds": [
+        "sonojot-desktop-en-v1"
+      ],
+      "kind": "model",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://huggingface.co/SonoJot/sonojot-desktop-en-v1/blob/95ea4079b1c3344809ca1bcb68eaff66def52185/LICENSE"
+    },
+    {
+      "catalogIds": [
+        "sonojot-mobile-en-v1"
+      ],
+      "kind": "model",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://huggingface.co/SonoJot/sonojot-mobile-en-v1/blob/4b7539e046d8aeacc34929b8bbf640ca232ab069/LICENSE"
+    },
+    {
+      "catalogIds": [
+        "sonojot-micro-en-v1"
+      ],
+      "kind": "model",
+      "license": "CC-BY-4.0",
+      "licenseUrl": "https://huggingface.co/SonoJot/sonojot-micro-en-v1/blob/a6390268096b89aede11c204a1ebdfe95b49f0b7/README.md"
+    },
+    {
+      "catalogIds": [
+        "sonojot-format-head-en-v1"
+      ],
+      "kind": "model",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://huggingface.co/SonoJot/sonojot-format-head-en-v1/blob/4e6ca11b2dc4944241f92b4944a14feffefa8ae6/LICENSE"
+    },
+    {
+      "catalogIds": [
         "granite-speech-4.1-2b-nar-q8"
       ],
       "kind": "model",

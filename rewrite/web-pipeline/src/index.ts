@@ -4,10 +4,21 @@ import { decodeAudio, resample } from "./audio.ts";
 import { supportsLanguage, UnsupportedLanguageError } from "./language.ts";
 import type { CacheInfo, LoadReport, ProgressEvent, Request, Response, TranscribeResult, WasmPaths, WorkerConfig } from "./protocol.ts";
 import type { CleanupMode } from "./text/contract.ts";
-import { HUGGING_FACE_MODEL_URLS } from "./models.ts";
+import { HUGGING_FACE_MODEL_URLS, type SpeechModel } from "./models.ts";
 
 export type { CacheInfo, CleanupMode, LoadReport, ProgressEvent, TranscribeResult, WasmPaths };
-export { PARAKEET, PUNCTUATION, ALL_FILES, HUGGING_FACE_MODEL_URLS, type ModelFile } from "./models.ts";
+export {
+  PARAKEET,
+  PUNCTUATION,
+  MICRO,
+  MICRO_PREPROCESSOR,
+  ALL_FILES,
+  HUGGING_FACE_MODEL_URLS,
+  speechPlan,
+  type ModelFile,
+  type SpeechModel,
+  type SpeechPlan,
+} from "./models.ts";
 export { supportsLanguage, SUPPORTED_LANGUAGES, UnsupportedLanguageError } from "./language.ts";
 export { decodeAudio };
 
@@ -16,14 +27,23 @@ export interface TranscriberOptions {
    * Where the model files are downloaded from. Default: the pinned Hugging
    * Face commits (`HUGGING_FACE_MODEL_URLS`). Otherwise a URL template with
    * {model}, {name} and {sha256}, or a map from model folder
-   * ("sonojot-parakeet-v1-web-q4", "sonojot-punct-v4") to a base URL.
+   * ("sonojot-parakeet-v1-web-q4", "sonojot-format-head-en-v1") to a base URL.
    * Files are verified against pinned SHA-256 values whatever the host.
    */
   modelUrl?: WorkerConfig["modelUrl"];
   /** "auto" (default) uses WebGPU for recognition when the browser has it. */
   device?: WorkerConfig["device"];
   /**
-   * SonoJot Punctuation (default true, 303 MB more to download). When false, the
+   * Which size of SonoJot speech model to run (English):
+   * - "parakeet" (default): SonoJot Parakeet, 375 MB, plus SonoJot Formatting (6.4 MB). Fewest word errors.
+   * - "micro": SonoJot Micro, 75 MB including its own formatting head. Smallest and fastest to load.
+   * "mobile" and "desktop" (SonoJot Mobile and Desktop Live) follow once their runtime is in the package.
+   * `speechPlan(model)` lists the exact files and sizes.
+   */
+  speechModel?: SpeechModel;
+  /**
+   * Formatting (default true): punctuation, capitals, written numbers and filler removal by
+   * SonoJot's format head (6.4 MB with "parakeet"; "micro" brings its own). When false, the
    * text keeps the speech model's own punctuation and gets the cleanup rules only.
    */
   punctuation?: boolean;
@@ -201,6 +221,7 @@ export function createTranscriber(options: TranscriberOptions = {}): Transcriber
     config: {
       modelUrl: options.modelUrl ?? HUGGING_FACE_MODEL_URLS,
       device: options.device ?? "auto",
+      speechModel: options.speechModel ?? "parakeet",
       punctuation: options.punctuation ?? true,
       maxAgeDays: options.maxAgeDays ?? 30,
       wasmPaths: resolveWasmPaths(options.wasmPaths),

@@ -36,7 +36,9 @@ let resuming = false;
 function current(): Transcriber {
   if (!transcriber) {
     const wasmPaths = import.meta.env.VITE_WASM_PATHS as WasmPaths | undefined; // see vite.config.ts
-    transcriber = createTranscriber({ modelUrl: MODEL_URL, device: device.value as "auto" | "webgpu" | "wasm", wasmPaths });
+    // ?speech=micro runs SonoJot Micro (75 MB) instead of SonoJot Parakeet (381 MB).
+    const speechModel = new URLSearchParams(location.search).get("speech") === "micro" ? "micro" : "parakeet";
+    transcriber = createTranscriber({ modelUrl: MODEL_URL, device: device.value as "auto" | "webgpu" | "wasm", wasmPaths, speechModel });
     transcriber.onProgress(show);
     reported = false;
     resuming = false;

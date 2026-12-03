@@ -12,8 +12,7 @@ type FeatureRoute<
   S extends string,
   I extends string,
 > = { tab: T; item?: I; sheet?: never } & (
-  | { stage?: never; from?: never }
-  | { stage: S; from?: StageOrigin }
+  { stage?: never; from?: never } | { stage: S; from?: StageOrigin }
 );
 
 export type Route =
@@ -85,8 +84,7 @@ export function backRoute(route: Route): Route {
   if (route.sheet) return { ...route, sheet: undefined };
   if (route.from === "settings-group")
     return { tab: "settings", stage: route.tab };
-  if (route.from === "settings-disk")
-    return { tab: "settings", stage: "disk" };
+  if (route.from === "settings-disk") return { tab: "settings", stage: "disk" };
   if (route.from === "settings" || route.tab === "settings")
     return { tab: "settings" };
   if (route.tab === "dictation") return { tab: "dictation" };

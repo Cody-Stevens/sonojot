@@ -22,8 +22,14 @@ const LIP_HEIGHT: f64 = 26.0;
 // Depth is physical pixels at every DPI; the horizontal margin is logical.
 const EDGE_HIT_DEPTH: i32 = 2;
 const EDGE_MARGIN: f64 = 32.0;
-const EDGE_DEBOUNCE: Duration = Duration::from_millis(16);
+const LIP_EDGE_MARGIN: f64 = 16.0;
+// Require a deliberate top-edge pause before revealing a hidden tab so normal
+// pointer trips to browser tabs or a desktop bar never pop it back open.
+const EDGE_DEBOUNCE: Duration = Duration::from_millis(500);
 const TEMPORARY_GRACE: Duration = Duration::from_millis(5000);
+const POST_CAPTURE_TEMPORARY_GRACE: Duration = Duration::from_millis(1200);
+const IDLE_COLLAPSE_GRACE: Duration = Duration::from_millis(600);
+const EXPAND_REVEAL_GRACE: Duration = Duration::from_millis(1200);
 const EDGE_POLL: Duration = Duration::from_millis(16);
 const MONITOR_POLL: Duration = Duration::from_millis(500);
 
@@ -33,8 +39,12 @@ struct TabGeometry {
     height: f64,
     full_height: f64,
     visible: bool,
-    // Reveal time of an edge-shown tab; cleared on pin, explicit show or hide.
+    // Reveal time of an edge-shown or dictation-shown hidden tab; cleared on pin, explicit show or hide.
     temporary_since: Option<Instant>,
+    temporary_grace: Duration,
+    // When a visible tab last expanded; gives non-hover reveals (tray, edge)
+    // a brief window before the native idle-collapse watchdog shuts the sheet.
+    expanded_since: Option<Instant>,
 }
 
 static TAB_GEOMETRY: Mutex<TabGeometry> = Mutex::new(TabGeometry {
@@ -44,6 +54,8 @@ static TAB_GEOMETRY: Mutex<TabGeometry> = Mutex::new(TabGeometry {
     full_height: TAB_HEIGHT,
     visible: false,
     temporary_since: None,
+    temporary_grace: TEMPORARY_GRACE,
+    expanded_since: None,
 });
 
 pub fn show_settings(app: &AppHandle) -> Result<(), String> {
@@ -111,6 +123,8 @@ pub fn set_screen_tab(
             geometry.visible = false;
             geometry.height = 0.0;
             geometry.temporary_since = None;
+            geometry.temporary_grace = TEMPORARY_GRACE;
+            geometry.expanded_since = None;
         }
         // The hidden window keeps a zero region and passthrough; the footprint
         // stays virtual so discovery works before the overlay exists.
@@ -138,12 +152,19 @@ pub fn set_screen_tab(
     } else {
         TAB_HEIGHT
     };
+    let target = if expanded { full_height } else { LIP_HEIGHT };
     {
         let mut geometry = TAB_GEOMETRY.lock().map_err(|e| e.to_string())?;
         if geometry.full_height != full_height {
             // Preserve the visible amount during a mode change, then settle to its new size.
             geometry.height = geometry.height.min(full_height);
             geometry.full_height = full_height;
+        }
+        // On Linux the tab snaps without animation and resizes to its visible
+        // footprint, so commit the target height before placing and showing it.
+        #[cfg(target_os = "linux")]
+        {
+            geometry.height = target;
         }
     }
     configure_tab_window(&window, focus)?;
@@ -159,7 +180,7 @@ pub fn set_screen_tab(
         .map_err(|e| e.to_string())?;
     window.show().map_err(|e| e.to_string())?;
     #[cfg(target_os = "linux")]
-    apply_tab_region(&window, start)?;
+    apply_tab_region(&window, target)?;
     // Commit visibility only after native show succeeds. Otherwise a transient
     // failure would leave a hidden tab marked visible and disable all retries.
     {
@@ -169,13 +190,34 @@ pub fn set_screen_tab(
             geometry.temporary_since.get_or_insert_with(Instant::now);
         } else {
             geometry.temporary_since = None;
+            geometry.temporary_grace = TEMPORARY_GRACE;
+        }
+        if expanded {
+            geometry.expanded_since.get_or_insert_with(Instant::now);
+        } else {
+            geometry.expanded_since = None;
         }
     }
     if focus {
         window.set_focus().map_err(|e| e.to_string())?;
     }
-    reveal_screen_tab(window, if expanded { full_height } else { LIP_HEIGHT });
+    #[cfg(not(target_os = "linux"))]
+    reveal_screen_tab(window, target);
     Ok(())
+}
+
+/// Called when dictation or meeting capture finishes: restart a temporarily
+/// revealed hidden tab's grace clock with a brief post-capture delay, and drop
+/// any initial expand grace on a normal visible tab so it collapses promptly.
+pub fn on_tab_capture_finished() {
+    if let Ok(mut geometry) = TAB_GEOMETRY.lock() {
+        if geometry.visible && geometry.temporary_since.is_some() {
+            geometry.temporary_since = Some(Instant::now());
+            geometry.temporary_grace = POST_CAPTURE_TEMPORARY_GRACE;
+        } else {
+            geometry.expanded_since = None;
+        }
+    }
 }
 
 pub fn screen_tab_has_focus(app: &AppHandle) -> bool {
@@ -190,10 +232,11 @@ pub fn temporary_conceal_due(app: &AppHandle) -> bool {
     if TAB_DRAGGING.load(Ordering::Acquire) {
         return false;
     }
-    let (visible, since, revealed) = match TAB_GEOMETRY.lock() {
+    let (visible, since, grace, revealed) = match TAB_GEOMETRY.lock() {
         Ok(geometry) => (
             geometry.visible,
             geometry.temporary_since,
+            geometry.temporary_grace,
             revealed_rect(geometry.placement, geometry.height),
         ),
         Err(_) => return false,
@@ -205,7 +248,32 @@ pub fn temporary_conceal_due(app: &AppHandle) -> bool {
         .zip(revealed)
         .is_some_and(|(point, rect)| inside(rect, point))
         || screen_tab_has_focus(app);
-    temporary_expired(since, Instant::now(), occupied)
+    temporary_expired_after(since, Instant::now(), occupied, grace)
+}
+
+/// Recheck whether a non-temporary expanded drawer can collapse back to its lip
+/// because the live pointer and keyboard focus are both outside it.
+pub fn idle_collapse_due(app: &AppHandle) -> bool {
+    if TAB_DRAGGING.load(Ordering::Acquire) {
+        return false;
+    }
+    let (visible, temporary_since, height, revealed) = match TAB_GEOMETRY.lock() {
+        Ok(geometry) => (
+            geometry.visible,
+            geometry.temporary_since,
+            geometry.height,
+            revealed_rect(geometry.placement, geometry.height),
+        ),
+        Err(_) => return false,
+    };
+    if !visible || temporary_since.is_some() || height <= LIP_HEIGHT + 0.5 {
+        return false;
+    }
+    let Some(point) = poll_cursor(app) else {
+        return false;
+    };
+    let occupied = revealed.is_some_and(|rect| inside(rect, point)) || screen_tab_has_focus(app);
+    !occupied
 }
 
 /// Physical-pixel rectangle: left, top, right, bottom.
@@ -258,6 +326,49 @@ fn edge_footprint(
         (x + width).min(right),
         top + EDGE_HIT_DEPTH,
     ))
+}
+
+/// Narrower top-edge zone right above the 50 px lip on Linux: used only when a
+/// desktop bar sits between the screen edge and the collapsed lip.
+#[cfg(any(target_os = "linux", test))]
+fn lip_edge_footprint(
+    saved: Option<&str>,
+    cursor: (i32, i32),
+    monitors: &[TabMonitor],
+) -> Option<EdgeRect> {
+    let monitor = tab_monitor(saved, Some(cursor), monitors)?;
+    let (left, top, right, _) = monitor.rect;
+    let width = ((LIP_WIDTH + 2.0 * LIP_EDGE_MARGIN) * monitor.scale).round() as i32;
+    let x = left + (right - left - width) / 2;
+    Some((
+        x.max(left),
+        top,
+        (x + width).min(right),
+        top + EDGE_HIT_DEPTH,
+    ))
+}
+
+/// Linux screen-tab window geometry in physical pixels: (x, y, width, height).
+/// Collapsed shrinks the native window to the 50x26 lip so no transparent
+/// apron covers apps near the top edge; expanded matches idle (600x74) or
+/// recording (600x104) directly.
+#[cfg(any(target_os = "linux", test))]
+fn linux_tab_bounds(
+    placement: (i32, i32, u32, u32, u64),
+    height: f64,
+    full_height: f64,
+) -> (i32, i32, u32, u32) {
+    let (x, y, full_width, _, scale_bits) = placement;
+    let scale = f64::from_bits(scale_bits);
+    if height <= LIP_HEIGHT + 0.5 {
+        let width = (LIP_WIDTH * scale).round().max(1.0) as u32;
+        let height = (LIP_HEIGHT * scale).round().max(1.0) as u32;
+        let lip_x = x + (full_width as i32 - width as i32) / 2;
+        (lip_x, y, width, height)
+    } else {
+        let height = (full_height * scale).round().max(1.0) as u32;
+        (x, y, full_width, height)
+    }
 }
 
 /// The screen pixels the revealed paper occupies: a band of the current reveal
@@ -326,8 +437,18 @@ impl EdgeReveal {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn temporary_expired(revealed: Instant, now: Instant, occupied: bool) -> bool {
-    !occupied && now.duration_since(revealed) >= TEMPORARY_GRACE
+    temporary_expired_after(revealed, now, occupied, TEMPORARY_GRACE)
+}
+
+fn temporary_expired_after(
+    revealed: Instant,
+    now: Instant,
+    occupied: bool,
+    grace: Duration,
+) -> bool {
+    !occupied && now.duration_since(revealed) >= grace
 }
 
 #[cfg(windows)]
@@ -343,9 +464,45 @@ fn poll_cursor(app: &AppHandle) -> Option<(i32, i32)> {
     if crate::hyprland::active() {
         return crate::hyprland::cursor_physical();
     }
+    // A native Wayland window cannot read the global pointer; tao then
+    // reports (0, 0), which must not count as a position.
+    #[cfg(target_os = "linux")]
+    if !crate::linux_desktop::can_place_windows() {
+        return None;
+    }
     app.get_webview_window("overlay")
         .and_then(|window| window.cursor_position().ok())
         .map(|p| (p.x as i32, p.y as i32))
+}
+
+/// Resize and move the Linux screen tab window in physical pixels.
+#[cfg(target_os = "linux")]
+fn place_linux_tab_window(
+    window: &tauri::WebviewWindow,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+) -> Result<(), String> {
+    if crate::hyprland::active() {
+        let scale = window.scale_factor().map_err(|e| e.to_string())?;
+        let title = window.title().map_err(|e| e.to_string())?;
+        let logical = |value: i32| (f64::from(value) / scale).round() as i32;
+        let logical_size = |value: u32| (f64::from(value) / scale).round().max(1.0) as i32;
+        return crate::hyprland::place_window(
+            &title,
+            logical(x),
+            logical(y),
+            logical_size(width),
+            logical_size(height),
+        );
+    }
+    window
+        .set_size(tauri::PhysicalSize::new(width, height))
+        .map_err(|e| e.to_string())?;
+    window
+        .set_position(tauri::PhysicalPosition::new(x, y))
+        .map_err(|e| e.to_string())
 }
 
 /// Wayland clients cannot position their windows; on Hyprland the compositor
@@ -365,13 +522,37 @@ pub(crate) fn move_window(window: &tauri::WebviewWindow, x: i32, y: i32) -> Resu
 
 /// A bar along the top of the display (Omarchy's, on Linux) stays visible:
 /// the tab hangs below it instead of under it.
-fn top_bar_height(x: i32, y: i32) -> i32 {
+fn top_bar_height(app: &AppHandle, x: i32, y: i32) -> i32 {
     #[cfg(target_os = "linux")]
-    if crate::hyprland::active() {
-        return crate::hyprland::top_reserved_physical(x, y);
+    {
+        if crate::hyprland::active() {
+            return crate::hyprland::top_reserved_physical(x, y);
+        }
+        // X11 desktops (GNOME on Xorg, Cinnamon, MATE, Xfce, KDE) publish
+        // panels through the work area; a top panel moves its top edge down.
+        if crate::linux_desktop::can_place_windows() {
+            return app
+                .available_monitors()
+                .ok()
+                .and_then(|monitors| {
+                    monitors.into_iter().find(|m| m.position().x == x && m.position().y == y).map(|m| {
+                        work_area_top_inset(m.position().y, m.size().height, m.work_area().position.y)
+                    })
+                })
+                .unwrap_or(0);
+        }
     }
-    let _ = (x, y);
+    let _ = (app, x, y);
     0
+}
+
+/// The space a top panel holds, from a monitor's top edge and its work area.
+/// Implausible work areas (a whole-desktop union, a bottom-only panel) count
+/// as none.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn work_area_top_inset(monitor_top: i32, monitor_height: u32, work_top: i32) -> i32 {
+    let inset = work_top - monitor_top;
+    if inset > 0 && inset < monitor_height as i32 / 4 { inset } else { 0 }
 }
 
 fn tab_monitors(app: &AppHandle) -> Result<Vec<TabMonitor>, String> {
@@ -439,6 +620,7 @@ fn ensure_edge_watcher(app: &AppHandle) -> Result<(), String> {
             let mut bar_epoch = 0u64;
             let mut bar_settle: Option<Instant> = None;
             let mut edge_pushed = false;
+            let mut idle_outside_since: Option<Instant> = None;
             tab_diagnostic("tab-edge-watcher-started", 0, EDGE_POLL.as_millis() as u64);
             loop {
                 std::thread::sleep(EDGE_POLL);
@@ -488,13 +670,26 @@ fn ensure_edge_watcher(app: &AppHandle) -> Result<(), String> {
                     }
                 }
                 let cursor = poll_cursor(&app);
-                let (visible, temporary_since, revealed, saved, generation, height) = {
+                let (
+                    visible,
+                    temporary_since,
+                    temporary_grace,
+                    expanded_since,
+                    placement,
+                    revealed,
+                    saved,
+                    generation,
+                    height,
+                ) = {
                     let Ok(geometry) = TAB_GEOMETRY.lock() else {
                         continue;
                     };
                     (
                         geometry.visible,
                         geometry.temporary_since,
+                        geometry.temporary_grace,
+                        geometry.expanded_since,
+                        geometry.placement,
                         revealed_rect(geometry.placement, geometry.height),
                         geometry.monitor.clone(),
                         TAB_GENERATION.load(Ordering::Acquire),
@@ -506,23 +701,34 @@ fn ensure_edge_watcher(app: &AppHandle) -> Result<(), String> {
                 let occupied = cursor
                     .zip(footprint)
                     .is_some_and(|(point, rect)| inside(rect, point));
-                // Linux: a desktop bar sits between the screen edge and the lip,
-                // so pushing against the edge opens a tab that shows its lip.
+                // Linux: when a desktop bar sits between the screen edge and the
+                // lip, pushing against the edge directly above the lip opens it.
                 // Once per push: the pointer must leave the edge to fire again.
                 #[cfg(target_os = "linux")]
                 {
-                    let lip_only = visible && temporary_since.is_none() && height <= LIP_HEIGHT + 0.5;
-                    if occupied && !edge_pushed && lip_only {
+                    let lip_zone = cursor
+                        .and_then(|point| lip_edge_footprint(saved.as_deref(), point, &monitors));
+                    let has_top_bar = placement
+                        .zip(lip_zone)
+                        .is_some_and(|((_, tab_y, _, _, _), (_, edge_top, _, _))| {
+                            tab_y > edge_top
+                        });
+                    let lip_edge_occupied = cursor
+                        .zip(lip_zone)
+                        .is_some_and(|(point, rect)| inside(rect, point));
+                    let lip_only =
+                        visible && temporary_since.is_none() && height <= LIP_HEIGHT + 0.5;
+                    if lip_edge_occupied && !edge_pushed && lip_only && has_top_bar {
                         if let Some(runtime) = app.try_state::<Arc<Runtime>>() {
                             if runtime.inner().expand_tab_from_edge(&app).is_err() {
                                 tab_diagnostic("tab-edge-expand-failed", 0, generation);
                             }
                         }
                     }
-                    edge_pushed = occupied;
+                    edge_pushed = lip_edge_occupied;
                 }
                 #[cfg(not(target_os = "linux"))]
-                let _ = (&mut edge_pushed, height);
+                let _ = (&mut edge_pushed, placement);
                 if reveal.tick(visible, generation, footprint, occupied, now) {
                     tab_diagnostic(
                         "tab-edge-trigger",
@@ -544,11 +750,42 @@ fn ensure_edge_watcher(app: &AppHandle) -> Result<(), String> {
                         .zip(revealed)
                         .is_some_and(|(point, rect)| inside(rect, point))
                         || screen_tab_has_focus(&app);
-                    if temporary_expired(since, Instant::now(), occupied) {
+                    if temporary_expired_after(since, Instant::now(), occupied, temporary_grace) {
                         if let Some(runtime) = app.try_state::<Arc<Runtime>>() {
                             let _ = runtime.inner().conceal_temporary_tab(&app);
                         }
                     }
+                    idle_outside_since = None;
+                } else if visible
+                    && height > LIP_HEIGHT + 0.5
+                    && !TAB_DRAGGING.load(Ordering::Acquire)
+                {
+                    // Native safety net: if the WebView missed pointerleave (common on
+                    // Wayland/WebKitGTK when leaving a floating overlay or after capture),
+                    // shut the idle drawer back to its lip once the pointer stays outside.
+                    if let Some(point) = cursor {
+                        let occupied = revealed.is_some_and(|rect| inside(rect, point))
+                            || screen_tab_has_focus(&app);
+                        if occupied {
+                            idle_outside_since = None;
+                        } else {
+                            let outside_since = *idle_outside_since.get_or_insert(now);
+                            let reveal_ready = expanded_since
+                                .is_none_or(|at| now.duration_since(at) >= EXPAND_REVEAL_GRACE);
+                            if reveal_ready
+                                && now.duration_since(outside_since) >= IDLE_COLLAPSE_GRACE
+                            {
+                                idle_outside_since = None;
+                                if let Some(runtime) = app.try_state::<Arc<Runtime>>() {
+                                    let _ = runtime.inner().collapse_idle_tab(&app);
+                                }
+                            }
+                        }
+                    } else {
+                        idle_outside_since = None;
+                    }
+                } else {
+                    idle_outside_since = None;
                 }
             }
         })
@@ -560,17 +797,28 @@ fn ensure_edge_watcher(app: &AppHandle) -> Result<(), String> {
 }
 
 fn create_screen_tab(app: &AppHandle) -> Result<tauri::WebviewWindow, String> {
-    let window = WebviewWindowBuilder::new(
+    let builder = WebviewWindowBuilder::new(
         app,
         "overlay",
         WebviewUrl::App("index.html?view=overlay".into()),
     )
     .title("SonoJot screen tab")
-    .inner_size(TAB_WIDTH, TAB_WINDOW_HEIGHT)
+    .inner_size(
+        if cfg!(target_os = "linux") {
+            LIP_WIDTH
+        } else {
+            TAB_WIDTH
+        },
+        if cfg!(target_os = "linux") {
+            LIP_HEIGHT
+        } else {
+            TAB_WINDOW_HEIGHT
+        },
+    )
     // A fixed-size GTK window takes WebKit's natural 200 px height, so on
-    // Linux the tab stays resizable (the Hyprland rule pins its size) and its
-    // transparent area no longer covers the top of the windows beneath.
-    .resizable(cfg!(not(target_os = "linux")))
+    // Linux the tab stays resizable and resizes to match its visible shape
+    // (50x26 lip when collapsed, 600x74 idle, 600x104 recording).
+    .resizable(cfg!(target_os = "linux"))
     .decorations(false)
     .transparent(true)
     .background_color(Color(0, 0, 0, 0))
@@ -579,9 +827,22 @@ fn create_screen_tab(app: &AppHandle) -> Result<tauri::WebviewWindow, String> {
     .skip_taskbar(true)
     .focused(false)
     .focusable(false)
-    .visible(false)
-    .build()
-    .map_err(|e| e.to_string())?;
+    .visible(false);
+    #[cfg(target_os = "linux")]
+    let builder = builder.min_inner_size(1.0, 1.0);
+    let window = builder.build().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    {
+        let shown = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            use gtk::prelude::{ContainerExt, WidgetExt};
+            let Ok(gtk_window) = shown.gtk_window() else { return };
+            gtk_window.set_size_request(1, 1);
+            for child in gtk_window.children() {
+                child.set_size_request(1, 1);
+            }
+        });
+    }
     {
         let mut geometry = TAB_GEOMETRY.lock().map_err(|e| e.to_string())?;
         geometry.placement = None;
@@ -589,6 +850,8 @@ fn create_screen_tab(app: &AppHandle) -> Result<tauri::WebviewWindow, String> {
         geometry.full_height = TAB_HEIGHT;
         geometry.visible = false;
         geometry.temporary_since = None;
+        geometry.temporary_grace = TEMPORARY_GRACE;
+        geometry.expanded_since = None;
     }
     Ok(window)
 }
@@ -617,7 +880,7 @@ pub(crate) fn place_screen_tab_on_monitors(
     let width = (TAB_WIDTH * scale).round() as u32;
     let height = (TAB_WINDOW_HEIGHT * scale).round() as u32;
     let x = monitor.rect.0 + (monitor.rect.2 - monitor.rect.0 - width as i32) / 2;
-    let y = monitor.rect.1 + top_bar_height(monitor.rect.0, monitor.rect.1);
+    let y = monitor.rect.1 + top_bar_height(window.app_handle(), monitor.rect.0, monitor.rect.1);
     let placement = (x, y, width, height, scale.to_bits());
     let (changed, region_height, full_height, visible) = {
         let geometry = TAB_GEOMETRY.lock().map_err(|e| e.to_string())?;
@@ -630,23 +893,42 @@ pub(crate) fn place_screen_tab_on_monitors(
         )
     };
     // Hyprland can apply its own placement as the window maps. This runs on
-    // every display poll, so a misplaced tab is corrected within 500 ms.
+    // every display poll, so a misplaced or mis-sized tab is corrected within 500 ms.
     #[cfg(target_os = "linux")]
     let changed = changed
         || (visible
             && crate::hyprland::active()
             && window.title().is_ok_and(|title| {
-                let expected = (
-                    (f64::from(x) / scale).round() as i32,
-                    (f64::from(y - ((full_height - region_height) * scale).round() as i32) / scale).round() as i32,
-                );
-                crate::hyprland::window_position(&title).is_some_and(|at| at != expected)
+                let (wx, wy, ww, wh) = linux_tab_bounds(placement, region_height, full_height);
+                let ex = (f64::from(wx) / scale).round() as i32;
+                let ey = (f64::from(wy) / scale).round() as i32;
+                let ew = (f64::from(ww) / scale).round().max(1.0) as i32;
+                let eh = (f64::from(wh) / scale).round().max(1.0) as i32;
+                crate::hyprland::window_geometry(&title).is_some_and(|(gx, gy, gw, gh)| {
+                    (gx - ex).abs() > 1
+                        || (gy - ey).abs() > 1
+                        || (gw - ew).abs() > 1
+                        || (gh - eh).abs() > 1
+                })
             }));
     if changed {
-        move_window(window, x, y - ((full_height - region_height) * scale).round() as i32)?;
-        window
-            .set_size(tauri::PhysicalSize::new(width, height))
-            .map_err(|e| e.to_string())?;
+        #[cfg(target_os = "linux")]
+        {
+            let target_height = if region_height > 0.0 {
+                region_height
+            } else {
+                LIP_HEIGHT
+            };
+            let (wx, wy, ww, wh) = linux_tab_bounds(placement, target_height, full_height);
+            place_linux_tab_window(window, wx, wy, ww, wh)?;
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            move_window(window, x, y - ((full_height - region_height) * scale).round() as i32)?;
+            window
+                .set_size(tauri::PhysicalSize::new(width, height))
+                .map_err(|e| e.to_string())?;
+        }
         {
             let mut geometry = TAB_GEOMETRY.lock().map_err(|e| e.to_string())?;
             geometry.monitor = monitor.name.clone();
@@ -814,6 +1096,7 @@ async fn drag_screen_tab_linux(window: &tauri::WebviewWindow) -> Result<(), Stri
     place_screen_tab(window)
 }
 
+#[cfg(not(target_os = "linux"))]
 fn reveal_screen_tab(window: tauri::WebviewWindow, target: f64) {
     let generation = TAB_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
     let start = TAB_GEOMETRY.lock().map(|g| g.height).unwrap_or(LIP_HEIGHT);
@@ -1019,42 +1302,101 @@ fn tab_region_writer(
         if TAB_DRAGGING.load(Ordering::Acquire) {
             return Ok(());
         }
-        // The same paper shape as the Windows region, in logical pixels: the
-        // sheet takes input only while revealed, the hanging lip always.
-        let sheet_height = full_height - LIP_HEIGHT;
-        let clipped_top = full_height - height;
-        let mut rectangles = Vec::new();
-        if height > 0.0 {
-            rectangles.push(((TAB_WIDTH - LIP_WIDTH) / 2.0, sheet_height - 8.0, LIP_WIDTH, LIP_HEIGHT + 8.0));
-        }
-        if height > LIP_HEIGHT {
-            rectangles.push((0.0, 0.0, TAB_WIDTH, sheet_height));
-        }
+        let collapsed = height <= LIP_HEIGHT + 0.5;
+        let logical_size = if height <= 0.0 {
+            None
+        } else if collapsed {
+            Some((LIP_WIDTH.round() as i32, LIP_HEIGHT.round() as i32))
+        } else {
+            Some((TAB_WIDTH.round() as i32, full_height.round() as i32))
+        };
+        let rectangles = linux_tab_input_shape(height, full_height);
         let shown = window.clone();
         window
             .run_on_main_thread(move || {
-                use gtk::prelude::WidgetExt;
+                use gtk::prelude::{ContainerExt, GtkWindowExt, WidgetExt};
                 let Ok(gtk_window) = shown.gtk_window() else { return };
+                gtk_window.set_size_request(1, 1);
+                for child in gtk_window.children() {
+                    child.set_size_request(1, 1);
+                }
+                if let Some((w, h)) = logical_size {
+                    gtk_window.resize(w, h);
+                }
                 let region = gtk::cairo::Region::create();
                 for (x, y, w, h) in &rectangles {
-                    let top = y.max(clipped_top);
-                    if y + h > top {
-                        let _ = region.union_rectangle(&gtk::cairo::RectangleInt::new(
-                            x.round() as i32,
-                            top.round() as i32,
-                            w.round() as i32,
-                            (y + h - top).round() as i32,
-                        ));
-                    }
+                    let _ = region.union_rectangle(&gtk::cairo::RectangleInt::new(
+                        x.round() as i32,
+                        y.round() as i32,
+                        w.round() as i32,
+                        h.round() as i32,
+                    ));
                 }
                 gtk_window.input_shape_combine_region(Some(&region));
+                // Force a Wayland surface commit so the compositor picks up
+                // the updated input region even when nothing repainted.
+                gtk_window.queue_draw();
             })
             .map_err(|e| e.to_string())?;
-        if let Some((x, y, _, _, _)) = placement {
-            move_window(&window, x, y - ((full_height - height) * scale).round() as i32)?;
+        if height > 0.0 {
+            if let Some(placement) = placement {
+                let (wx, wy, ww, wh) = linux_tab_bounds(placement, height, full_height);
+                place_linux_tab_window(&window, wx, wy, ww, wh)?;
+            }
         }
+        let _ = scale;
         Ok(())
     })
+}
+
+/// Bottom corner radius of the drawn sheet and lip (`.tab-sheet` and
+/// `.tab-lip` in ScreenTab.svelte).
+#[cfg_attr(not(any(test, target_os = "linux")), allow(dead_code))]
+const PAPER_RADIUS: f64 = 8.0;
+
+/// Push `rect` with its two bottom corners rounded, one row per pixel through
+/// the corner band, so the transparent corners stay click-through.
+#[cfg_attr(not(any(test, target_os = "linux")), allow(dead_code))]
+fn push_bottom_rounded(out: &mut Vec<(f64, f64, f64, f64)>, (x, y, w, h): (f64, f64, f64, f64), radius: f64) {
+    let radius = radius.min(h).min(w / 2.0).max(0.0);
+    if h - radius > 0.0 {
+        out.push((x, y, w, h - radius));
+    }
+    let rows = radius.ceil() as usize;
+    for row in 0..rows {
+        // Distance below the corner circles' centres, at the middle of the row.
+        let dy = row as f64 + 0.5;
+        let inset = (radius - (radius * radius - dy * dy).max(0.0).sqrt()).round();
+        let top = y + h - radius + row as f64;
+        let width = w - 2.0 * inset;
+        if width > 0.0 {
+            out.push((x + inset, top, width, 1.0));
+        }
+    }
+}
+
+/// Window-local rectangles that take pointer input on Linux: exactly the paper
+/// that is drawn. Collapsed, the 50x26 window is the lip; expanded, it is the
+/// sheet across the top with the lip hanging below its centre. The rounded
+/// bottom corners and everything beside the lip let clicks through to the
+/// windows underneath.
+#[cfg_attr(not(any(test, target_os = "linux")), allow(dead_code))]
+fn linux_tab_input_shape(height: f64, full_height: f64) -> Vec<(f64, f64, f64, f64)> {
+    let mut out = Vec::new();
+    if height <= 0.0 {
+        return out;
+    }
+    if height <= LIP_HEIGHT + 0.5 {
+        push_bottom_rounded(&mut out, (0.0, 0.0, LIP_WIDTH, LIP_HEIGHT), PAPER_RADIUS);
+        return out;
+    }
+    let sheet_height = full_height - LIP_HEIGHT;
+    let lip_x = (TAB_WIDTH - LIP_WIDTH) / 2.0;
+    // The sheet's own rounded corners are far from the lip, so the band under
+    // the lip's top stays solid where the two pieces of paper meet.
+    push_bottom_rounded(&mut out, (0.0, 0.0, TAB_WIDTH, sheet_height), PAPER_RADIUS);
+    push_bottom_rounded(&mut out, (lip_x, sheet_height, LIP_WIDTH, LIP_HEIGHT), PAPER_RADIUS);
+    out
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
@@ -1081,7 +1423,7 @@ fn tab_animation_enabled() -> bool {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn tab_animation_enabled() -> bool {
     false
 }
@@ -1089,6 +1431,14 @@ fn tab_animation_enabled() -> bool {
 /// A click-through status ring. It never takes keyboard focus or intercepts input.
 pub fn show_cursor(app: &AppHandle) -> Result<(), String> {
     close_cursor(app);
+    // GNOME, KDE Plasma and other Wayland desktops place new windows
+    // themselves and hide the pointer from apps, so a ring meant to follow
+    // the pointer would sit wherever the compositor put it. The screen tab
+    // still shows that dictation is running.
+    #[cfg(target_os = "linux")]
+    if !crate::linux_desktop::can_place_windows() {
+        return Ok(());
+    }
     let generation = CURSOR_GENERATION.load(Ordering::Acquire);
     let window = WebviewWindowBuilder::new(
         app,
@@ -1259,6 +1609,10 @@ fn cursor_position(window: &tauri::WebviewWindow) -> Option<(i32, i32)> {
         if crate::hyprland::active() {
             return crate::hyprland::cursor_physical().map(|(x, y)| (f64::from(x), f64::from(y)));
         }
+        #[cfg(target_os = "linux")]
+        if !crate::linux_desktop::can_place_windows() {
+            return None;
+        }
         window.cursor_position().ok().map(|p| (p.x, p.y))
     };
     let anchor = caret_anchor().or_else(pointer)?;
@@ -1415,7 +1769,19 @@ mod edge_reveal_tests {
     const FOOTPRINT: EdgeRect = (628, 0, 1292, 2);
 
     #[test]
-    fn entry_reveals_within_two_polls_and_failed_reveal_retries() {
+    fn x11_top_panels_push_the_tab_down_by_their_height() {
+        // GNOME's 32 px top bar on a 1080 px monitor at y = 0, and one at y = 1080.
+        assert_eq!(work_area_top_inset(0, 1080, 32), 32);
+        assert_eq!(work_area_top_inset(1080, 1080, 1112), 32);
+        // A bottom panel only (Cinnamon, Xfce defaults) or no panel.
+        assert_eq!(work_area_top_inset(0, 1080, 0), 0);
+        // A work area that is not this monitor's (a desktop-wide union).
+        assert_eq!(work_area_top_inset(1080, 1080, 0), 0);
+        assert_eq!(work_area_top_inset(0, 1080, 600), 0);
+    }
+
+    #[test]
+    fn entry_reveals_after_deliberate_debounce_and_failed_reveal_retries() {
         let start = Instant::now();
         let mut reveal = EdgeReveal::default();
         assert!(!reveal.tick(false, 1, Some(FOOTPRINT), true, start));
@@ -1424,15 +1790,27 @@ mod edge_reveal_tests {
             1,
             Some(FOOTPRINT),
             true,
-            start + Duration::from_millis(15)
+            start + EDGE_DEBOUNCE - Duration::from_millis(1)
         ));
-        assert!(reveal.tick(false, 1, Some(FOOTPRINT), true, start + EDGE_POLL));
-        assert!(!reveal.tick(false, 2, Some(FOOTPRINT), true, start + EDGE_POLL * 2));
+        let revealed = start + EDGE_DEBOUNCE;
+        assert!(reveal.tick(false, 1, Some(FOOTPRINT), true, revealed));
         // A failed native show advances the generation before returning its error.
-        for i in 3..65 {
-            assert!(!reveal.tick(false, 2, Some(FOOTPRINT), true, start + EDGE_POLL * i));
+        // Retrying waits for the 1 s backoff, then a fresh deliberate debounce.
+        let mut t = revealed;
+        for _ in 0..62 {
+            t += EDGE_POLL;
+            assert!(!reveal.tick(false, 2, Some(FOOTPRINT), true, t));
         }
-        assert!(reveal.tick(false, 2, Some(FOOTPRINT), true, start + EDGE_POLL * 65));
+        // Backoff elapsed; another EDGE_DEBOUNCE triggers retry.
+        let retry_start = revealed + Duration::from_secs(1) + EDGE_POLL;
+        assert!(!reveal.tick(false, 2, Some(FOOTPRINT), true, retry_start));
+        assert!(reveal.tick(
+            false,
+            2,
+            Some(FOOTPRINT),
+            true,
+            retry_start + EDGE_DEBOUNCE
+        ));
     }
 
     #[test]
@@ -1441,8 +1819,16 @@ mod edge_reveal_tests {
         let mut reveal = EdgeReveal::default();
         assert!(!reveal.tick(false, 1, Some(FOOTPRINT), true, start));
         assert!(!reveal.tick(false, 1, Some(FOOTPRINT), false, start + EDGE_POLL));
-        assert!(!reveal.tick(false, 1, Some(FOOTPRINT), true, start + EDGE_POLL * 2));
-        assert!(reveal.tick(false, 1, Some(FOOTPRINT), true, start + EDGE_POLL * 3));
+        let reentry = start + EDGE_POLL * 2;
+        assert!(!reveal.tick(false, 1, Some(FOOTPRINT), true, reentry));
+        assert!(!reveal.tick(
+            false,
+            1,
+            Some(FOOTPRINT),
+            true,
+            reentry + EDGE_DEBOUNCE - Duration::from_millis(1)
+        ));
+        assert!(reveal.tick(false, 1, Some(FOOTPRINT), true, reentry + EDGE_DEBOUNCE));
     }
 
     #[test]
@@ -1451,10 +1837,18 @@ mod edge_reveal_tests {
         let mut reveal = EdgeReveal::default();
         assert!(!reveal.tick(true, 1, Some(FOOTPRINT), true, start));
         assert!(!reveal.tick(false, 2, Some(FOOTPRINT), true, start + EDGE_POLL));
-        assert!(!reveal.tick(false, 2, Some(FOOTPRINT), true, start + EDGE_POLL * 2));
-        assert!(!reveal.tick(false, 2, Some(FOOTPRINT), false, start + EDGE_POLL * 3));
-        assert!(!reveal.tick(false, 2, Some(FOOTPRINT), true, start + EDGE_POLL * 4));
-        assert!(reveal.tick(false, 2, Some(FOOTPRINT), true, start + EDGE_POLL * 5));
+        assert!(!reveal.tick(
+            false,
+            2,
+            Some(FOOTPRINT),
+            true,
+            start + EDGE_POLL + EDGE_DEBOUNCE
+        ));
+        let exited = start + EDGE_POLL * 2 + EDGE_DEBOUNCE;
+        assert!(!reveal.tick(false, 2, Some(FOOTPRINT), false, exited));
+        let reentry = exited + EDGE_POLL;
+        assert!(!reveal.tick(false, 2, Some(FOOTPRINT), true, reentry));
+        assert!(reveal.tick(false, 2, Some(FOOTPRINT), true, reentry + EDGE_DEBOUNCE));
     }
 
     #[test]
@@ -1464,11 +1858,11 @@ mod edge_reveal_tests {
         assert!(!reveal.tick(false, 1, Some(FOOTPRINT), false, start));
         let later = start + Duration::from_secs(8 * 3600);
         assert!(!reveal.tick(false, 1, Some(FOOTPRINT), true, later));
-        assert!(reveal.tick(false, 1, Some(FOOTPRINT), true, later + EDGE_POLL));
+        assert!(reveal.tick(false, 1, Some(FOOTPRINT), true, later + EDGE_DEBOUNCE));
         // A long suspended poll cannot use its old debounce sample.
         let resumed = later + Duration::from_secs(3600);
         assert!(!reveal.tick(false, 1, Some(FOOTPRINT), true, resumed));
-        assert!(reveal.tick(false, 1, Some(FOOTPRINT), true, resumed + EDGE_POLL));
+        assert!(reveal.tick(false, 1, Some(FOOTPRINT), true, resumed + EDGE_DEBOUNCE));
     }
 
     #[test]
@@ -1479,8 +1873,73 @@ mod edge_reveal_tests {
         let moved = (1920, -1440, 2916, -1438);
         assert!(!reveal.tick(false, 1, Some(moved), true, start + EDGE_POLL));
         assert!(!reveal.tick(false, 1, None, false, start + EDGE_POLL * 2));
-        assert!(!reveal.tick(false, 1, Some(moved), true, start + EDGE_POLL * 3));
-        assert!(reveal.tick(false, 1, Some(moved), true, start + EDGE_POLL * 4));
+        let reentry = start + EDGE_POLL * 3;
+        assert!(!reveal.tick(false, 1, Some(moved), true, reentry));
+        assert!(reveal.tick(false, 1, Some(moved), true, reentry + EDGE_DEBOUNCE));
+    }
+
+    #[test]
+    fn linux_input_shape_matches_the_drawn_paper_not_its_bounding_box() {
+        let hit = |rects: &[(f64, f64, f64, f64)], (px, py): (f64, f64)| {
+            rects.iter().any(|&(x, y, w, h)| px >= x && px < x + w && py >= y && py < y + h)
+        };
+        assert!(linux_tab_input_shape(0.0, TAB_HEIGHT).is_empty(), "a hidden tab takes no input");
+        // Collapsed: the lip only, with its rounded bottom corners open.
+        let lip = linux_tab_input_shape(LIP_HEIGHT, TAB_HEIGHT);
+        assert!(hit(&lip, (25.0, 13.0)) && hit(&lip, (0.5, 0.5)) && hit(&lip, (49.5, 10.0)));
+        assert!(!hit(&lip, (0.5, 25.5)) && !hit(&lip, (49.5, 25.5)), "rounded lip corners pass clicks through");
+        assert!(!hit(&lip, (50.5, 5.0)) && !hit(&lip, (5.0, 26.5)));
+        for full in [TAB_HEIGHT, RECORDING_HEIGHT] {
+            let sheet = full - LIP_HEIGHT;
+            let shape = linux_tab_input_shape(full, full);
+            // The whole sheet face and the lip take input.
+            assert!(hit(&shape, (1.0, 1.0)) && hit(&shape, (599.0, 1.0)) && hit(&shape, (300.0, sheet - 1.0)));
+            assert!(hit(&shape, (300.0, full - 2.0)), "lip centre");
+            // Beside the lip, below the sheet: the windows underneath.
+            for point in [(10.0, sheet + 5.0), (590.0, full - 1.0), (274.0, sheet + 10.0), (326.0, sheet + 10.0)] {
+                assert!(!hit(&shape, point), "{point:?} must be click-through at {full}");
+            }
+            // The sheet's rounded bottom corners are open too.
+            assert!(!hit(&shape, (0.5, sheet - 0.5)) && !hit(&shape, (599.5, sheet - 0.5)));
+            // Nothing outside the canvas.
+            assert!(shape.iter().all(|&(x, y, w, h)| x >= 0.0 && y >= 0.0 && x + w <= TAB_WIDTH && y + h <= full));
+        }
+    }
+
+    #[test]
+    fn linux_tab_bounds_shrink_collapsed_window_to_lip_and_expand_for_drawer() {
+        // 3440x1440 monitor at (1920, -180), scale 1.0 -> full strip at x = 3340.
+        let placement = (3340, -180, 600, 104, 1.0f64.to_bits());
+        assert_eq!(
+            linux_tab_bounds(placement, LIP_HEIGHT, TAB_HEIGHT),
+            (3615, -180, 50, 26),
+            "collapsed Linux tab must only occupy the 50x26 lip"
+        );
+        assert_eq!(
+            linux_tab_bounds(placement, TAB_HEIGHT, TAB_HEIGHT),
+            (3340, -180, 600, 74),
+            "expanded idle drawer fits the 600x74 canvas"
+        );
+        assert_eq!(
+            linux_tab_bounds(placement, RECORDING_HEIGHT, RECORDING_HEIGHT),
+            (3340, -180, 600, 104),
+            "expanded recording drawer fits the 600x104 canvas"
+        );
+        // HiDPI 2.0 scale.
+        let hidpi = (1000, 0, 1200, 208, 2.0f64.to_bits());
+        assert_eq!(
+            linux_tab_bounds(hidpi, LIP_HEIGHT, TAB_HEIGHT),
+            (1550, 0, 100, 52)
+        );
+    }
+
+    #[test]
+    fn linux_lip_edge_footprint_stays_narrow_above_the_lip() {
+        let displays = [monitor("DP-1", (1920, -180, 5360, 1260), 1.0, true)];
+        let rect = lip_edge_footprint(None, (3640, -180), &displays).unwrap();
+        assert_eq!(rect.2 - rect.0, (LIP_WIDTH + 2.0 * LIP_EDGE_MARGIN) as i32);
+        assert!(inside(rect, (3640, -180)));
+        assert!(!inside(rect, (3400, -180)));
     }
 
     fn monitor(name: &str, rect: EdgeRect, scale: f64, primary: bool) -> TabMonitor {

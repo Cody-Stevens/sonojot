@@ -1,9 +1,20 @@
 {
   "schema": 1,
-  "next": [
-    "The Live preview switch now appears whenever SonoJot Parakeet is your speech model, including on Apple Silicon Macs, instead of saying it is not available. With another model on a Mac, it suggests choosing SonoJot Parakeet."
-  ],
+  "next": [],
   "releases": [
+    {
+      "version": "0.28.11",
+      "date": "2026-12-03",
+      "notes": [
+        "SonoJot's own speech models now come first: SonoJot Desktop Live is the recommended English default, SonoJot Mobile is lighter on the processor, and SonoJot Micro is the smallest download. They decode dictation in 20 to 30 second stretches and write their own punctuation, capitals and numbers with no separate punctuation download; Parakeet, Qwen, Moonshine and Whisper stay available under More models.",
+        "Punctuation is now called Formatting in Cleanup and On disk (now shown on Linux too). Speech models that do not bring their own punctuation use the 6 MB SonoJot Format Head instead of the 181 MB package, keeping already-written dates, times, versions and prices intact, keeping spoken years whole, and repairing stray mid-sentence periods and capitals.",
+        "Live preview now works with every speech model using the model you already chose, with no separate Moonshine Tiny Streaming download. Speech also lets you remove any installed model directly from its row and links to Manage on disk.",
+        "Compare models and Speech details now pull live benchmarks from SonoJot Open ASR Research, keep chart labels clear of dots and lines, and tuck older unbenchmarked models under Other models in this app.",
+        "First-run setup now offers Start at login (recommended and on by default) across Windows, Mac and Linux so SonoJot starts quietly in the system tray or menu bar, and setup cards fit the smallest window without scrolling.",
+        "On Mac, the menu-bar dictation sheet now tucks back up once your text is delivered unless you opened it yourself, pressed Keep, or it shows an error. On Linux, global shortcuts work on KDE Plasma and GNOME 48+, X11 desktops and clipboard fallbacks (xclip and xsel) are handled cleanly, Hyprland pastes into terminals with Ctrl+Shift+V, and the collapsed screen tab only takes clicks where it is drawn.",
+        "Fixed the microphone level meter bars in Shortcut and mic."
+      ]
+    },
     {
       "version": "0.28.10",
       "date": "2026-11-21",

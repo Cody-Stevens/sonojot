@@ -30,6 +30,11 @@ const { id, title, lede } = Astro.props;
     max-width: 60rem;
   }
 
+  .section-head .section-title {
+    padding-block: 0.08em 0.24em;
+    margin-block: -0.08em -0.24em;
+  }
+
   /* A one-sentence lede takes the whole measure; the head's width bounds it. */
   .section-head .lede {
     max-width: none;

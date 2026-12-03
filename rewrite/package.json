@@ -2,7 +2,7 @@
   "name": "sonojot",
   "private": true,
   "license": "Apache-2.0",
-  "version": "0.28.10",
+  "version": "0.28.11",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
@@ -11,12 +11,18 @@
     "check": "svelte-check --tsconfig ./tsconfig.json && tsc -p tsconfig.node.json",
     "test": "tsx --test src/lib/*.test.ts",
     "test:ui": "playwright test",
+    "e2e": "node e2e/run.mjs",
+    "e2e:update-baselines": "node e2e/run.mjs --update-baselines",
+    "e2e:strict": "node e2e/run.mjs --strict",
+    "e2e:live": "node e2e/live/run-live.mjs",
+    "e2e:fixtures": "node e2e/fixtures/generate-audio.mjs",
+    "e2e:sync-server": "npm --prefix ../sync-server run test:e2e",
     "format": "prettier --plugin prettier-plugin-svelte --write src index.html package.json tsconfig.json tsconfig.node.json vite.config.ts svelte.config.js",
     "format:check": "prettier --plugin prettier-plugin-svelte --check src index.html package.json tsconfig.json tsconfig.node.json vite.config.ts svelte.config.js",
     "tauri": "tauri"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.8.0",
+    "@tauri-apps/api": "~2.12.5",
     "@tauri-apps/plugin-dialog": "^2.4.0",
     "svelte": "^5.38.0",
     "zod": "^4.1.0"

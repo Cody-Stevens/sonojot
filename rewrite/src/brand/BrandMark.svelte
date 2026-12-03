@@ -3,7 +3,11 @@
   import symbolWhite from "./marks/sonojot-symbol-compact-white.svg";
   import lockupPine from "./marks/sonojot-horizontal-pine.svg";
   import lockupWhite from "./marks/sonojot-horizontal-white.svg";
-  let { variant = "symbol", ink = "auto" }: { variant?: "symbol" | "lockup"; ink?: "auto" | "light" | "dark" } = $props();
+  let {
+    variant = "symbol",
+    ink = "auto",
+  }: { variant?: "symbol" | "lockup"; ink?: "auto" | "light" | "dark" } =
+    $props();
 </script>
 
 <span

@@ -64,7 +64,8 @@ export class AppState {
     });
   }
   async restartToUpdate(): Promise<void> {
-    if (this.updateRestartBlockedReason || this.snapshot.update.installing) return;
+    if (this.updateRestartBlockedReason || this.snapshot.update.installing)
+      return;
     await this.perform("update-install", async () => {
       this.apply(await call("restart_to_update"));
     });
@@ -230,7 +231,9 @@ export class AppState {
     try {
       const next =
         action === "start"
-          ? microphoneTest ? await call("test_microphone") : await call("start_dictation")
+          ? microphoneTest
+            ? await call("test_microphone")
+            : await call("start_dictation")
           : action === "stop"
             ? await call("stop_dictation")
             : action === "stop-cleanup"

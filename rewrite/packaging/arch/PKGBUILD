@@ -25,7 +25,8 @@ depends=(
 optdepends=(
   'ffmpeg: import audio and video files into Meetings'
   'vulkan-icd-loader: GPU text cleanup and Qwen speech models with the Vulkan runtime'
-  'hyprland: global dictation shortcut and automatic paste'
+  'hyprland: dictation shortcut and automatic paste in a Hyprland session'
+  'xclip: copying text in X11 sessions'
 )
 makedepends=('cargo' 'nodejs' 'npm' 'libarchive')
 # The Tauri binary is already stripped; keep it byte for byte as in the .deb.

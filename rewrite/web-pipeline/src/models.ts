@@ -2,7 +2,7 @@
 // SHA-256 values before it is cached or loaded, whatever host serves it.
 
 export interface ModelFile {
-  /** Model folder on the host, e.g. "sonojot-punct-v4". */
+  /** Model folder on the host, e.g. "sonojot-format-head-en-v1". */
   model: string;
   /** File name inside that folder. */
   name: string;
@@ -54,49 +54,145 @@ export const PARAKEET = {
   },
 } as const satisfies { id: string; repo: string; revision: string; path: string; maxSeconds: number; files: Record<string, ModelFile> };
 
-/** SonoJot Punctuation v4 (CC BY-SA 4.0, 8-bit weights), unchanged from the desktop download. Adds casing. */
+/**
+ * SonoJot Formatting (Apache-2.0): the 6.25 MB Phase 10 format head, the same
+ * package the desktop installs for speech models without their own (see
+ * FORMAT_HEAD_PINS in rewrite/src-tauri/src/punctuation_model.rs). Punctuation,
+ * casing, written forms and filler removal in one pass, run text-only. It needs
+ * no tokenizer: an 8,192-word table maps words to ids.
+ */
 export const PUNCTUATION = {
-  id: "sonojot-punct-v4",
-  repo: "SonoJot/sonojot-punct-v4",
+  id: "sonojot-format-head-en-v1",
+  repo: "SonoJot/sonojot-format-head-en-v1",
   /** Hugging Face commit the files come from. */
-  revision: "2c242cbb72f54cf698d6aabfad5d84cacccef91f",
+  revision: "4e6ca11b2dc4944241f92b4944a14feffefa8ae6",
   files: {
     model: {
-      model: "sonojot-punct-v4",
-      name: "model.int8.onnx",
-      bytes: 146_682_294,
-      sha256: "5bd49ab7dfae3d7c0352852532db082a2beffc294adc3c70e17775a83208c3a2",
+      model: "sonojot-format-head-en-v1",
+      name: "format_head_desktop_int8.onnx",
+      bytes: 6_251_134,
+      sha256: "0d217b3098d2cafeff4e0584df9c0c8c51f79ad41600348fce4ffffab58340ad",
     },
-    tokenizer: {
-      model: "sonojot-punct-v4",
-      name: "tokenizer.json",
-      bytes: 34_363_188,
-      sha256: "609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f",
+    vocab: {
+      model: "sonojot-format-head-en-v1",
+      name: "format_head_vocab.json",
+      bytes: 167_527,
+      sha256: "d627c4d2bad59ef55c86852a81fe09b7f443584ce0c009036462b0c34c748b86",
     },
-    config: {
-      model: "sonojot-punct-v4",
-      name: "punct-config.json",
-      bytes: 2_500,
-      sha256: "250ff56bfa7c7070a1b9a42401fa0dd82eff50cfa52c62036f0550fa5a360c43",
+    profiles: {
+      model: "sonojot-format-head-en-v1",
+      name: "format_head_inference_profiles.json",
+      bytes: 5_040,
+      sha256: "a8c380b3635d21527bbc24f08ef73ebb38806da6cfe88163c3518dd88affa832",
     },
   },
-  /**
-   * What the desktop installer writes into this package's manifest.json, which the browser
-   * does not download: the delete threshold Clean uses and the casing thresholds. Source of
-   * truth: P4_DELETE_THRESHOLD and P4_CASE_THRESHOLDS in rewrite/src-tauri/src/punctuation_model.rs;
-   * test/models.test.ts fails when these drift from it. Update them with the model.
-   */
-  manifest: {
-    delete_threshold: 0.955,
-    case_thresholds: { raise: 0.8, upper: 0.7, lower_positional: 0.8, lower: 0.98 },
-  },
+  /** The desktop graph and thresholds, run as the desktop runs it for a third-party speech model. */
+  tier: "desktop",
 } as const satisfies {
   id: string;
   repo: string;
   revision: string;
   files: Record<string, ModelFile>;
-  manifest: { delete_threshold: number; case_thresholds: { raise: number; upper: number; lower_positional: number; lower: number } };
+  tier: "desktop" | "mobile" | "micro";
 };
+
+/**
+ * SonoJot Micro EN v1 (CC BY 4.0 weights, Apache-2.0 formatting head): a
+ * FastConformer TDT fine-tune of nvidia/parakeet-tdt_ctc-110m, in the
+ * sherpa-onnx layout (separate prediction network and joiner). The browser
+ * uses the same 4-bit block-128 encoder as the desktop (`b128_pe1250`, up to
+ * 100 s per piece): on 11 public clips it matched the desktop's words on 214 of
+ * 215, where the block-64 file differed on 5. Micro brings its own formatting
+ * head (`format_head/`), so it needs no separate formatting download: about
+ * 75 MB in all, against 381 MB for SonoJot Parakeet.
+ * Sizes from the Hub, hashes from the repository's SHA256SUMS at `revision`.
+ */
+export const MICRO = {
+  id: "sonojot-micro-en-v1",
+  repo: "SonoJot/sonojot-micro-en-v1",
+  revision: "a6390268096b89aede11c204a1ebdfe95b49f0b7",
+  /** Longest audio piece the trimmed positional table supports (1,250 frames of 80 ms). */
+  maxSeconds: 95,
+  files: {
+    encoder: { model: "sonojot-micro-en-v1", name: "encoder.b128_pe1250.int8.onnx", bytes: 63_060_112, sha256: "e007aa7a8dcafd403613a4074f2ebae1a70267230dbfbc75e0105b1446f0eb2a" },
+    decoder: { model: "sonojot-micro-en-v1", name: "decoder.int8.onnx", bytes: 3_981_473, sha256: "eb82d6c2b4d603839f70397dab90ec38c5650ae6066d469975347461af4625b0" },
+    joiner: { model: "sonojot-micro-en-v1", name: "joiner.int8.onnx", bytes: 1_424_659, sha256: "f5090c59026e24a8e5a9282c6be2f988d8192561c576cbbafc9ec54967bd1f9b" },
+    vocab: { model: "sonojot-micro-en-v1", name: "tokens.txt", bytes: 9_953, sha256: "450e56bd2f036fe5b6aa821865838cc5aa9d8b0106134ce9a9ba0664abe6cd10" },
+  },
+  /** Micro's own formatting head: the micro-tier graph, run in Mode B like the desktop runs it. */
+  formatting: {
+    model: { model: "sonojot-micro-en-v1", name: "format_head/format_head_micro_int8.onnx", bytes: 6_120_076, sha256: "871bf34d9444b09394722d61a0d14b78b47c856a6a4d2bb130f7ecbdc59acb43" },
+    vocab: { model: "sonojot-micro-en-v1", name: "format_head/format_head_vocab.json", bytes: 167_527, sha256: "d627c4d2bad59ef55c86852a81fe09b7f443584ce0c009036462b0c34c748b86" },
+    profiles: { model: "sonojot-micro-en-v1", name: "format_head/format_head_inference_profiles.json", bytes: 5_040, sha256: "a8c380b3635d21527bbc24f08ef73ebb38806da6cfe88163c3518dd88affa832" },
+  },
+} as const satisfies {
+  id: string;
+  repo: string;
+  revision: string;
+  maxSeconds: number;
+  files: Record<string, ModelFile>;
+  formatting: Record<"model" | "vocab" | "profiles", ModelFile>;
+};
+
+/**
+ * Micro's 80-band log-mel preprocessor: `nemo80.onnx` from onnx-asr 0.12.0
+ * (MIT), the same source as SonoJot Parakeet's `nemo128.onnx`. It lives in the
+ * `web/` folder of Micro's repository at `revision`.
+ */
+export const MICRO_PREPROCESSOR = {
+  id: "sonojot-micro-en-v1-web",
+  repo: "SonoJot/sonojot-micro-en-v1",
+  /** Hugging Face commit that added `web/nemo80.onnx`. */
+  revision: "fa1ea6fc40a849aa59d3e9f5c2491b40669bc3fb",
+  path: "web",
+  file: { model: "sonojot-micro-en-v1-web", name: "nemo80.onnx", bytes: 89_473, sha256: "7ab6b0d1f57832e56f59aa7cab4289de50df7f8d5296cdfd281d9c9b7b8d73e0" },
+} as const satisfies { id: string; repo: string; revision: string; path: string; file: ModelFile };
+
+/** The speech models the browser can run. "mobile" and "desktop" need the Granite CTC runtime first. */
+export type SpeechModel = "parakeet" | "micro";
+
+/** Everything one speech model needs in the browser. */
+export interface SpeechPlan {
+  speech: SpeechModel;
+  maxSeconds: number;
+  asr: { preprocessor: ModelFile; encoder: ModelFile; decoder: ModelFile; joiner?: ModelFile; vocab: ModelFile };
+  /** The formatting head to run, when formatting is on. */
+  formatting?: {
+    model: ModelFile;
+    vocab: ModelFile;
+    profiles: ModelFile;
+    tier: "desktop" | "micro";
+    /** "auto" for a third-party speech model, "surface" for a SonoJot model's own head (as the desktop does). */
+    mode: "auto" | "surface";
+  };
+  files: ModelFile[];
+}
+
+export function speechPlan(speech: SpeechModel = "parakeet", formatting = true): SpeechPlan {
+  const plan: Omit<SpeechPlan, "files"> =
+    speech === "micro"
+      ? {
+          speech,
+          maxSeconds: MICRO.maxSeconds,
+          asr: { preprocessor: MICRO_PREPROCESSOR.file, ...MICRO.files },
+          ...(formatting ? { formatting: { ...MICRO.formatting, tier: "micro" as const, mode: "surface" as const } } : {}),
+        }
+      : speech === "parakeet"
+        ? {
+            speech,
+            maxSeconds: PARAKEET.maxSeconds,
+            asr: PARAKEET.files,
+            ...(formatting
+              ? { formatting: { model: PUNCTUATION.files.model, vocab: PUNCTUATION.files.vocab, profiles: PUNCTUATION.files.profiles, tier: PUNCTUATION.tier, mode: "auto" as const } }
+              : {}),
+          }
+        : (() => {
+            throw new Error(`Unknown speech model "${String(speech)}". Use "parakeet" or "micro".`);
+          })();
+  const asrFiles = Object.values(plan.asr).filter((file): file is ModelFile => !!file);
+  const formattingFiles = plan.formatting ? [plan.formatting.model, plan.formatting.vocab, plan.formatting.profiles] : [];
+  return { ...plan, files: [...asrFiles, ...formattingFiles] };
+}
 
 export const ALL_FILES: readonly ModelFile[] = [
   ...Object.values(PARAKEET.files),
@@ -139,4 +235,6 @@ export function huggingFaceUrls(repos: Record<string, HuggingFaceSource>): Model
 export const HUGGING_FACE_MODEL_URLS: Record<string, string> = {
   [PARAKEET.id]: `https://huggingface.co/${PARAKEET.repo}/resolve/${PARAKEET.revision}/${PARAKEET.path}/`,
   [PUNCTUATION.id]: `https://huggingface.co/${PUNCTUATION.repo}/resolve/${PUNCTUATION.revision}/`,
+  [MICRO.id]: `https://huggingface.co/${MICRO.repo}/resolve/${MICRO.revision}/`,
+  [MICRO_PREPROCESSOR.id]: `https://huggingface.co/${MICRO_PREPROCESSOR.repo}/resolve/${MICRO_PREPROCESSOR.revision}/${MICRO_PREPROCESSOR.path}/`,
 };

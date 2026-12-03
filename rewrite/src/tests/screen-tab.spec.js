@@ -385,9 +385,16 @@ async function screenTab(page, presentation) {
             return systemAudioStatus();
           case "permission_status":
           case "permission_assistant":
-            return { kind: args.kind, required: true,
-              granted: systemAudioStatus() === "ready", assistantOpen: false,
-              title: "", body: "", staleHint: "", canReset: true };
+            return {
+              kind: args.kind,
+              required: true,
+              granted: systemAudioStatus() === "ready",
+              assistantOpen: false,
+              title: "",
+              body: "",
+              staleHint: "",
+              canReset: true,
+            };
           case "screen_tab_meeting": {
             // Mirrors the backend: a refused permission keeps the system side
             // and the recorder reports it as missing.
@@ -1196,7 +1203,10 @@ test("a microphone-only quick start without permission offers the fix, not both 
   await screenTab(page);
   await page.evaluate(() =>
     window.__tabPush({
-      settings: { ...window.__tabState().settings, meetingSource: "microphone" },
+      settings: {
+        ...window.__tabState().settings,
+        meetingSource: "microphone",
+      },
       capabilities: {
         ...window.__tabState().capabilities,
         systemAudio: false,
@@ -1205,7 +1215,9 @@ test("a microphone-only quick start without permission offers the fix, not both 
       tabExpanded: true,
     }),
   );
-  await page.getByRole("button", { name: "Start meeting", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Start meeting", exact: true })
+    .click();
   await expect(page.getByRole("alert")).toContainText(
     "Other people on a Zoom, Teams or Meet call won't be in the recording",
   );
@@ -1225,6 +1237,10 @@ test("a microphone-only quick start without permission offers the fix, not both 
     command: "permission_assistant",
     args: { kind: "system_audio", action: "open" },
   });
-  expect(calls.some((call) => call.command === "screen_tab_meeting")).toBe(false);
-  expect(await page.evaluate(() => window.__tabState().meetingRecording)).toBe(false);
+  expect(calls.some((call) => call.command === "screen_tab_meeting")).toBe(
+    false,
+  );
+  expect(await page.evaluate(() => window.__tabState().meetingRecording)).toBe(
+    false,
+  );
 });

@@ -945,6 +945,16 @@ pub fn estimated_ram_interval(id: &str) -> Option<(u64, u64)> {
         crate::live_preview::MODEL_ID => (PREVIEW_RAM_MIN, PREVIEW_RAM_MAX),
         // The fine-tune has the base's architecture and int8 layout.
         "parakeet-tdt-0.6b-v2" | crate::optional_asr::PARAKEET_FT2_ID => (1200 * MIB, 2000 * MIB),
+        // Measured 2026-12-01 (granite_ctc real-model test, Linux x64, Ryzen 9
+        // 9900X, ONNX Runtime 1.28.2 CPU, 4 threads): peak RSS 915 / 1008 MiB
+        // (Desktop) and 511 / 604 MiB (Mobile) after 20 s / 60 s sections. On
+        // an M4 Mac mini the same test peaked at 1011 MiB and 782 MiB. The
+        // worker's sherpa VAD comes on top; the bundled 6 MB format head runs
+        // in the punctuation helper (planned there separately).
+        crate::sonojot_models::DESKTOP_EN_V1 => (1000 * MIB, 1300 * MIB),
+        crate::sonojot_models::MOBILE_EN_V1 => (650 * MIB, 950 * MIB),
+        // 68 MB int8/4-bit transducer on the same sherpa path as Parakeet.
+        crate::sonojot_models::MICRO_EN_V1 => (250 * MIB, 600 * MIB),
         "qwen3-asr-1.7b" => (3000 * MIB, 4600 * MIB),
         crate::llama_asr::MODEL_ID => (900 * MIB, 1600 * MIB),
         crate::llama_asr::CPU_MODEL_ID => (2100 * MIB, 2800 * MIB),
@@ -1004,6 +1014,9 @@ pub fn estimated_vram_interval(id: &str) -> Option<(u64, u64)> {
         | crate::live_preview::MODEL_ID
         | "parakeet-tdt-0.6b-v2"
         | crate::optional_asr::PARAKEET_FT2_ID
+        | crate::sonojot_models::DESKTOP_EN_V1
+        | crate::sonojot_models::MOBILE_EN_V1
+        | crate::sonojot_models::MICRO_EN_V1
         | "qwen3-asr-1.7b"
         | "whisper-small-metal"
         | "whisper-turbo-metal"
@@ -1081,6 +1094,17 @@ pub fn estimate_basis(id: &str) -> String {
         "whisper-small" => "Observed 2026-09-28 app-worker peak RAM in holdout file mode: 1.28 GB on Windows. See evaluation/BENCHMARK-WINDOWS-2026-09-28.md, App-worker peak RAM. Upper bound adds headroom; this observation does not measure Small.en, CUDA or Metal.".into(),
         "moonshine-small" => format!(
             "Provisional estimate, not measured in SonoJot. Streaming ONNX bundle ({id}) + sherpa/Moonshine ORT CPU arena/activations (~30-50% of weights) + silero VAD + bounded audio backlog. Disk size is real and separate; it is not relabelled as RAM."
+        ),
+        crate::sonojot_models::DESKTOP_EN_V1 | crate::sonojot_models::MOBILE_EN_V1 => format!(
+            "Measured 2026-12-01 with ONNX Runtime 1.28.2 on the CPU, 4 threads: {}. The app's speech helper adds its voice detector on top; the bundled format head runs in the punctuation helper. Disk bytes shown separately. Two computers, not a guarantee.",
+            if id == crate::sonojot_models::DESKTOP_EN_V1 {
+                "peak memory 915 MiB after 20 s sections and 1008 MiB after a 60 s section on Linux x64 (Ryzen 9 9900X), 1011 MiB at most on an M4 Mac mini"
+            } else {
+                "peak memory 511 MiB after 20 s sections and 604 MiB after a 60 s section on Linux x64 (Ryzen 9 9900X), 782 MiB at most on an M4 Mac mini"
+            }
+        ),
+        crate::sonojot_models::MICRO_EN_V1 => format!(
+            "Provisional estimate, not measured in SonoJot. Pinned SonoJot v1 weights ({id}, HF 2026-12-01) + ORT CPU arena/activations + decoder working buffers + VAD + audio backlog. The bundled format head runs in the punctuation helper. Disk bytes shown separately."
         ),
         "parakeet-tdt-0.6b-v2" | crate::optional_asr::PARAKEET_FT2_ID | "qwen3-asr-1.7b" => format!(
             "Provisional estimate, not measured in SonoJot. Pinned int8 weights ({id}, HF LFS 2026-09-16) + ORT CPU arena/activations + conformer/transducer working buffers + VAD + audio backlog. See estimated interval; disk bytes shown separately."

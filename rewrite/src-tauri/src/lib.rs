@@ -26,6 +26,7 @@ mod diarization_model;
 pub mod diarization_process;
 pub mod domain;
 mod environment;
+mod granite_ctc;
 mod granite_model;
 mod granite_speech;
 pub mod granite_worker;
@@ -53,6 +54,7 @@ mod optional_llm;
 pub mod recognition;
 mod recognition_diagnostics;
 mod reports;
+mod research_benchmarks;
 mod changelog;
 mod system_language;
 #[cfg(feature = "fidelity-eval")]
@@ -82,6 +84,7 @@ pub mod recording;
 pub mod setup;
 mod setup_commands;
 mod sherpa;
+mod sonojot_models;
 pub mod speech;
 pub mod store;
 pub mod sync_crypto;
@@ -102,6 +105,12 @@ mod child_lifetime;
 mod control;
 #[cfg(target_os = "linux")]
 mod hyprland;
+#[cfg(target_os = "linux")]
+mod linux_desktop;
+#[cfg(target_os = "linux")]
+mod portal_shortcuts;
+#[cfg(target_os = "linux")]
+mod x11_input;
 #[cfg(target_os = "linux")]
 mod omarchy;
 mod windows;
@@ -130,11 +139,7 @@ fn tray_icon() -> Result<tauri::image::Image<'static>, tauri::Error> {
     // Linux bars are dark unless the desktop asks for light (Omarchy, GNOME's
     // top bar and most tiling setups), so the white mark is the default.
     #[cfg(target_os = "linux")]
-    let light = std::process::Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
-        .stderr(std::process::Stdio::null())
-        .output()
-        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("prefer-light"));
+    let light = linux_desktop::light_panel();
     #[cfg(not(any(windows, target_os = "linux")))]
     let light = true;
     let bytes: &[u8] = if light {
@@ -196,15 +201,11 @@ pub fn run() {
     // renderer off is worse for SonoJot's transparent windows: WebKitGTK 2.54
     // then presents only the damaged region, so whole sections vanish and
     // only a hovered button stays (RTX 5070, driver 615, 2026-11-17). Keep the
-    // renderer and pass frames through shared memory instead. Only this
-    // process is affected; an explicit setting of either variable wins.
+    // renderer and pass frames through shared memory instead; VMs and other
+    // machines without a GPU render node do the same. Only this process is
+    // affected; an explicit setting of either variable wins.
     #[cfg(target_os = "linux")]
-    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
-        && std::env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none()
-        && std::path::Path::new("/proc/driver/nvidia/version").exists()
-    {
-        std::env::set_var("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1");
-    }
+    linux_desktop::configure_webkit_renderer();
     let context = tauri::generate_context!();
     if flavor::SYNC_TEST {
         assert_eq!(context.config().identifier, flavor::IDENTIFIER, "Build Sync Test with tauri.synctest.conf.json");
@@ -263,6 +264,7 @@ pub fn run() {
             ai_commands::cancel_vocabulary_suggestions,
             setup_commands::get_setup,
             setup_commands::get_hardware_profile,
+            research_benchmarks::get_research_benchmarks,
             setup_commands::apply_setup_profile,
             setup_commands::locate_models,
             setup_commands::locate_converter,
@@ -456,7 +458,8 @@ pub fn run() {
             match app::register_shortcut(app.handle(), &settings.hotkey, settings.hotkey_mode) {
                 Ok(()) => {
                     if let Ok(mut snapshot) = runtime.snapshot.lock() {
-                        snapshot.capabilities.global_shortcut = !flavor::SYNC_TEST;
+                        snapshot.capabilities.global_shortcut = app::global_shortcut_live();
+                        snapshot.capabilities.shortcut_help = app::shortcut_help();
                     }
                 }
                 Err(error) => runtime.report(app.handle(), error),
@@ -517,7 +520,13 @@ pub fn run() {
                         "screen-tab" => {
                             let app = app.clone();
                             tauri::async_runtime::spawn_blocking(move || {
-                                if let Err(error) = runtime.set_tab(&app, true, Some(true), true) {
+                                // On Linux, Hyprland opens overlays with no_initial_focus;
+                                // pinning passively avoids stuck keyboard-focus state so the
+                                // drawer still collapses cleanly back to its lip afterwards.
+                                let focus = cfg!(not(target_os = "linux"));
+                                if let Err(error) =
+                                    runtime.apply_tab(&app, true, Some(true), focus, true)
+                                {
                                     runtime.report(&app, error);
                                 }
                             });

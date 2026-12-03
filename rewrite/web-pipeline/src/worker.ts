@@ -5,19 +5,20 @@
 import * as ort from "onnxruntime-web/webgpu";
 import { Parakeet, AbortError } from "./asr/parakeet.ts";
 import { splitForRecognition, SAMPLE_RATE } from "./audio.ts";
-import { ALL_FILES, PARAKEET, PUNCTUATION, type ModelFile, type ModelUrl } from "./models.ts";
+import { speechPlan, type ModelFile, type ModelUrl, type SpeechPlan } from "./models.ts";
 import type { Device, LoadReport, ProgressEvent, Request, Response, TranscribeJob, TranscribeResult, WorkerConfig } from "./protocol.ts";
 import { clearModelCache, ModelStore, type DownloadProgress } from "./store.ts";
 import { isHardwareAdapter, type AdapterLike } from "./gpu.ts";
-import { hasCasing, loadPunctuationPackage, lowerSegmentStartCapitals, postprocess } from "./text/index.ts";
-import type { PunctuationPackage } from "./text/contract.ts";
-import { punctuationRunner } from "./text/runner.ts";
+import { hasCasing, loadFormatHeadPackage, lowerSegmentStartCapitals, postprocess } from "./text/index.ts";
+import type { FormatHeadPackage } from "./text/index.ts";
+import { formatHeadRunner } from "./text/runner.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
 
 interface Engine {
   asr: Parakeet;
-  punctuation?: PunctuationPackage;
+  plan: SpeechPlan;
+  punctuation?: FormatHeadPackage;
   device: Device;
   report: LoadReport;
 }
@@ -144,7 +145,8 @@ async function loadEngine(loading: Loading): Promise<Engine> {
   const gpu = wanted === "wasm" ? Promise.resolve(false) : hasWebGpu(wanted);
   await models.sweep().catch(() => 0);
   const withPunctuation = config?.punctuation !== false;
-  const files = withPunctuation ? ALL_FILES : Object.values(PARAKEET.files);
+  const plan = speechPlan(config?.speechModel ?? "parakeet", withPunctuation);
+  const files = plan.files;
   const total = files.reduce((sum, file) => sum + file.bytes, 0);
   const loaded = new Map<string, number>();
   const progress = (event: Omit<ProgressEvent, "overallLoaded" | "overallTotal">) => {
@@ -164,7 +166,7 @@ async function loadEngine(loading: Loading): Promise<Engine> {
   // Fetch every file at once, the encoder first because its session takes longest.
   // Each file's bytes are handed out once by `take` and dropped as soon as its
   // session exists, so large buffers are not held for the whole load.
-  const order = [PARAKEET.files.encoder, ...files.filter((file) => file !== PARAKEET.files.encoder)];
+  const order = [plan.asr.encoder, ...files.filter((file) => file !== plan.asr.encoder)];
   const pending = new Map<ModelFile, Promise<Uint8Array<ArrayBuffer>>>();
   for (const file of order) {
     let last: DownloadProgress | undefined;
@@ -212,35 +214,40 @@ async function loadEngine(loading: Loading): Promise<Engine> {
     return session;
   };
   try {
-    // The tokenizer is about a second of parsing; doing it first overlaps it with the large reads.
+    // The format head's word table and profiles are small; parse them first.
     let punctSession: ort.InferenceSession | undefined;
-    let punctuation: PunctuationPackage | undefined;
-    if (withPunctuation) {
-      const [tokenizer, punctConfig] = await Promise.all([take(PUNCTUATION.files.tokenizer), take(PUNCTUATION.files.config)]);
+    let punctuation: FormatHeadPackage | undefined;
+    const formatting = plan.formatting;
+    if (formatting) {
+      const [vocab, profiles] = await Promise.all([take(formatting.vocab), take(formatting.profiles)]);
       const tokenizerStarted = performance.now();
-      punctuation = loadPunctuation(tokenizer, punctConfig, () => punctSession!);
+      punctuation = loadPunctuation(vocab, profiles, formatting, () => punctSession!);
       report.timings.tokenizerMs = Math.round(performance.now() - tokenizerStarted);
     }
 
     const recognitionStarted = performance.now();
-    const encoder = await createEncoder(await take(PARAKEET.files.encoder), await gpu, wanted);
+    const encoder = await createEncoder(await take(plan.asr.encoder), await gpu, wanted);
     sessions.push(encoder.session);
     report.device = encoder.device;
-    const [preprocessor, decoder] = await Promise.all([create(PARAKEET.files.preprocessor), create(PARAKEET.files.decoder)]);
-    const vocab = new TextDecoder().decode(await take(PARAKEET.files.vocab));
-    const asr = new Parakeet(ort, { preprocessor, encoder: encoder.session, decoder }, vocab);
+    const [preprocessor, decoder, joiner] = await Promise.all([
+      create(plan.asr.preprocessor),
+      create(plan.asr.decoder),
+      plan.asr.joiner ? create(plan.asr.joiner) : Promise.resolve(undefined),
+    ]);
+    const vocab = new TextDecoder().decode(await take(plan.asr.vocab));
+    const asr = new Parakeet(ort, { preprocessor, encoder: encoder.session, decoder, ...(joiner ? { joiner } : {}) }, vocab);
     report.timings.recognitionSessionsMs = Math.round(performance.now() - recognitionStarted);
 
-    if (withPunctuation) {
+    if (formatting) {
       const punctStarted = performance.now();
-      punctSession = await create(PUNCTUATION.files.model);
+      punctSession = await create(formatting.model);
       report.timings.punctuationSessionMs = Math.round(performance.now() - punctStarted);
     }
     await allFetched;
     void models.touch(files).catch(() => undefined); // last-used dates for expiry; not needed to start
     report.timings.totalMs = elapsed();
     progress({ stage: "ready" });
-    return { asr, punctuation, device: encoder.device, report };
+    return { asr, plan, punctuation, device: encoder.device, report };
   } catch (error) {
     for (const session of sessions) void session.release().catch(() => undefined);
     if (signal.aborted) {
@@ -254,14 +261,19 @@ async function loadEngine(loading: Loading): Promise<Engine> {
   }
 }
 
-function loadPunctuation(tokenizer: Uint8Array, punctConfig: Uint8Array, session: () => ort.InferenceSession): PunctuationPackage {
+function loadPunctuation(
+  vocab: Uint8Array,
+  profiles: Uint8Array,
+  formatting: NonNullable<SpeechPlan["formatting"]>,
+  session: () => ort.InferenceSession,
+): FormatHeadPackage {
   const text = new TextDecoder();
-  return loadPunctuationPackage(
-    JSON.parse(text.decode(punctConfig)),
-    JSON.parse(text.decode(tokenizer)),
-    punctuationRunner(ort, session),
-    PUNCTUATION.manifest,
-  );
+  // As on the desktop: a third-party speech model gets the desktop head in "auto" (Mode B
+  // when the text already punctuates); a SonoJot model's own head runs surface-preserving.
+  return loadFormatHeadPackage(JSON.parse(text.decode(vocab)), JSON.parse(text.decode(profiles)), formatHeadRunner(ort, session), {
+    tier: formatting.tier,
+    mode: formatting.mode,
+  });
 }
 
 async function createEncoder(bytes: Uint8Array, webgpu: boolean, wanted: WorkerConfig["device"]): Promise<{ session: ort.InferenceSession; device: Device }> {
@@ -291,10 +303,10 @@ async function hasWebGpu(wanted: WorkerConfig["device"]): Promise<boolean> {
 
 async function transcribe(job: TranscribeJob, signal: AbortSignal): Promise<TranscribeResult> {
   const started = performance.now();
-  const { asr, punctuation, device } = await load();
+  const { asr, plan, punctuation, device } = await load();
   if (signal.aborted) throw new AbortError();
   const pieces: string[] = [];
-  for (const [start, end] of splitForRecognition(job.samples, { maxSeconds: Math.min(120, PARAKEET.maxSeconds) })) {
+  for (const [start, end] of splitForRecognition(job.samples, { maxSeconds: Math.min(120, plan.maxSeconds) })) {
     const text = await asr.transcribe(job.samples.subarray(start, end), signal);
     if (text) pieces.push(text);
   }

@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { join } from "node:path";
-import { Tokenizer } from "@huggingface/tokenizers";
 import { hasModel, modelDirectory, openPunctuation } from "../scripts/text-runtime.ts";
 import { postprocess } from "../src/text/index.ts";
 import { localRules } from "../src/text/rules.ts";
@@ -10,27 +8,18 @@ import type { CleanupMode } from "../src/text/contract.ts";
 
 interface Fixture {
   rows: { id: string; input: string; mode: CleanupMode; expected: string; rulesExpected: string }[];
-  tokenizerCases: { text: string; ids: number[] }[];
+  /** Only for the older token-classifier packages; the format head has no tokenizer. */
+  tokenizerCases?: { text: string; ids: number[] }[];
 }
 const fixture: Fixture = JSON.parse(readFileSync(new URL("./fixtures/text-parity.json", import.meta.url), "utf8"));
 const missing = hasModel
   ? false
-  : "SonoJot Punctuation v4 package missing; set SONOJOT_PUNCT_MODEL_DIR to run real-model parity";
+  : "SonoJot Formatting package missing; set SONOJOT_PUNCT_MODEL_DIR to run real-model parity";
 
 test("conservative local rules exactly match every Rust golden", () => {
   const failures = fixture.rows.flatMap((row) => {
     const actual = localRules(row.input, row.mode);
     return actual === row.rulesExpected ? [] : [{ id: row.id, expected: row.rulesExpected, actual }];
-  });
-  assert.deepEqual(failures, []);
-});
-
-test("per-word tokenizer IDs match Rust tokenizers 0.22.2", { skip: missing }, () => {
-  const data: object = JSON.parse(readFileSync(join(modelDirectory, "tokenizer.json"), "utf8"));
-  const tokenizer = new Tokenizer({ ...data, padding: null, truncation: null }, {});
-  const failures = fixture.tokenizerCases.flatMap((row) => {
-    const actual = tokenizer.encode(row.text, { add_special_tokens: false }).ids;
-    return JSON.stringify(actual) === JSON.stringify(row.ids) ? [] : [{ text: row.text, expected: row.ids, actual }];
   });
   assert.deepEqual(failures, []);
 });
@@ -44,7 +33,7 @@ const nearTies: NearTie[] = JSON.parse(
   readFileSync(new URL("./fixtures/text-parity-near-ties.json", import.meta.url), "utf8"),
 ).rows;
 
-test("Clean and Format match the real Rust v4 pipeline, apart from the recorded runtime near ties", { skip: missing }, async (t) => {
+test("Clean and Format match the real Rust format head pipeline, apart from the recorded runtime near ties", { skip: missing }, async (t) => {
   const runtime = await openPunctuation();
   const failures: { id: string; expected: string; actual: string; stages: string[] }[] = [];
   const stages = new Map<string, string[]>();

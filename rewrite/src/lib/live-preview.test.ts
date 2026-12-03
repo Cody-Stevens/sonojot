@@ -4,6 +4,7 @@ import {
   LIVE_PREVIEW_MODEL,
   livePreviewHelpText,
   previewBuiltIn,
+  previewHelperWanted,
 } from "./live-preview";
 import type { ModelEntry } from "./model-library";
 
@@ -40,44 +41,55 @@ const model = (state: string, supported = true): ModelEntry => ({
   stage: null,
 });
 
-test("live preview help names the download it still needs", () => {
-  const missing = livePreviewHelpText(
-    model("not-installed"),
+test("live preview uses the speech model natively with no extra download", () => {
+  for (const speech of [
+    "sonojot-desktop-live-en-v1",
+    "sonojot-mobile-en-v1",
+    "sonojot-micro-en-v1",
+    "parakeet-tdt-0.6b-v2-sonojot-ft2",
+    "parakeet-tdt-0.6b-v2",
+    "whisper-small",
+    "whisper-small-metal",
+    "whisper-turbo-metal",
     "qwen3-asr-1.7b-q8-cuda",
-  );
-  assert.match(missing, /never reaches your text/);
-  assert.match(missing, /Needs Moonshine Tiny Streaming \(46 MB\)\./);
-  assert.doesNotMatch(
-    livePreviewHelpText(model("installed"), "qwen3-asr-1.7b-q8-cuda"),
-    /Needs/,
-  );
-  assert.match(
-    livePreviewHelpText(model("unavailable", false), "whisper-small"),
-    /Not available on this computer/,
-  );
-  assert.match(
-    livePreviewHelpText(model("installed"), "moonshine-medium"),
-    /already shows live text/,
-  );
-});
-
-test("SonoJot Parakeet preview does not require Moonshine, including on Mac", () => {
-  for (const previewModel of [
-    undefined,
-    model("not-installed"),
-    model("unavailable", false),
+    "qwen3-asr-1.7b-q8-metal",
+    "moonshine-medium",
   ]) {
-    const help = livePreviewHelpText(
-      previewModel,
-      "parakeet-tdt-0.6b-v2-sonojot-ft2",
-    );
-    assert.match(help, /Uses SonoJot Parakeet, with no extra model/);
-    assert.doesNotMatch(help, /Needs Moonshine|Not available/);
+    for (const previewModel of [
+      undefined,
+      model("not-installed"),
+      model("unavailable", false),
+      model("installed"),
+    ]) {
+      const help = livePreviewHelpText(previewModel, speech);
+      assert.match(help, /never reaches your text/, speech);
+      assert.match(
+        help,
+        /Uses your speech model, with no extra download\./,
+        speech,
+      );
+      assert.doesNotMatch(help, /Needs Moonshine|Not available/, speech);
+    }
   }
 });
 
-test("only SonoJot Parakeet shows live text without the helper model", () => {
-  assert.equal(previewBuiltIn("parakeet-tdt-0.6b-v2-sonojot-ft2"), true);
-  assert.equal(previewBuiltIn("parakeet-tdt-0.6b-v2"), false);
-  assert.equal(previewBuiltIn("whisper-small-metal"), false);
+test("every speech model uses built-in preview and never asks for the retired helper", () => {
+  for (const id of [
+    "sonojot-desktop-live-en-v1",
+    "sonojot-mobile-en-v1",
+    "sonojot-micro-en-v1",
+    "parakeet-tdt-0.6b-v2-sonojot-ft2",
+    "parakeet-tdt-0.6b-v2",
+    "whisper-small",
+    "whisper-small-metal",
+    "whisper-large-v3-turbo",
+    "qwen3-asr-1.7b-q8-cuda",
+    "moonshine-small",
+    "moonshine-medium",
+  ]) {
+    assert.equal(previewBuiltIn(id), true, `builtIn(${id})`);
+    assert.equal(previewHelperWanted(id), false, `helperWanted(${id})`);
+  }
+  assert.equal(previewBuiltIn(""), false);
+  assert.equal(previewHelperWanted(""), false);
 });

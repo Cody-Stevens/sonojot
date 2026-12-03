@@ -337,6 +337,77 @@ impl Api {
 enum Decoder {
     Native(Arc<NativeRecognizer>),
     Llama(crate::llama_asr::Server),
+    /// SonoJot Desktop Live / Mobile: Granite CTC + KenLM on ONNX Runtime.
+    /// Sherpa still provides the voice-activity detector.
+    #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))]
+    GraniteCtc(Arc<GraniteCtcRecognizer>),
+}
+
+#[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))]
+struct GraniteCtcRecognizer {
+    engine: std::sync::Mutex<crate::granite_ctc::Engine>,
+    primary_busy: AtomicBool,
+    preview_busy: AtomicBool,
+}
+
+#[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))]
+impl GraniteCtcRecognizer {
+    fn preview(&self, samples: &[f32]) -> Option<String> {
+        if self.primary_busy.load(Ordering::Acquire)
+            || self
+                .preview_busy
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+        {
+            return None;
+        }
+        let _preview = PrimaryDecode(&self.preview_busy);
+        if self.primary_busy.load(Ordering::Acquire) {
+            return None;
+        }
+        let Ok(mut engine) = self.engine.try_lock() else {
+            return None;
+        };
+        engine.preview(samples).ok().filter(|text| !text.is_empty())
+    }
+}
+
+/// Load a Granite CTC model in this recognition worker. ONNX Runtime comes
+/// from the same verified library the punctuation and speaker-label helpers use.
+#[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))]
+fn load_granite_ctc(root: &Path, dir: &Path) -> Result<Decoder, String> {
+    // The desktop process must never initialize ONNX Runtime.
+    if !crate::recognition::is_worker() && !cfg!(test) {
+        return Err("SonoJot speech models run only in the recognition worker.".into());
+    }
+    let library = crate::diarization_model::runtime_library(root);
+    if !library.is_file() {
+        return Err("SonoJot speech models need the shared ONNX Runtime. Reinstall the model to restore it.".into());
+    }
+    static RUNTIME: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            ort::init_from(&library)
+                .map_err(|e| format!("Cannot load ONNX Runtime: {e}"))?
+                .with_name("sonojot-granite-ctc")
+                .with_telemetry(false)
+                .with_logger(Arc::new(|_, _, _, _, _| {}))
+                .commit();
+            Ok(())
+        })
+        .clone()?;
+    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+    let engine = crate::granite_ctc::Engine::load(dir, Some(cores)).map_err(String::from)?;
+    Ok(Decoder::GraniteCtc(Arc::new(GraniteCtcRecognizer {
+        engine: std::sync::Mutex::new(engine),
+        primary_busy: AtomicBool::new(false),
+        preview_busy: AtomicBool::new(false),
+    })))
+}
+
+#[cfg(not(any(windows, all(target_os = "linux", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64"))))]
+fn load_granite_ctc(_root: &Path, _dir: &Path) -> Result<Decoder, String> {
+    Err("SonoJot speech models need Windows x64, Linux x64 or an Apple Silicon Mac.".into())
 }
 
 pub struct Engine {
@@ -410,6 +481,7 @@ impl Engine {
         let whisper = crate::whisper_catalog::find(requested);
         let optional = optional_asr::find(requested);
         let llama = crate::llama_asr::is_llama_asr(requested);
+        let granite = crate::sonojot_models::granite_ctc(requested);
         if whisper.is_none() && optional.is_none() && !llama {
             return Err(format!("Unsupported recognizer: {requested}"));
         }
@@ -422,6 +494,9 @@ impl Engine {
                 return Err(format!("{requested} is not installed"));
             }
         } else if let Some(model) = optional {
+            if let Some(reason) = crate::sonojot_models::runtime_unavailable(model.id) {
+                return Err(reason);
+            }
             if !optional_asr::model_ready(root, model.id) {
                 return Err(format!("{requested} is not installed"));
             }
@@ -466,14 +541,20 @@ impl Engine {
             config.model_config.whisper.enable_segment_timestamps = 0;
             config.model_config.tokens = path(&mut keep, dir.join("tokens.txt"))?;
             config.model_config.model_type = intern(&mut keep, "whisper");
-        } else if optional_asr::is_parakeet(requested) {
-            config.model_config.transducer.encoder =
-                path(&mut keep, dir.join("encoder.int8.onnx"))?;
+        } else if let Some(encoder) = optional_asr::transducer_encoder(requested) {
+            // Parakeet and SonoJot Micro (a FastConformer TDT) share this path.
+            // Micro's 110M base was trained on 80 mel bins, Parakeet 0.6B on 128.
+            if crate::sonojot_models::is_sonojot(requested) {
+                config.feat_config.feature_dim = 80;
+            }
+            config.model_config.transducer.encoder = path(&mut keep, dir.join(encoder))?;
             config.model_config.transducer.decoder =
                 path(&mut keep, dir.join("decoder.int8.onnx"))?;
             config.model_config.transducer.joiner = path(&mut keep, dir.join("joiner.int8.onnx"))?;
             config.model_config.tokens = path(&mut keep, dir.join("tokens.txt"))?;
             config.model_config.model_type = intern(&mut keep, "nemo_transducer");
+        } else if granite {
+            // Decoded by `granite_ctc`; only the VAD below comes from sherpa.
         } else if !llama {
             config.model_config.qwen3_asr.conv_frontend =
                 path(&mut keep, dir.join("conv_frontend.onnx"))?;
@@ -499,6 +580,8 @@ impl Engine {
         vad_config.provider = intern(&mut keep, "cpu");
         let decoder = if llama {
             Decoder::Llama(crate::llama_asr::Server::launch(root, requested)?)
+        } else if granite {
+            load_granite_ctc(root, &dir)?
         } else {
             let recognizer = unsafe { (api.create_offline)(&config) };
             if recognizer.is_null() {
@@ -574,6 +657,18 @@ impl Engine {
         let recognizer = match &self.decoder {
             Decoder::Llama(server) => {
                 return server.transcribe(samples).map(NativeSegment::from_llama_response);
+            }
+            #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))]
+            Decoder::GraniteCtc(recognizer) => {
+                recognizer.primary_busy.store(true, Ordering::Release);
+                let _primary = PrimaryDecode(&recognizer.primary_busy);
+                let text = recognizer
+                    .engine
+                    .lock()
+                    .map_err(|_| "SonoJot speech runtime is unavailable after an earlier failure.".to_string())?
+                    .transcribe(samples)
+                    .map_err(String::from)?;
+                return Ok(NativeSegment { text, ..Default::default() });
             }
             Decoder::Native(recognizer) => recognizer,
         };
@@ -1482,6 +1577,20 @@ fn qwen_finish_resolution(mut resolved: QwenResolution, truncated: bool) -> Qwen
     resolved
 }
 
+/// Strip Qwen's leading language header for display-only live preview.
+pub(crate) fn strip_qwen_preview(raw: &str) -> String {
+    let text = match qwen_leading_header(raw) {
+        Some((speech, _)) => speech,
+        None => raw,
+    };
+    let trimmed = text.trim();
+    if trimmed.contains(QWEN_MARKER) {
+        String::new()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 /// A leading header is a bare marker, or at most two words ending in a known
 /// language name immediately before the marker. With two words the first must
 /// be one of the decoder's known language-label words; arbitrary spoken text
@@ -1686,13 +1795,30 @@ struct VadEvidence {
 impl Stream<'_> {
     pub(crate) fn allow_preview(&mut self, allowed: bool) {
         if allowed && self.preview.is_none() && crate::parakeet_preview::supported(&self.engine.model_id) {
-            if let Decoder::Native(recognizer) = &self.engine.decoder {
-                let recognizer = recognizer.clone();
-                // The stream may already have drained audio while loading or
-                // recovering. Keep the preview on the same capture timeline.
-                let origin = self.vad_samples + self.pending.len() as u64;
-                self.preview = crate::parakeet_preview::Preview::start(origin, move |audio| recognizer.preview(audio));
-            }
+            // The stream may already have drained audio while loading or
+            // recovering. Keep the preview on the same capture timeline.
+            let origin = self.vad_samples + self.pending.len() as u64;
+            self.preview = match &self.engine.decoder {
+                Decoder::Native(recognizer) => {
+                    let recognizer = recognizer.clone();
+                    let qwen = is_qwen(&self.engine.model_id);
+                    crate::parakeet_preview::Preview::start(origin, move |audio| {
+                        recognizer.preview(audio).and_then(|text| {
+                            let clean = if qwen { strip_qwen_preview(&text) } else { text.trim().to_owned() };
+                            (!clean.is_empty()).then_some(clean)
+                        })
+                    })
+                }
+                #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))]
+                Decoder::GraniteCtc(recognizer) => {
+                    let recognizer = recognizer.clone();
+                    crate::parakeet_preview::Preview::start(origin, move |audio| recognizer.preview(audio))
+                }
+                Decoder::Llama(server) => {
+                    let handle = server.preview_handle();
+                    crate::parakeet_preview::Preview::start(origin, move |audio| handle.preview(audio))
+                }
+            };
         }
         if let Some(preview) = &mut self.preview { preview.allow(allowed); }
     }
@@ -3352,6 +3478,106 @@ mod tests {
         assert!(resample(&samples, 48_000, 16_000).len() <= 2);
     }
 
+    /// Opt-in: `SONOJOT_LIVE_ASR_ROOT` names a models root holding
+    /// `optional/sherpa-runtime`, the pinned `optional/sonojot-micro-en-v1` files
+    /// and `clips/` with WAVs plus `expected.json` ({file: reference text}).
+    /// SonoJot Micro must load on the sherpa `nemo_transducer` path and keep
+    /// word errors under one in five on clean read speech.
+    #[test]
+    fn live_sonojot_micro_transcribes_when_staged() {
+        let Some(root) = std::env::var_os("SONOJOT_LIVE_ASR_ROOT").map(PathBuf::from) else {
+            eprintln!("Skipping SonoJot Micro: set SONOJOT_LIVE_ASR_ROOT");
+            return;
+        };
+        let id = crate::sonojot_models::MICRO_EN_V1;
+        assert!(crate::optional_asr::model_ready(&root, id), "stage {id} under {}", root.display());
+        let clips = root.join("clips");
+        let expected: BTreeMap<String, String> =
+            serde_json::from_str(&std::fs::read_to_string(clips.join("expected.json")).unwrap()).unwrap();
+        let words = |text: &str| -> Vec<String> {
+            text.to_lowercase().split(|c: char| !(c.is_alphanumeric() || c == '\''))
+                .filter(|w| !w.is_empty()).map(str::to_owned).collect()
+        };
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let started = std::time::Instant::now();
+        let mut recognizer = crate::asr::Recognizer::load(&root, id).expect("SonoJot Micro should load");
+        eprintln!("{id}: load {:?}", started.elapsed());
+        let (mut errors, mut total) = (0, 0);
+        for (file, want) in &expected {
+            let started = std::time::Instant::now();
+            let got = crate::asr::transcribe_file_with(&mut recognizer, &clips.join(file), &cancel).expect("transcribe");
+            eprintln!("{file} {:?}\n  got:  {got}\n  want: {want}", started.elapsed());
+            let (g, w) = (words(&got), words(want));
+            let mut row: Vec<usize> = (0..=w.len()).collect();
+            for (i, a) in g.iter().enumerate() {
+                let mut previous = row[0];
+                row[0] = i + 1;
+                for (j, b) in w.iter().enumerate() {
+                    let current = row[j + 1];
+                    row[j + 1] = (previous + usize::from(a != b)).min(row[j] + 1).min(current + 1);
+                    previous = current;
+                }
+            }
+            errors += row[w.len()];
+            total += w.len();
+        }
+        assert!(total > 0 && errors * 5 < total, "{errors} word errors in {total}");
+    }
+
+    /// Opt-in: `SONOJOT_LIVE_GRANITE_ROOT` names a models root holding
+    /// `optional/sherpa-runtime`, the pinned `optional/sonojot-desktop-en-v1` and
+    /// `optional/sonojot-mobile-en-v1` files and `clips/` with public WAVs plus
+    /// `expected.json` ({file: reference text}). Both models must load in the
+    /// app's own recognition worker (no "needs its speech runtime" stub), run
+    /// through the VAD sections, and keep word errors under one in ten.
+    #[test]
+    fn live_sonojot_granite_ctc_models_transcribe_when_staged() {
+        let Some(root) = std::env::var_os("SONOJOT_LIVE_GRANITE_ROOT").map(PathBuf::from) else {
+            eprintln!("Skipping SonoJot Desktop Live and Mobile: set SONOJOT_LIVE_GRANITE_ROOT");
+            return;
+        };
+        let clips = root.join("clips");
+        let expected: BTreeMap<String, String> =
+            serde_json::from_str(&std::fs::read_to_string(clips.join("expected.json")).unwrap()).unwrap();
+        let words = |text: &str| -> Vec<String> {
+            text.to_lowercase().split(|c: char| !(c.is_alphanumeric() || c == '\''))
+                .filter(|w| !w.is_empty()).map(str::to_owned).collect()
+        };
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        for id in [crate::sonojot_models::DESKTOP_EN_V1, crate::sonojot_models::MOBILE_EN_V1] {
+            assert!(crate::sonojot_models::runtime_unavailable(id).is_none(), "{id} still reports a missing runtime");
+            assert!(crate::optional_asr::model_ready(&root, id), "stage {id} under {}", root.display());
+            let started = std::time::Instant::now();
+            let mut recognizer = crate::asr::Recognizer::load(&root, id).unwrap_or_else(|e| panic!("{id} should load: {e}"));
+            eprintln!("{id}: load {:?}", started.elapsed());
+            let (mut errors, mut total, mut audio, mut compute) = (0, 0, 0.0, 0.0);
+            for (file, want) in &expected {
+                let started = std::time::Instant::now();
+                let got = crate::asr::transcribe_file_with(&mut recognizer, &clips.join(file), &cancel).expect("transcribe");
+                let elapsed = started.elapsed().as_secs_f64();
+                let seconds = hound::WavReader::open(clips.join(file)).map(|r| r.duration() as f64 / 16_000.0).unwrap_or(0.0);
+                eprintln!("{id} {file} {elapsed:.2}s\n  got:  {got}\n  want: {want}");
+                let (g, w) = (words(&got), words(want));
+                let mut row: Vec<usize> = (0..=w.len()).collect();
+                for (i, a) in g.iter().enumerate() {
+                    let mut previous = row[0];
+                    row[0] = i + 1;
+                    for (j, b) in w.iter().enumerate() {
+                        let current = row[j + 1];
+                        row[j + 1] = (previous + usize::from(a != b)).min(row[j] + 1).min(current + 1);
+                        previous = current;
+                    }
+                }
+                errors += row[w.len()];
+                total += w.len();
+                audio += seconds;
+                compute += elapsed;
+            }
+            eprintln!("{id}: {errors} word errors in {total}; {audio:.1}s audio in {compute:.2}s through the worker (RTFx {:.1})", audio / compute);
+            assert!(total > 0 && errors * 10 < total, "{id}: {errors} word errors in {total}");
+        }
+    }
+
     /// Opt-in, like the test below: stage `rewrite/.live-asr` with the sherpa
     /// runtime, `optional/parakeet-tdt-0.6b-v2-sonojot-ft2` (the pinned int8
     /// export, e.g. installed from SONOJOT_DEV_MODEL_DIR) and `ft2-clips/` holding
@@ -3464,6 +3690,17 @@ mod tests {
                 "Qwen3-ASR returned empty text for the sample wav"
             );
         }
+    }
+
+    #[test]
+    fn strip_qwen_preview_removes_leading_protocol_header() {
+        assert_eq!(
+            strip_qwen_preview("language English<asr_text>Hello world"),
+            "Hello world"
+        );
+        assert_eq!(strip_qwen_preview("<asr_text>  testing  "), "testing");
+        assert_eq!(strip_qwen_preview("  plain words  "), "plain words");
+        assert_eq!(strip_qwen_preview("language English<asr_text>   "), "");
     }
 }
 

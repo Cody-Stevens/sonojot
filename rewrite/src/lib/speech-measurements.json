@@ -16,20 +16,14 @@
       "note": ""
     },
     "ram": {
-      "planningRange": [
-        0.94,
-        1.68
-      ],
+      "planningRange": [0.94, 1.68],
       "measuredPeak": 1,
       "estimated": false,
       "source": "rewrite/evaluation/BENCHMARK-WINDOWS-2026-09-28.md",
       "note": "Worker + llama-server host memory, ctx 2048, no mmap"
     },
     "vram": {
-      "planningRange": [
-        3.36,
-        4.4
-      ],
+      "planningRange": [3.36, 4.4],
       "measuredPeak": 3.43,
       "estimated": false,
       "source": "rewrite/evaluation/BENCHMARK-WINDOWS-2026-09-28.md",
@@ -80,20 +74,14 @@
     },
     "ami": null,
     "ram": {
-      "planningRange": [
-        2.2,
-        2.94
-      ],
+      "planningRange": [2.2, 2.94],
       "measuredPeak": 2.14,
       "estimated": false,
       "source": "rewrite/evaluation/BENCHMARK-WINDOWS-2026-09-28.md",
       "note": "Worker + server peak, 12 threads; the Linux 4-core run did not measure server RSS"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -136,20 +124,14 @@
     "mac": null,
     "ami": null,
     "ram": {
-      "planningRange": [
-        1.47,
-        2.41
-      ],
+      "planningRange": [1.47, 2.41],
       "measuredPeak": null,
       "estimated": true,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)",
       "note": "Provisional; the Linux run reports RAM 'in llama-server, not measured'"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -187,20 +169,14 @@
     },
     "ami": null,
     "ram": {
-      "planningRange": [
-        2.8,
-        3.77
-      ],
+      "planningRange": [2.8, 3.77],
       "measuredPeak": 3.28,
       "estimated": false,
       "source": "rewrite/evaluation/BENCHMARK-MAC-M4-2026-11-13.md",
       "note": "Unified memory, M4 16 GB, evaluator + worker + server, sampled every 100 ms; counted once (M1 Pro: 2.91 GB)"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)",
@@ -222,20 +198,14 @@
     },
     "ami": null,
     "ram": {
-      "planningRange": [
-        2.36,
-        3.15
-      ],
+      "planningRange": [2.36, 3.15],
       "measuredPeak": 2.41,
       "estimated": false,
       "source": "rewrite/evaluation/BENCHMARK-MAC-M4-2026-11-13.md",
       "note": "Unified memory, M4 16 GB, evaluator + worker + server, sampled every 100 ms; counted once (M1 Pro: 2.35 GB)"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)",
@@ -257,20 +227,14 @@
     "mac": null,
     "ami": null,
     "ram": {
-      "planningRange": [
-        1.26,
-        2.1
-      ],
+      "planningRange": [1.26, 2.1],
       "measuredPeak": 1.31,
       "estimated": false,
       "source": "rewrite/evaluation/BENCHMARK-LINUX-CPU-2026-10-15.md",
       "note": "1.22 GiB worker peak on a 4-core Linux VM"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -312,20 +276,14 @@
     },
     "ami": null,
     "ram": {
-      "planningRange": [
-        1.26,
-        2.1
-      ],
+      "planningRange": [1.26, 2.1],
       "measuredPeak": 1.09,
       "estimated": false,
       "source": "docs/research/ParakeetFineTuneDesktop.md",
       "note": "Peak working set, sherpa-onnx 1.13.8, 2 threads, 5 min clip, Windows (same as stock Parakeet int8)"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -381,20 +339,14 @@
     },
     "ami": null,
     "ram": {
-      "planningRange": [
-        0.56,
-        0.84
-      ],
+      "planningRange": [0.56, 0.84],
       "measuredPeak": 0.56,
       "estimated": false,
       "source": "rewrite/evaluation/BENCHMARK-WINDOWS-2026-09-28.md",
       "note": "Windows 0.56 GB; Linux 0.82 GiB (0.88 GB)"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -415,20 +367,14 @@
     "mac": null,
     "ami": null,
     "ram": {
-      "planningRange": [
-        0.42,
-        0.84
-      ],
+      "planningRange": [0.42, 0.84],
       "measuredPeak": null,
       "estimated": true,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)",
       "note": "Provisional; not measured"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -453,20 +399,14 @@
       "note": ""
     },
     "ram": {
-      "planningRange": [
-        2.36,
-        3.67
-      ],
+      "planningRange": [2.36, 3.67],
       "measuredPeak": 2.35,
       "estimated": false,
       "source": "rewrite/evaluation/asr-bench-2026-10/NAR-TRANSCRIBECPP.md",
       "note": "2.19 GiB process-tree RSS on Windows. The Mac planning range (4.0-6.0 GiB) is provisional"
     },
     "vram": {
-      "planningRange": [
-        4.13,
-        5.03
-      ],
+      "planningRange": [4.13, 5.03],
       "measuredPeak": 4.13,
       "estimated": false,
       "source": "rewrite/evaluation/asr-bench-2026-10/NAR-TRANSCRIBECPP.md",
@@ -479,19 +419,13 @@
     "mac": null,
     "ami": null,
     "ram": {
-      "planningRange": [
-        0.31,
-        0.63
-      ],
+      "planningRange": [0.31, 0.63],
       "measuredPeak": null,
       "estimated": true,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -511,19 +445,13 @@
     },
     "ami": null,
     "ram": {
-      "planningRange": [
-        0.53,
-        0.73
-      ],
+      "planningRange": [0.53, 0.73],
       "measuredPeak": 0.53,
       "estimated": false,
       "source": "rewrite/evaluation/BENCHMARK-WINDOWS-2026-09-28.md"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -540,19 +468,13 @@
     "mac": null,
     "ami": null,
     "ram": {
-      "planningRange": [
-        0.47,
-        0.89
-      ],
+      "planningRange": [0.47, 0.89],
       "measuredPeak": null,
       "estimated": true,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -568,19 +490,13 @@
     "mac": null,
     "ami": null,
     "ram": {
-      "planningRange": [
-        0.47,
-        0.89
-      ],
+      "planningRange": [0.47, 0.89],
       "measuredPeak": null,
       "estimated": true,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -601,19 +517,13 @@
     },
     "ami": null,
     "ram": {
-      "planningRange": [
-        1.28,
-        1.68
-      ],
+      "planningRange": [1.28, 1.68],
       "measuredPeak": 1.28,
       "estimated": false,
       "source": "rewrite/evaluation/BENCHMARK-WINDOWS-2026-09-28.md"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -629,19 +539,13 @@
     "mac": null,
     "ami": null,
     "ram": {
-      "planningRange": [
-        0.89,
-        1.52
-      ],
+      "planningRange": [0.89, 1.52],
       "measuredPeak": null,
       "estimated": true,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -658,19 +562,13 @@
     "mac": null,
     "ami": null,
     "ram": {
-      "planningRange": [
-        1.57,
-        2.73
-      ],
+      "planningRange": [1.57, 2.73],
       "measuredPeak": null,
       "estimated": true,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -682,19 +580,13 @@
     "mac": null,
     "ami": null,
     "ram": {
-      "planningRange": [
-        1.57,
-        2.73
-      ],
+      "planningRange": [1.57, 2.73],
       "measuredPeak": null,
       "estimated": true,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -706,19 +598,13 @@
     "mac": null,
     "ami": null,
     "ram": {
-      "planningRange": [
-        2.73,
-        4.3
-      ],
+      "planningRange": [2.73, 4.3],
       "measuredPeak": null,
       "estimated": true,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -730,19 +616,13 @@
     "mac": null,
     "ami": null,
     "ram": {
-      "planningRange": [
-        1.78,
-        2.83
-      ],
+      "planningRange": [1.78, 2.83],
       "measuredPeak": null,
       "estimated": true,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -754,19 +634,13 @@
     "mac": null,
     "ami": null,
     "ram": {
-      "planningRange": [
-        2.73,
-        4.3
-      ],
+      "planningRange": [2.73, 4.3],
       "measuredPeak": null,
       "estimated": true,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -778,19 +652,13 @@
     "mac": null,
     "ami": null,
     "ram": {
-      "planningRange": [
-        2.73,
-        4.3
-      ],
+      "planningRange": [2.73, 4.3],
       "measuredPeak": null,
       "estimated": true,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -806,19 +674,13 @@
     },
     "ami": null,
     "ram": {
-      "planningRange": [
-        3.15,
-        4.82
-      ],
+      "planningRange": [3.15, 4.82],
       "measuredPeak": null,
       "estimated": true,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -834,20 +696,14 @@
     },
     "ami": null,
     "ram": {
-      "planningRange": [
-        9.44,
-        12.58
-      ],
+      "planningRange": [9.44, 12.58],
       "measuredPeak": 10.51,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)",
       "note": "Private host peak; working set 2.60 GB; one clip"
     },
     "vram": {
-      "planningRange": [
-        7.44,
-        8.81
-      ],
+      "planningRange": [7.44, 8.81],
       "measuredPeak": 7.56,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -868,19 +724,13 @@
     },
     "ami": null,
     "ram": {
-      "planningRange": [
-        4.19,
-        8.91
-      ],
+      "planningRange": [4.19, 8.91],
       "measuredPeak": null,
       "estimated": true,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
     },
     "vram": {
-      "planningRange": [
-        4.72,
-        7.86
-      ],
+      "planningRange": [4.72, 7.86],
       "measuredPeak": null,
       "estimated": true,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -897,20 +747,14 @@
     "mac": null,
     "ami": null,
     "ram": {
-      "planningRange": [
-        1.57,
-        3.67
-      ],
+      "planningRange": [1.57, 3.67],
       "measuredPeak": 3.29,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)",
       "note": "Private host peak, one clip"
     },
     "vram": {
-      "planningRange": [
-        1.89,
-        3.67
-      ],
+      "planningRange": [1.89, 3.67],
       "measuredPeak": null,
       "estimated": true,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -922,20 +766,14 @@
     "mac": null,
     "ami": null,
     "ram": {
-      "planningRange": [
-        4.19,
-        6.29
-      ],
+      "planningRange": [4.19, 6.29],
       "measuredPeak": 4.29,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)",
       "note": "Private host peak, one clip"
     },
     "vram": {
-      "planningRange": [
-        2.31,
-        4.72
-      ],
+      "planningRange": [2.31, 4.72],
       "measuredPeak": null,
       "estimated": true,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
@@ -947,19 +785,13 @@
     "mac": null,
     "ami": null,
     "ram": {
-      "planningRange": [
-        0.52,
-        1.26
-      ],
+      "planningRange": [0.52, 1.26],
       "measuredPeak": null,
       "estimated": true,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)"
     },
     "vram": {
-      "planningRange": [
-        0.63,
-        1.15
-      ],
+      "planningRange": [0.63, 1.15],
       "measuredPeak": 0.74,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)",
@@ -976,20 +808,14 @@
     },
     "ami": null,
     "ram": {
-      "planningRange": [
-        1,
-        2
-      ],
+      "planningRange": [1, 2],
       "measuredPeak": null,
       "estimated": true,
       "source": "rewrite/src-tauri/src/mac_speech.rs",
       "note": "Unified memory"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)",
@@ -1007,20 +833,14 @@
     "mac": null,
     "ami": null,
     "ram": {
-      "planningRange": [
-        2.5,
-        4
-      ],
+      "planningRange": [2.5, 4],
       "measuredPeak": null,
       "estimated": true,
       "source": "rewrite/src-tauri/src/mac_speech.rs",
       "note": "Unified memory"
     },
     "vram": {
-      "planningRange": [
-        0,
-        0
-      ],
+      "planningRange": [0, 0],
       "measuredPeak": 0,
       "estimated": false,
       "source": "rewrite/src-tauri/src/resource_manager.rs (estimated_ram_interval / estimated_vram_interval / estimate_basis)",

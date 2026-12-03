@@ -72,8 +72,7 @@ async function shot(page, name) {
   await page.screenshot({ path: fileURLToPath(new URL(name, folder)) });
 }
 // The choose button of a speech card; its information button sits beside it.
-const card = (page, id) =>
-  page.locator(`[data-model-id="${id}"] .card-choose`);
+const card = (page, id) => page.locator(`[data-model-id="${id}"] .card-choose`);
 
 async function firstRunModels(page, fixture, prefix) {
   await page.clock.install();
@@ -204,14 +203,16 @@ test("Apple Silicon Mac in English: Speech picker", async ({ page }) => {
     { dictation: [ft2, q4, q8], other: q4, firstRun: false },
   );
   await speechScreen(page, fixture, "mac", q4);
-  // Measured on an M4 Mac mini on November 13, 2026: Compare models plots
-  // SonoJot Parakeet, marked recommended, with its Mac numbers.
+  // Compare models plots the live research benchmarks and keeps SonoJot
+  // Parakeet's Mac measurement under Other models in this app in Table view.
   await page.getByRole("button", { name: "Compare models" }).click();
-  const point = page.locator(`[data-chart-model="${ft2}"]`);
-  await point.focus();
-  await expect(page.locator(".readout")).toContainText("Recommended");
-  await expect(page.locator(".readout")).toContainText(
-    "3.73 word errors per 100 words",
+  const qwenPoint = page.locator('[data-research-key="qwen3-asr-1.7b"]');
+  await qwenPoint.focus();
+  await expect(page.locator(".readout")).toContainText("In app");
+  await expect(page.locator(".readout")).toContainText("waits 1.12 s");
+  await page.getByRole("button", { name: "Table", exact: true }).click();
+  await page.getByText(/Other models in this app/).click();
+  await expect(page.locator(`[data-extra-model="${ft2}"]`)).toContainText(
+    "3.73% talks · 0.23 s wait",
   );
-  await expect(page.locator(".readout")).toContainText("waits 0.23 s");
 });

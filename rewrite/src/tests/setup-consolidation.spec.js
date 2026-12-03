@@ -8,23 +8,37 @@ import { fileURLToPath } from "node:url";
 import { installDesktopFixture, macProfileFixture } from "./desktop-fixture.js";
 
 const prefix = process.env.SETUP_PREFIX ?? "after";
-const directory = new URL("../../../artifacts/setup-consolidation/", import.meta.url);
+const directory = new URL(
+  "../../../artifacts/setup-consolidation/",
+  import.meta.url,
+);
 const platforms = {
-  windows: () => ({ firstRun: true, capabilities: { platform: "windows" },
-    setup: { mediaImport: { state: "missing", detail: null } } }),
+  windows: () => ({
+    firstRun: true,
+    capabilities: { platform: "windows" },
+    setup: { mediaImport: { state: "missing", detail: null } },
+  }),
   // macOS 14.2+ before any permission is answered.
   mac: () => {
     const mac = macProfileFixture(16);
-    return { ...mac, firstRun: true, setup: { mediaImport: { state: "missing", detail: null } },
+    return {
+      ...mac,
+      firstRun: true,
+      setup: { mediaImport: { state: "missing", detail: null } },
       capabilities: { ...mac.capabilities, systemAudioStatus: "notDetermined" },
-      systemAudioAnswer: "ready", microphonePermission: "notDetermined", microphoneAnswer: "authorized" };
+      systemAudioAnswer: "ready",
+      microphonePermission: "notDetermined",
+      microphoneAnswer: "authorized",
+    };
   },
 };
 
 async function shot(page, name) {
   await mkdir(directory, { recursive: true });
   await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({ path: fileURLToPath(new URL(`${prefix}-${name}.png`, directory)) });
+  await page.screenshot({
+    path: fileURLToPath(new URL(`${prefix}-${name}.png`, directory)),
+  });
 }
 
 async function acceptConsentIfShown(page) {
@@ -47,13 +61,22 @@ for (const [platform, options] of Object.entries(platforms)) {
     for (let index = 0; index < 14; index++) {
       const id = await section.getAttribute("data-step");
       await page.clock.runFor(5000);
-      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          ),
+      );
       const name = `${platform}-${String(index + 1).padStart(2, "0")}-${id}`;
       if (id === "downloads") {
         // Show the consent dialog that covers every selected download.
         await shot(page, name);
         // The old build had per-row buttons; the new one starts from the footer.
-        await page.getByRole("button", { name: /^Download (all|selected|and continue)/ }).click();
+        await page
+          .getByRole("button", {
+            name: /^Download (all|selected|and continue)/,
+          })
+          .click();
         const dialog = page.getByRole("dialog", { name: "Before downloading" });
         if (await dialog.isVisible()) await shot(page, `${name}-consent`);
         await acceptConsentIfShown(page);
@@ -67,9 +90,16 @@ for (const [platform, options] of Object.entries(platforms)) {
         await shot(page, name);
       }
       if (id === "terms")
-        await page.getByRole("checkbox", { name: "I agree to the SonoJot Terms of Use" }).check();
+        await page
+          .getByRole("checkbox", {
+            name: "I agree to the SonoJot Terms of Use",
+          })
+          .check();
       if (id === "permissions") {
-        const all = page.getByRole("button", { name: "Allow all", exact: true });
+        const all = page.getByRole("button", {
+          name: "Allow all",
+          exact: true,
+        });
         if (await all.isVisible()) {
           await all.click();
           await page.clock.runFor(2000);
@@ -77,9 +107,13 @@ for (const [platform, options] of Object.entries(platforms)) {
         }
       }
       if (id === "extras") {
-        await page.getByRole("button", { name: "Review license and download" }).click();
+        await page
+          .getByRole("button", { name: "Review license and download" })
+          .click();
         await acceptConsentIfShown(page);
-        await page.getByRole("button", { name: "Download", exact: true }).click();
+        await page
+          .getByRole("button", { name: "Download", exact: true })
+          .click();
         await acceptConsentIfShown(page);
         await shot(page, `${name}-started`);
       }

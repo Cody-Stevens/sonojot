@@ -77,31 +77,143 @@ test("information buttons open on click or Enter and Space, not on focus, and cl
   await expect(note).toBeHidden();
 });
 
-test("Compare models plots measured models once, marks the frontier and offers a table", async ({
+test("Compare models plots live research benchmarks without clipping, marks Unreleased models, and offers a table", async ({
   page,
 }) => {
-  await open(page);
+  const base = speechProfiles(false).nvidia;
+  const v1Model = (id, name, diskBytes, installed = false) => ({
+    id,
+    name,
+    kind: "asr",
+    roles: ["asr"],
+    family: "SonoJot",
+    languages: ["en"],
+    older: false,
+    deprecated: false,
+    diskBytes,
+    ramMinBytes: 1e9,
+    ramMaxBytes: 1.3e9,
+    vramMinBytes: 0,
+    vramMaxBytes: 0,
+    memoryBasis: "Fixture",
+    guidance: "SonoJot v1",
+    evidence: "Same-Harness",
+    backend: "granite-ctc-cpu",
+    compatibility: "CPU",
+    state: installed ? "installed" : "available",
+    downloadedBytes: installed ? diskBytes : 0,
+    totalBytes: diskBytes,
+    error: null,
+    installable: !installed,
+    removable: installed,
+    usedBy: installed ? ["asr"] : [],
+    revision: "v1",
+    quantization: "int4",
+    contextTokens: null,
+    supported: true,
+    stage: null,
+  });
+  const fixture = {
+    ...base,
+    settings: { ...base.settings, asrModel: "sonojot-desktop-en-v1" },
+    hardwareProfile: {
+      ...base.hardwareProfile,
+      recommendations: {
+        ...base.hardwareProfile.recommendations,
+        balanced: {
+          ...base.hardwareProfile.recommendations.balanced,
+          asrModel: "sonojot-desktop-en-v1",
+        },
+      },
+      frontier: {
+        ...base.hardwareProfile.frontier,
+        dictation: ["sonojot-desktop-en-v1", "sonojot-micro-en-v1"],
+      },
+    },
+    libraryModels: [
+      v1Model("sonojot-desktop-en-v1", "SonoJot Desktop Live", 270e6, true),
+      v1Model("sonojot-mobile-en-v1", "SonoJot Mobile", 144e6, false),
+      v1Model("sonojot-micro-en-v1", "SonoJot Micro", 75e6, false),
+      ...base.libraryModels,
+    ],
+  };
+  await page.setViewportSize({ width: 1060, height: 760 });
+  await installDesktopFixture(page, fixture);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?page=setup&theme=fog");
+  await expect(
+    page.getByRole("heading", { name: "Speech", exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Compare models" }).click();
   const sheet = page.getByRole("dialog", { name: "Compare models" });
   const marks = sheet.locator("[data-chart-model]");
-  // Everyday speech first: the five packages measured in that one run.
-  const kind = sheet.getByRole("group", { name: "Kind of speech" });
-  await expect(
-    kind.getByRole("button", { name: "Everyday speech" }),
-  ).toHaveAttribute("aria-pressed", "true");
-  await expect(marks).toHaveCount(5);
-  await expect(sheet.locator(".frontier")).toHaveCount(1);
-  await expect(sheet).toContainText(
-    "Everyday speech is shown first because it is the public test closest to dictation.",
+  const bench = sheet.getByRole("group", { name: "Benchmark" });
+  await expect(bench.getByRole("button", { name: "Fast-5" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
   );
-  const labels = (await sheet.locator(".label").allTextContents()).join(" ");
-  for (const name of ["Qwen 1.7B Q8", "SonoJot Parakeet", "Qwen 1.7B Q4"])
-    expect(labels).toContain(name);
-  await kind.getByRole("button", { name: "Accented English" }).click();
-  await expect(sheet).toContainText("trained on other VoxPopuli speakers");
-  await kind.getByRole("button", { name: "Talks" }).click();
-  await expect(marks).toHaveCount(5);
-  await expect(sheet.locator(`[data-chart-model="moonshine-small"]`)).toHaveCount(0);
+  await expect(marks).toHaveCount(12);
+  await expect(sheet.locator(".frontier")).toHaveCount(1);
+  await expect(sheet).toContainText("SonoJot Open ASR Research");
+  await expect(
+    sheet.locator('[data-research-key="sonojot-desktop-en-v1"]'),
+  ).toHaveAttribute("data-availability", "in-app");
+  await expect(
+    sheet.locator('[data-research-key="sonojot-ultra-en-v1"]'),
+  ).toHaveAttribute("data-availability", "unreleased");
+
+  // Mathematical geometry check across every benchmark tab: no label clips
+  // outside the SVG viewport and no two labels overlap each other.
+  for (const tab of ["Fast-5", "OpenASR-7", "Accented", "Meetings"]) {
+    await bench.getByRole("button", { name: tab }).click();
+    await page.evaluate(() => document.fonts.ready);
+    const geometry = await sheet.locator(".pareto svg").evaluate((svg) => {
+      const sb = svg.getBoundingClientRect();
+      const labels = [...svg.querySelectorAll(".label")].map((g) => {
+        const b = g.getBoundingClientRect();
+        return {
+          key: g.getAttribute("data-label-key"),
+          left: b.left - sb.left,
+          right: b.right - sb.left,
+          top: b.top - sb.top,
+          bottom: b.bottom - sb.top,
+          width: sb.width,
+          height: sb.height,
+        };
+      });
+      return labels;
+    });
+    expect(geometry.length).toBeGreaterThanOrEqual(4);
+    for (const label of geometry) {
+      expect(label.left, `${tab} ${label.key} left`).toBeGreaterThanOrEqual(-1);
+      expect(label.right, `${tab} ${label.key} right`).toBeLessThanOrEqual(
+        label.width + 1,
+      );
+      expect(label.top, `${tab} ${label.key} top`).toBeGreaterThanOrEqual(-1);
+      expect(label.bottom, `${tab} ${label.key} bottom`).toBeLessThanOrEqual(
+        label.height + 1,
+      );
+    }
+    for (let i = 0; i < geometry.length; i++) {
+      for (let j = i + 1; j < geometry.length; j++) {
+        const a = geometry[i];
+        const b = geometry[j];
+        const overlap =
+          a.left < b.right &&
+          a.right > b.left &&
+          a.top < b.bottom &&
+          a.bottom > b.top;
+        expect(overlap, `${tab} ${a.key} overlaps ${b.key}`).toBe(false);
+      }
+    }
+  }
+
+  await bench.getByRole("button", { name: "Fast-5" }).click();
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({
+    path: "artifacts/compare-models/chart-fog-1060.png",
+  });
+
   // Every mark is a keyboard stop with the exact numbers.
   await marks.first().focus();
   await expect(sheet.locator(".readout")).toContainText("word errors per 100");
@@ -109,35 +221,108 @@ test("Compare models plots measured models once, marks the frontier and offers a
   const table = sheet.getByRole("table");
   await expect(table).toBeVisible();
   await expect(
-    table.locator('[data-table-model="whisper-large-v3-turbo"]'),
-  ).toContainText("Not measured");
-  await expect(table.locator(`[data-table-model="${ft2}"]`)).toContainText(
-    "3.89%",
-  );
+    table.locator('[data-research-key="sonojot-desktop-en-v1"]'),
+  ).toContainText("5.33%");
   await expect(
-    table.locator('[data-table-model="qwen3-asr-1.7b-q8-cuda"]'),
-  ).toContainText("2.6%");
-  await expect(
-    table.locator('[data-table-model="moonshine-small"]'),
-  ).toContainText("8.4% (another run)");
+    table.locator('[data-research-key="sonojot-ultra-en-v1"]'),
+  ).toContainText("Unreleased");
+  await page.screenshot({
+    path: "artifacts/compare-models/table-fog-1060.png",
+  });
 });
 
-test("on a Mac only Mac-app measurements are plotted, and it fits the minimum window", async ({
+test("Compare models marks future online research versions Unreleased and fits the minimum window", async ({
   page,
 }) => {
-  await open(page, "mac", { width: 740, height: 540 });
+  const fixture = {
+    ...speechProfiles(false).mac,
+    researchBenchmarks: {
+      source: "live",
+      fetchedAt: 1796220000,
+      sourceUrl: "https://sonojot.com/research/research-data.json",
+      data: {
+        meta: {
+          schemaVersion: 2,
+          updatedAt: "2027-06-01T00:00:00Z",
+          pagesUrl: "https://sonojot.com/research",
+          repoUrl: "https://github.com/Cody-Stevens/sonojot-research",
+          provenanceNote: "Fixture live research update",
+        },
+        benchmarks: {
+          english: [
+            {
+              id: "sonojot-desktop-en-v4",
+              name: "SonoJot Desktop Live EN v4",
+              shortName: "Desktop Live v4",
+              kind: "sonojot",
+              version: "v4",
+              device: "cpu",
+              appIds: ["sonojot-desktop-en-v4"],
+              sizeMb: 245,
+              fast5: 4.12,
+              oa7: 4.35,
+              edacc: 11.2,
+              amiSdm: 17.8,
+              speed: "95× CPU",
+              src: "Same-Harness",
+            },
+            {
+              id: "sonojot-desktop-en-v1",
+              name: "SonoJot Desktop Live EN v1",
+              shortName: "Desktop Live",
+              kind: "sonojot",
+              version: "v1",
+              device: "cpu",
+              appIds: ["sonojot-desktop-en-v1"],
+              sizeMb: 263.5,
+              fast5: 5.33,
+              oa7: 5.54,
+              edacc: 14.71,
+              amiSdm: 21.99,
+              speed: "68–86× CPU",
+              src: "Same-Harness",
+            },
+            {
+              id: "qwen3-asr-1.7b",
+              name: "Qwen3-ASR-1.7B (Stock BF16)",
+              shortName: "Qwen3-ASR 1.7B",
+              kind: "permissive",
+              device: "gpu",
+              appIds: ["qwen3-asr-1.7b-q4-metal", "qwen3-asr-1.7b-q8-metal"],
+              sizeMb: 3800,
+              fast5: 6.26,
+              oa7: 5.76,
+              edacc: 12.63,
+              amiSdm: 29.4,
+              speed: "GPU BF16",
+              src: "Same-Harness",
+            },
+          ],
+        },
+      },
+    },
+  };
+  await page.setViewportSize({ width: 740, height: 540 });
+  await installDesktopFixture(page, fixture);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?page=setup&theme=fog");
+  await expect(
+    page.getByRole("heading", { name: "Speech", exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Compare models" }).click();
   const sheet = page.getByRole("dialog", { name: "Compare models" });
-  const ids = await sheet
-    .locator("[data-chart-model]")
-    .evaluateAll((nodes) => nodes.map((n) => n.dataset.chartModel));
-  // The November 13 M4 run: SonoJot Parakeet, Qwen Q4 and Q8, all measured.
-  expect(ids.sort()).toEqual(
-    [ft2, "qwen3-asr-1.7b-q4-metal", "qwen3-asr-1.7b-q8-metal"].sort(),
+  await expect(sheet).toContainText("Updated Jun 1, 2027");
+  const v4 = sheet.locator('[data-research-key="sonojot-desktop-en-v4"]');
+  await expect(v4).toHaveAttribute("data-availability", "unreleased");
+  await v4.click();
+  await expect(sheet.locator(".readout")).toContainText(
+    "Desktop Live v4 (Unreleased, not in this build yet)",
   );
-  await expect(sheet.getByRole("group", { name: "Kind of speech" })).toHaveCount(0);
-  await expect(sheet).toContainText("Only talks are measured in the Mac app so far.");
   const box = await sheet.locator(".pareto svg").boundingBox();
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(740);
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({
+    path: "artifacts/compare-models/chart-mac-740.png",
+  });
 });

@@ -1,7 +1,11 @@
-// SonoJot Parakeet (a fine-tune of NVIDIA Parakeet TDT 0.6B v2, CC BY 4.0) in ONNX Runtime: log-mel features,
-// FastConformer encoder, then greedy token-and-duration (TDT) decoding.
-// Decoding follows onnx-asr 0.12 (NemoConformerTdt + _AsrWithTransducerDecoding)
-// so the text matches the Python reference used for the accuracy numbers.
+// SonoJot's TDT speech models in ONNX Runtime: log-mel features, FastConformer
+// encoder, then greedy token-and-duration (TDT) decoding.
+// - SonoJot Parakeet (a fine-tune of NVIDIA Parakeet TDT 0.6B v2): onnx-asr layout,
+//   one decoder_joint graph. Decoding follows onnx-asr 0.12 (NemoConformerTdt +
+//   _AsrWithTransducerDecoding) so the text matches the Python reference.
+// - SonoJot Micro (a fine-tune of Parakeet TDT-CTC 110M): sherpa-onnx layout, a
+//   separate prediction network (decoder) and joiner. Same greedy rule, as
+//   sherpa-onnx's offline NeMo transducer decodes it on the desktop.
 import type { Ort, Session, Tensor } from "../ort.ts";
 import { detokenize } from "./detokenize.ts";
 
@@ -12,8 +16,14 @@ export interface ParakeetSessions {
   preprocessor: Session;
   /** encoder: audio_signal [1, 128, T] -> outputs [1, 1024, T/8]. */
   encoder: Session;
-  /** decoder_joint: one encoder frame + previous token + LSTM states -> logits. */
+  /**
+   * With `joiner`: the prediction network (previous token + LSTM states -> one
+   * output vector). Without: decoder_joint (one encoder frame + previous token +
+   * LSTM states -> logits).
+   */
   decoder: Session;
+  /** Separate joiner (encoder frame + prediction output -> token and duration logits), sherpa-onnx layout. */
+  joiner?: Session;
 }
 
 export interface ParakeetOptions {
@@ -67,7 +77,8 @@ export class Parakeet {
     const frames = await frameMajor(out);
     const length = Number((await enc.encoded_lengths!.getData())[0]);
     out.dispose();
-    const tokens = await this.#decode(frames, Math.min(length, frames.count), signal);
+    const count = Math.min(length, frames.count);
+    const tokens = this.#s.joiner ? await this.#decodeSplit(frames, count, signal) : await this.#decode(frames, count, signal);
     return detokenize(tokens.map((id) => this.#vocab[id] ?? ""));
   }
 
@@ -118,9 +129,75 @@ export class Parakeet {
     return tokens;
   }
 
-  async #zeroState(name: string): Promise<Tensor> {
+  /**
+   * The same greedy TDT rule with a separate prediction network and joiner. The
+   * prediction network runs only after a token is emitted (and once for blank
+   * at the start), so its output is reused across frames until then.
+   */
+  async #decodeSplit(frames: Frames, count: number, signal?: AbortSignal): Promise<number[]> {
+    const { Tensor } = this.#ort;
+    const decoder = this.#s.decoder,
+      joiner = this.#s.joiner!;
+    const vocabSize = this.#vocab.length;
+    // Inputs: targets, target_length, then the LSTM h and c states; outputs: outputs,
+    // prednet_lengths, then the new h and c, in the same order as the inputs.
+    const stateIn = decoder.inputNames.filter((n) => n !== "targets" && n !== "target_length");
+    const stateOut = decoder.outputNames.filter((n) => n !== "outputs" && n !== "prednet_lengths");
+    if (stateIn.length !== 2 || stateOut.length !== 2) throw new Error("Unexpected prediction network inputs or outputs.");
+    let states: Tensor[] = [];
+    for (const name of stateIn) states.push(await this.#zeroState(name, decoder));
+    const targetLength = new Tensor("int32", Int32Array.of(1), [1]);
+    const predict = async (token: number) => {
+      const feeds: Record<string, Tensor> = {
+        targets: new Tensor("int32", Int32Array.of(token), [1, 1]),
+        target_length: targetLength,
+        [stateIn[0]!]: states[0]!,
+        [stateIn[1]!]: states[1]!,
+      };
+      const result = await decoder.run(feeds);
+      for (const old of states) old.dispose();
+      states = [result[stateOut[0]!]!, result[stateOut[1]!]!];
+      result.prednet_lengths?.dispose();
+      return result.outputs!;
+    };
+    let prediction = await predict(this.#blank);
+    const tokens: number[] = [];
+    let t = 0;
+    let emitted = 0;
+    let steps = 0;
+    while (t < count) {
+      if ((++steps & 63) === 0) throwIfAborted(signal);
+      const frame = frames.data.subarray(t * frames.dim, (t + 1) * frames.dim);
+      const result = await joiner.run({
+        encoder_outputs: new Tensor("float32", frame, [1, frames.dim, 1]),
+        decoder_outputs: prediction,
+      });
+      const logits = (await result.outputs!.getData()) as Float32Array;
+      result.outputs!.dispose();
+      const token = argmax(logits, 0, vocabSize);
+      const step = argmax(logits, vocabSize, logits.length) - vocabSize;
+      if (token !== this.#blank) {
+        tokens.push(token);
+        emitted++;
+        prediction.dispose();
+        prediction = await predict(token);
+      }
+      if (step > 0) {
+        t += step;
+        emitted = 0;
+      } else if (token === this.#blank || emitted === this.#maxTokensPerStep) {
+        t += 1;
+        emitted = 0;
+      }
+    }
+    prediction.dispose();
+    for (const state of states) state.dispose();
+    return tokens;
+  }
+
+  async #zeroState(name: string, session: Session = this.#s.decoder): Promise<Tensor> {
     // Shapes are [layers, batch, hidden]; the export declares layers and hidden.
-    const meta = (this.#s.decoder as { inputMetadata?: readonly { name: string; shape?: readonly (number | string)[] }[] })
+    const meta = (session as { inputMetadata?: readonly { name: string; shape?: readonly (number | string)[] }[] })
       .inputMetadata?.find((m) => m.name === name);
     const layers = typeof meta?.shape?.[0] === "number" ? meta.shape[0] : 2;
     const hidden = typeof meta?.shape?.[2] === "number" ? meta.shape[2] : 640;

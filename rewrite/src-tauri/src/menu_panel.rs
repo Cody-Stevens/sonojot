@@ -681,6 +681,13 @@ mod native {
             )
     }
 
+    /// Whether the pointer is over the open sheet (or its menu bar icon).
+    pub fn pointer_on_sheet(app: &AppHandle) -> bool {
+        SHOWN.load(Ordering::Acquire)
+            && pointer_point().is_some()
+            && app.get_webview_window(LABEL).is_some_and(|window| !pointer_misses(&window))
+    }
+
     fn pointer_misses(window: &tauri::WebviewWindow) -> bool {
         let Some((x, y)) = pointer_point() else {
             return false;
@@ -759,6 +766,6 @@ mod native {
 }
 
 #[cfg(target_os = "macos")]
-pub use native::{menu_host, observe_tray, set_visible, sync_capture, toggle_allowed};
+pub use native::{menu_host, observe_tray, pointer_on_sheet, set_visible, sync_capture, toggle_allowed};
 #[cfg(target_os = "macos")]
 pub(crate) use native::to_window_space_y;

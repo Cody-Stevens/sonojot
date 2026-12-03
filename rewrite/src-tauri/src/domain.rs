@@ -411,6 +411,12 @@ pub struct Capabilities {
     #[serde(default)]
     pub system_audio_status: crate::system_audio::SystemAudioStatus,
     pub global_shortcut: bool,
+    /// How the dictation shortcut works on this desktop (Linux), for Settings.
+    #[serde(default)]
+    pub shortcut_help: Option<String>,
+    /// Why automatic paste is unavailable here, when it is.
+    #[serde(default)]
+    pub paste_help: Option<String>,
     pub platform: String,
 }
 

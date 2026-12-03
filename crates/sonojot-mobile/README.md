@@ -99,8 +99,9 @@ cargo check --target aarch64-linux-android   # pure Rust: no NDK needed to check
 ```
 
 To link `libsonojot_mobile.so` for Android, use the NDK's clang as the linker and link with
-16 KB pages (`-C link-arg=-Wl,-z,max-page-size=16384`), for `arm64-v8a` and `x86_64`, and bundle
-the pinned sherpa-onnx 1.13.8 runtime beside it.
+16 KB pages (`-C link-arg=-Wl,-z,max-page-size=16384`), for `arm64-v8a` and `x86_64`, set
+the SONAME to `libsonojot_mobile.so`, verify 16 KB `LOAD` alignment, and bundle the pinned
+sherpa-onnx 1.13.8 runtime beside it.
 
 An end-to-end check against a real runtime and model is in `tests/real_runtime.rs` (ignored by
 default; it lists the environment variables it needs).

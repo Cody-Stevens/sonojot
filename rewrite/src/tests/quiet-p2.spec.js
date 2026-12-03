@@ -282,7 +282,7 @@ test("input wells open, key capture cancels, settings save, and mic test shares 
   await page.getByRole("button", { name: "Copy", exact: true }).click();
   expect(await calls(page, "copy_shortcut_command")).toHaveLength(1);
   expect(await page.evaluate(() => window.__testClipboard)).toBe(
-    "sonojot --shortcut press",
+    "SonoJot --shortcut toggle",
   );
 });
 

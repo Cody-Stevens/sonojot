@@ -7,11 +7,16 @@ import {
 import type { Settings } from "./protocol";
 import type { SetupProfile } from "./setup-profiles";
 
-/** The newest package: first-run Setup installs it and existing users are offered it. */
-export const PUNCTUATION_MODEL = "sonojot-punct-v4";
+/**
+ * The standalone package (SonoJot's 6 MB format head): Setup installs it only
+ * for a speech model that does not bring its own, and existing users are
+ * offered it.
+ */
+export const PUNCTUATION_MODEL = "sonojot-format-head-en-v1";
 /** Verified packages in the order the app prefers them (Package::NEWEST_FIRST). */
 export const PUNCTUATION_PACKAGES = [
   PUNCTUATION_MODEL,
+  "sonojot-punct-v4",
   "sonojot-cleanup-v4",
   "sonojot-punct-v3",
   "sonojot-punct-v2",
@@ -23,7 +28,21 @@ export const PUNCTUATION_HELP =
 export const PUNCTUATION_SWITCH_HELP =
   "Adds punctuation, sentence breaks and capitals. In Clean, also writes numbers and symbols and removes fillers, repeats and restarts.";
 export const PUNCTUATION_UPGRADE_REASON =
-  "Capitalises names and acronyms, keeps written numbers, money and dates, and is a smaller download.";
+  "Punctuation, capitals, written numbers and filler removal in a 6 MB download instead of 180 MB.";
+
+/**
+ * SonoJot's own speech models (Desktop Live, Mobile, Micro, Ultra) write
+ * punctuation, capitals and written forms themselves, so they never need the
+ * standalone punctuation download (sonojot_models.rs).
+ */
+export function bringsOwnPunctuation(speechModel: string): boolean {
+  return /^sonojot-(desktop|mobile|micro|ultra)-/.test(speechModel);
+}
+
+/** The standalone punctuation download a speech model needs: none for SonoJot's own. */
+export function punctuationDownloadFor(speechModel: string): string[] {
+  return bringsOwnPunctuation(speechModel) ? [] : [PUNCTUATION_MODEL];
+}
 
 /** "v4" for sonojot-cleanup-v4, "v3" for sonojot-punct-v3. */
 export function punctuationVersion(id: string): string {
@@ -35,12 +54,16 @@ export function punctuationModelPage(id: string): string {
   return `https://huggingface.co/SonoJot/${known ?? PUNCTUATION_MODEL}`;
 }
 
-/** Every unfinished setup includes this download, matching first-run onboarding. */
+/**
+ * Every unfinished setup includes this download, matching first-run
+ * onboarding, unless the chosen speech model brings its own punctuation.
+ */
 export function profileIncludesPunctuation(
   saved: SetupProfile | null,
   _chosen: SetupProfile,
+  speechModel = "",
 ): boolean {
-  return saved === null;
+  return saved === null && !bringsOwnPunctuation(speechModel);
 }
 
 /** The verified package dictation uses: the newest one that is ready. */

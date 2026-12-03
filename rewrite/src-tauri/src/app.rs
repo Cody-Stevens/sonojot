@@ -505,6 +505,55 @@ fn stop_matches(ticket: (Option<u64>, u64), session: Option<u64>, generation: u6
     }
 }
 
+/// What to do with a menu-bar sheet after capture ends (macOS).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuTuck {
+    /// Tuck it back up now.
+    Now,
+    /// Still finishing, or the pointer is on it: ask again shortly.
+    Wait,
+    /// Leave it: the user opened or pinned it, or it shows an error.
+    Leave,
+}
+
+/// The menu-bar sheet is the Mac's tab, normally tucked away. A recording
+/// drops it down as a temporary reveal; once the dictation is delivered it goes
+/// back up. It stays down when the user opened it or pressed Keep (both clear
+/// `tab_temporary`), or while it shows an error that needs them.
+fn menu_tuck(snapshot: &Snapshot, pointer_on_sheet: bool) -> MenuTuck {
+    if !snapshot.tab_visible || !snapshot.tab_temporary || snapshot.error.is_some() {
+        MenuTuck::Leave
+    } else if tab_capture(snapshot) || pointer_on_sheet {
+        MenuTuck::Wait
+    } else {
+        MenuTuck::Now
+    }
+}
+
+/// How long a delivered dictation stays readable before the sheet tucks up.
+#[cfg(target_os = "macos")]
+const MENU_TUCK_GRACE: std::time::Duration = std::time::Duration::from_millis(1200);
+
+#[cfg(target_os = "macos")]
+fn schedule_menu_tuck(app: &AppHandle) {
+    let app = app.clone();
+    let _ = std::thread::Builder::new().name("menu-sheet-tuck".into()).spawn(move || {
+        std::thread::sleep(MENU_TUCK_GRACE);
+        // Cleanup with a proofreader can run a while; give up after two minutes.
+        let deadline = Instant::now() + std::time::Duration::from_secs(120);
+        while Instant::now() < deadline {
+            let Some(runtime) = app.try_state::<Arc<Runtime>>().map(|state| state.inner().clone()) else {
+                return;
+            };
+            let pointer = crate::menu_panel::pointer_on_sheet(&app);
+            match runtime.tuck_menu_sheet(&app, pointer) {
+                Ok(MenuTuck::Wait) => std::thread::sleep(std::time::Duration::from_millis(250)),
+                _ => return,
+            }
+        }
+    });
+}
+
 fn tab_capture(snapshot: &Snapshot) -> bool {
     snapshot.meeting_recording
         || matches!(
@@ -673,6 +722,9 @@ impl Runtime {
                 system_audio: crate::system_audio::status() == crate::system_audio::SystemAudioStatus::Ready,
                 system_audio_status: crate::system_audio::status(),
                 global_shortcut: false,
+                shortcut_help: shortcut_help(),
+                // Linux only: macOS shows its live permission state instead.
+                paste_help: if cfg!(target_os = "linux") { platform::auto_paste_unavailable_reason() } else { None },
                 platform: std::env::consts::OS.into(),
             },
             ..Snapshot::default()
@@ -884,7 +936,9 @@ impl Runtime {
         let capture = tab_capture(&snapshot);
         // Hover expand/collapse keeps a dwell reveal temporary; a pinned or
         // focus-taking request clears it. Hidden tabs stay edge-discoverable.
-        let temporary = !cfg!(target_os = "macos") && snapshot.tab_temporary && visible && !pin;
+        // On a Mac only a recording makes the menu-bar sheet temporary; it
+        // tucks back up when capture ends unless Keep or a click pins it.
+        let temporary = snapshot.tab_temporary && visible && !pin;
         windows::set_screen_tab(app, visible, expanded, focus, capture, temporary)?;
         if !temporary {
             self.tab_lip_reveal.store(false, Ordering::Release);
@@ -933,7 +987,11 @@ impl Runtime {
     pub fn conceal_temporary_tab(&self, app: &AppHandle) -> Result<(), String> {
         let _gate = lock(&self.tab_gate)?;
         let snapshot = self.snapshot()?;
-        if !snapshot.tab_temporary || !windows::temporary_conceal_due(app) {
+        if !snapshot.tab_temporary
+            || tab_capture(&snapshot)
+            || snapshot.error.is_some()
+            || !windows::temporary_conceal_due(app)
+        {
             return Ok(());
         }
         let lip = self.tab_lip_reveal.swap(false, Ordering::AcqRel);
@@ -950,26 +1008,81 @@ impl Runtime {
         Ok(())
     }
 
-    /// Linux: the pointer pushed against the top edge above a tab that shows
-    /// only its lip. A desktop bar sits between that edge and the lip, so the
-    /// lip's own hover can't fire. Open it as a temporary reveal: it stays
-    /// while the pointer is on it and closes back to the lip after the grace.
+    /// Native idle-collapse safety net: collapse an expanded idle drawer back
+    /// to its lip when the live pointer and keyboard focus are both outside it
+    /// (for example if Wayland/WebKitGTK dropped a `pointerleave` event).
+    pub fn collapse_idle_tab(&self, app: &AppHandle) -> Result<(), String> {
+        let _gate = lock(&self.tab_gate)?;
+        let snapshot = self.snapshot()?;
+        if !snapshot.tab_visible
+            || !snapshot.tab_expanded
+            || snapshot.tab_temporary
+            || tab_capture(&snapshot)
+            || snapshot.error.is_some()
+            || !windows::idle_collapse_due(app)
+        {
+            return Ok(());
+        }
+        windows::set_screen_tab(app, true, false, false, false, false)?;
+        {
+            let mut snapshot = lock(&self.snapshot)?;
+            snapshot.tab_expanded = false;
+        }
+        self.emit(app);
+        windows::tab_diagnostic("tab-idle-collapsed", 0, 0);
+        Ok(())
+    }
+
+    /// Linux: the pointer pushed against the top edge directly above a visible
+    /// lip while a desktop bar sits above it. Expand as a normal visible sheet
+    /// so it collapses promptly back to the lip once the pointer leaves.
     pub fn expand_tab_from_edge(&self, app: &AppHandle) -> Result<(), String> {
         let _gate = lock(&self.tab_gate)?;
         let snapshot = self.snapshot()?;
         if !snapshot.tab_visible || snapshot.tab_expanded || snapshot.tab_temporary {
             return Ok(());
         }
-        windows::set_screen_tab(app, true, true, false, tab_capture(&snapshot), true)?;
-        self.tab_lip_reveal.store(true, Ordering::Release);
+        windows::set_screen_tab(app, true, true, false, tab_capture(&snapshot), false)?;
+        self.tab_lip_reveal.store(false, Ordering::Release);
         {
             let mut snapshot = lock(&self.snapshot)?;
             snapshot.tab_expanded = true;
-            snapshot.tab_temporary = true;
         }
         self.emit(app);
         windows::tab_diagnostic("tab-edge-expanded", 0, 0);
         Ok(())
+    }
+
+    /// Called when dictation or meeting capture ends so a hidden tab that
+    /// appeared temporarily for capture hides back away promptly, and a normal
+    /// visible tab collapses back to its lip without waiting on a reveal grace.
+    pub fn on_capture_finished(&self, app: &AppHandle) {
+        windows::on_tab_capture_finished();
+        #[cfg(target_os = "macos")]
+        schedule_menu_tuck(app);
+        #[cfg(not(target_os = "macos"))]
+        let _ = app;
+    }
+
+    /// macOS: tuck the menu-bar sheet a recording dropped down back up.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn tuck_menu_sheet(&self, app: &AppHandle, pointer_on_sheet: bool) -> Result<MenuTuck, String> {
+        let _gate = lock(&self.tab_gate)?;
+        let snapshot = self.snapshot()?;
+        let decision = menu_tuck(&snapshot, pointer_on_sheet);
+        if decision != MenuTuck::Now {
+            return Ok(decision);
+        }
+        windows::set_screen_tab(app, false, false, false, false, false)?;
+        {
+            let mut snapshot = lock(&self.snapshot)?;
+            snapshot.tab_visible = false;
+            snapshot.tab_expanded = false;
+            snapshot.tab_temporary = false;
+        }
+        self.emit(app);
+        windows::tab_diagnostic("tab-menu-tucked", 0, 0);
+        Ok(MenuTuck::Now)
     }
 
     pub fn refresh_tab(&self, app: &AppHandle) -> Result<(), String> {
@@ -1133,10 +1246,16 @@ impl Runtime {
             state.audio_level = 0.0;
             state.delivery_notice = None;
             state.result_session_id = None;
-            // A new recording reveals the strip; Hide remains effective until the next start.
+            // A new recording reveals the strip; if the user hid the tab, mark
+            // this reveal temporary so it hides back away once capture ends.
+            let was_hidden = !state.tab_visible
+                || (state.tab_temporary && !self.tab_lip_reveal.load(Ordering::Acquire));
             state.tab_visible = true;
             state.tab_expanded = true;
-            state.tab_temporary = false;
+            state.tab_temporary = was_hidden;
+            if was_hidden {
+                self.tab_lip_reveal.store(false, Ordering::Release);
+            }
         }
         match self.engine.start(options) {
             Ok(id) => {
@@ -1221,6 +1340,7 @@ impl Runtime {
         self.engine.cancel();
         drop(control);
         windows::close_cursor(app);
+        self.on_capture_finished(app);
         self.emit(app);
         self.snapshot()
     }
@@ -1239,8 +1359,14 @@ impl Runtime {
         match control.on_speech(&mut state, event) {
             SpeechUpdate::Ignored => return Ok(()),
             SpeechUpdate::Updated => {}
-            SpeechUpdate::CloseCursor => windows::close_cursor(app),
-            SpeechUpdate::FinishCursor => windows::finish_cursor(app),
+            SpeechUpdate::CloseCursor => {
+                windows::close_cursor(app);
+                self.on_capture_finished(app);
+            }
+            SpeechUpdate::FinishCursor => {
+                windows::finish_cursor(app);
+                self.on_capture_finished(app);
+            }
             SpeechUpdate::Publish(mut publication) if publication.voice_fix => {
                 // A spoken fix goes to the open mark, never to the clipboard or history.
                 control.voice_fix = false;
@@ -1252,6 +1378,7 @@ impl Runtime {
                 crate::trust::voice_end((publication.recognition_completeness == RecognitionCompleteness::Complete).then_some(text));
                 if finished {
                     windows::finish_cursor(app);
+                    self.on_capture_finished(app);
                 }
                 self.emit(app);
                 return Ok(());
@@ -1340,6 +1467,7 @@ impl Runtime {
                                 drop(state);
                                 // Capture the cursor generation before allowing another start.
                                 windows::finish_cursor(&delivery_app);
+                                runtime.on_capture_finished(&delivery_app);
                                 if audio_cues {
                                     audio::play_cue("complete");
                                 }
@@ -1581,8 +1709,9 @@ fn shortcut_action(state: AppState, mode: HotkeyMode, key: ShortcutState) -> u8 
     }
 }
 
-/// Shortcuts bound by the compositor instead of a key grab. Wayland gives
-/// clients no global keys; Hyprland runs `SonoJot --shortcut ...` instead.
+/// Shortcuts bound by the compositor, with the hold/toggle mode written into
+/// the binding: Hyprland runs `SonoJot --shortcut ...`. The GlobalShortcuts
+/// portal reports both press and release, so a mode change needs no rebind.
 pub fn compositor_binds() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -1594,14 +1723,83 @@ pub fn compositor_binds() -> bool {
     }
 }
 
+/// The registered dictation shortcut actually fires from any focused app.
+/// On Linux this depends on the desktop: Hyprland binds and X11 key grabs do,
+/// the GlobalShortcuts portal does once bound, and other Wayland desktops
+/// need a keybinding the user adds (`--shortcut toggle`).
+pub fn global_shortcut_live() -> bool {
+    if crate::flavor::SYNC_TEST {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use crate::linux_desktop::Session;
+        match crate::linux_desktop::session() {
+            Session::Hyprland | Session::X11 => true,
+            Session::Wayland => crate::portal_shortcuts::live(),
+            Session::Headless => false,
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
+    }
+}
+
+/// How the shortcut works on this Linux desktop, for Settings and Setup.
+/// None elsewhere.
+pub fn shortcut_help() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        use crate::linux_desktop::{desktop_name, Session};
+        Some(match crate::linux_desktop::session() {
+            Session::Hyprland => "Hyprland runs this shortcut. SonoJot keeps it in ~/.config/hypr/sonojot.lua.".into(),
+            Session::X11 => "SonoJot listens for this shortcut in every app.".into(),
+            Session::Wayland => match crate::portal_shortcuts::bound_trigger() {
+                Some(trigger) if !trigger.is_empty() => format!(
+                    "{} runs this shortcut as {trigger}. Change it in the desktop's keyboard settings.",
+                    desktop_name()
+                ),
+                Some(_) => format!(
+                    "{} runs this shortcut. Change it in the desktop's keyboard settings.",
+                    desktop_name()
+                ),
+                None if crate::portal_shortcuts::live() => format!(
+                    "{} asks you to confirm this shortcut, then runs it in every app.",
+                    desktop_name()
+                ),
+                _ => format!(
+                    "{} doesn't let apps listen for shortcuts. Add a keyboard shortcut in its settings that runs `SonoJot --shortcut toggle`, or use the dictation button.",
+                    desktop_name()
+                ),
+            },
+            Session::Headless => "No desktop session is available for a global shortcut.".into(),
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
 pub fn register_shortcut(app: &AppHandle, value: &str, mode: HotkeyMode) -> Result<(), String> {
     if crate::flavor::SYNC_TEST { return Ok(()); }
     crate::domain::validate_hotkey(value)?;
     #[cfg(target_os = "linux")]
-    if crate::hyprland::active() {
-        let executable = crate::executable::installed().map_err(|e| e.to_string())?;
-        return crate::hyprland::install_shortcut(value, mode == HotkeyMode::Hold, &executable)
-            .map_err(|e| format!("Cannot bind {value} in Hyprland: {e}"));
+    {
+        use crate::linux_desktop::Session;
+        match crate::linux_desktop::session() {
+            Session::Hyprland => {
+                let executable = crate::executable::installed().map_err(|e| e.to_string())?;
+                return crate::hyprland::install_shortcut(value, mode == HotkeyMode::Hold, &executable)
+                    .map_err(|e| format!("Cannot bind {value} in Hyprland: {e}"));
+            }
+            // An X11 key grab on XWayland would fire only while an X11 app
+            // has focus, so Wayland desktops use the portal or a keybinding.
+            Session::Wayland => return crate::portal_shortcuts::bind(app, value, mode == HotkeyMode::Hold),
+            Session::Headless => return Ok(()),
+            Session::X11 => {}
+        }
     }
     let _ = mode;
     let shortcut: Shortcut = value
@@ -1616,6 +1814,18 @@ pub fn register_shortcut(app: &AppHandle, value: &str, mode: HotkeyMode) -> Resu
 /// One press or release of the dictation shortcut, from the key grab or from
 /// a compositor bind.
 pub fn shortcut_event(app: &AppHandle, key: ShortcutState) {
+    shortcut_event_as(app, key, None);
+}
+
+/// A desktop keybinding that reports presses only (GNOME, KDE and Cinnamon
+/// custom shortcuts run `--shortcut toggle`): each press starts or stops,
+/// whatever the hold/toggle setting.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn shortcut_toggle(app: &AppHandle) {
+    shortcut_event_as(app, ShortcutState::Pressed, Some(HotkeyMode::Toggle));
+}
+
+fn shortcut_event_as(app: &AppHandle, key: ShortcutState, mode: Option<HotkeyMode>) {
     let Some(runtime) = app.try_state::<Arc<Runtime>>() else {
         return;
     };
@@ -1624,7 +1834,7 @@ pub fn shortcut_event(app: &AppHandle, key: ShortcutState) {
     let Ok(snapshot) = runtime.snapshot() else {
         return;
     };
-    let action = shortcut_action(snapshot.state, snapshot.settings.hotkey_mode, key);
+    let action = shortcut_action(snapshot.state, mode.unwrap_or(snapshot.settings.hotkey_mode), key);
     if action == 0 {
         return;
     }
@@ -2599,5 +2809,26 @@ mod command_order_tests {
         assert_eq!(invalidation.load(Ordering::Acquire), 6);
         assert!(stop_matches(cancel, Some(8), 4));
         assert!(!stop_matches(cancel, Some(9), 6));
+    }
+}
+
+#[cfg(test)]
+mod menu_tuck_tests {
+    use super::*;
+
+    #[test]
+    fn a_recording_reveal_tucks_back_up_only_when_finished_unpinned_and_clear() {
+        let revealed = Snapshot { tab_visible: true, tab_temporary: true, state: AppState::Idle, ..Default::default() };
+        assert_eq!(menu_tuck(&revealed, false), MenuTuck::Now);
+        // Still finishing or cleaning, or the pointer is on the sheet: wait.
+        for state in [AppState::Listening, AppState::Finishing, AppState::Cleaning] {
+            assert_eq!(menu_tuck(&Snapshot { state, ..revealed.clone() }, false), MenuTuck::Wait);
+        }
+        assert_eq!(menu_tuck(&revealed, true), MenuTuck::Wait);
+        // Opened by the user or pinned with Keep (not temporary), already hidden,
+        // or showing an error: leave it.
+        assert_eq!(menu_tuck(&Snapshot { tab_temporary: false, ..revealed.clone() }, false), MenuTuck::Leave);
+        assert_eq!(menu_tuck(&Snapshot { tab_visible: false, ..revealed.clone() }, false), MenuTuck::Leave);
+        assert_eq!(menu_tuck(&Snapshot { error: Some("Microphone unavailable".into()), ..revealed }, false), MenuTuck::Leave);
     }
 }

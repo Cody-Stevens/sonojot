@@ -3,7 +3,7 @@
 // benchmark clips with WebGPU and WASM.
 //
 // usage: tsx scripts/measure.ts --models DIR --audio CORPUS_DIR --clips INFERENCE.jsonl --out RESULTS.json
-//        [--limit N] [--isolated] [--hf] [--browser chrome|chromium|firefox|webkit] [--headed] [--devices webgpu,wasm]
+//        [--limit N] [--isolated] [--hf] [--speech parakeet|micro] [--browser chrome|chromium|firefox|webkit] [--headed] [--devices webgpu,wasm]
 //        [--cpu-cap N] [--load-only] [--repeat N] [--abort]
 //   --isolated   adds COOP/COEP so WASM can use threads
 //   --hf         downloads the models from the pinned Hugging Face commits instead of --models
@@ -45,6 +45,7 @@ const out = args.get("out");
 if (!models || !audio || !clipsFile || !out) throw new Error("--models, --audio, --clips and --out are required");
 const limit = Number(args.get("limit") ?? Infinity);
 const browserName = args.get("browser") ?? "chrome";
+const speechModel = args.get("speech") ?? "parakeet";
 const devices = (args.get("devices") ?? "webgpu,wasm").split(",");
 const cpuCap = Number(args.get("cpu-cap") ?? 0);
 const headless = !args.has("headed");
@@ -195,7 +196,11 @@ async function openPage(context: BrowserContext, errors: string[]): Promise<Page
     if (message.type() === "error") errors.push(message.text());
   });
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(`${base}/bench.html${args.has("hf") ? "?models=hf" : ""}`);
+  const query = new URLSearchParams();
+  if (args.has("hf")) query.set("models", "hf");
+  if (speechModel !== "parakeet") query.set("speech", speechModel);
+  const qs = query.toString();
+  await page.goto(`${base}/bench.html${qs ? `?${qs}` : ""}`);
   await page.waitForFunction(() => document.getElementById("state")?.textContent === "ready", undefined, { timeout: 60_000 });
   return page;
 }

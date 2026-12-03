@@ -175,7 +175,10 @@ test("the Compare chart plots only models measured in the chosen run", () => {
     [2.6],
   );
   // Moonshine's talks score is real but from another run: listed, not plotted.
-  assert.deepEqual(paretoPoints([entry("moonshine-small")], false, "talks"), []);
+  assert.deepEqual(
+    paretoPoints([entry("moonshine-small")], false, "talks"),
+    [],
+  );
   assert.equal(otherRunScore("moonshine-small", false, "talks")?.value, 8.4);
   // On a Mac only the Mac app run counts, with SonoJot Parakeet's Mac wait.
   const mac = paretoPoints([entry(SONOJOT_PARAKEET)], true, "talks");
@@ -196,7 +199,9 @@ test("the frontier keeps models nothing beats on both axes", () => {
     "parakeet-tdt-0.6b-v2",
     SONOJOT_PARAKEET,
   ];
-  const models = ids.map((id) => entry(id, id.includes("cuda") ? "CUDA" : "CPU"));
+  const models = ids.map((id) =>
+    entry(id, id.includes("cuda") ? "CUDA" : "CPU"),
+  );
   const everyday = paretoPoints(models, false, "everyday");
   assert.deepEqual(paretoFrontier(everyday), [
     SONOJOT_PARAKEET,
@@ -204,10 +209,10 @@ test("the frontier keeps models nothing beats on both axes", () => {
     "qwen3-asr-1.7b-q4-cpu",
   ]);
   // Without a graphics card.
-  assert.deepEqual(
-    paretoFrontier(everyday.filter((point) => !point.gpu)),
-    [SONOJOT_PARAKEET, "qwen3-asr-1.7b-q4-cpu"],
-  );
+  assert.deepEqual(paretoFrontier(everyday.filter((point) => !point.gpu)), [
+    SONOJOT_PARAKEET,
+    "qwen3-asr-1.7b-q4-cpu",
+  ]);
   // Accented English: the small Qwen and SonoJot Parakeet lead.
   assert.deepEqual(paretoFrontier(paretoPoints(models, false, "accented")), [
     SONOJOT_PARAKEET,
@@ -268,10 +273,7 @@ test("speech card lines stay short and make only measured claims", () => {
 });
 
 test("model details name measured memory and report sources, not code", () => {
-  assert.equal(
-    memoryText(entry(SONOJOT_PARAKEET)),
-    "1.09 GB system memory",
-  );
+  assert.equal(memoryText(entry(SONOJOT_PARAKEET)), "1.09 GB system memory");
   assert.match(
     memoryText(entry("qwen3-asr-1.7b-q8-cuda", "CUDA")),
     /^3\.43 GB graphics memory and 1 GB system memory$/,
@@ -279,4 +281,78 @@ test("model details name measured memory and report sources, not code", () => {
   assert.match(memoryText(entry("moonshine-small")), /estimate/);
   for (const source of speechSources("qwen3-asr-1.7b-q4-cpu", false))
     assert.ok(source.endsWith(".md"), source);
+});
+
+test("SonoJot's own models lead the speech cards and third-party models wait under More models", async () => {
+  const { speechChoices, speechLine, SONOJOT_DESKTOP, SONOJOT_MICRO } =
+    await import("./speech-chart");
+  const entry = (id: string, family: string) =>
+    ({
+      id,
+      name: id,
+      kind: "asr",
+      roles: ["asr"],
+      family,
+      languages: ["en"],
+      older: false,
+      deprecated: false,
+      diskBytes: 1,
+      ramMinBytes: null,
+      ramMaxBytes: null,
+      vramMinBytes: null,
+      vramMaxBytes: null,
+      memoryBasis: "",
+      guidance: "",
+      evidence: "",
+      backend: "sherpa-onnx-cpu",
+      compatibility: "",
+      state: "not-installed",
+      downloadedBytes: 0,
+      totalBytes: 1,
+      error: null,
+      installable: true,
+      removable: false,
+      usedBy: [],
+      revision: "",
+      quantization: "",
+      contextTokens: null,
+      supported: true,
+      stage: null,
+    }) as Parameters<typeof speechChoices>[0][number];
+  const models = [
+    entry("parakeet-tdt-0.6b-v2", "Parakeet"),
+    entry(SONOJOT_PARAKEET, "Parakeet"),
+    entry("qwen3-asr-1.7b-q4-cpu", "Qwen3-ASR"),
+    entry(SONOJOT_MICRO, "SonoJot"),
+    entry(SONOJOT_DESKTOP, "SonoJot"),
+  ];
+  const frontier = [SONOJOT_DESKTOP, SONOJOT_MICRO];
+  const ids = (all: boolean, selected = SONOJOT_DESKTOP) =>
+    speechChoices(models, frontier, selected, "qwen3-asr-1.7b-q4-cpu", all).map(
+      (m) => m.id,
+    );
+  // English main choices: SonoJot only, even the multilingual choice waits.
+  assert.deepEqual(ids(false), [SONOJOT_MICRO, SONOJOT_DESKTOP]);
+  // A third-party model in use stays visible, after SonoJot's.
+  assert.deepEqual(ids(false, SONOJOT_PARAKEET), [
+    SONOJOT_MICRO,
+    SONOJOT_DESKTOP,
+    SONOJOT_PARAKEET,
+  ]);
+  // More models: everything, SonoJot first.
+  assert.deepEqual(ids(true).slice(0, 2), [SONOJOT_MICRO, SONOJOT_DESKTOP]);
+  assert.equal(ids(true).length, 5);
+  // Without SonoJot in the main choices the other-languages model still shows.
+  assert.deepEqual(
+    speechChoices(
+      models,
+      ["parakeet-tdt-0.6b-v2"],
+      "parakeet-tdt-0.6b-v2",
+      "qwen3-asr-1.7b-q4-cpu",
+      false,
+    ).map((m) => m.id),
+    ["parakeet-tdt-0.6b-v2", "qwen3-asr-1.7b-q4-cpu"],
+  );
+  for (const model of models.filter((m) => m.family === "SonoJot"))
+    assert.ok(speechLine(model, { mac: false }).split(/\s+/).length <= 8);
 });

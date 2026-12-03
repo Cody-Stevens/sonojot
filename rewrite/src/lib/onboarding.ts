@@ -8,7 +8,7 @@ import {
   installing,
   type ModelEntry,
 } from "./model-library";
-import { PUNCTUATION_MODEL } from "./punctuation";
+import { PUNCTUATION_MODEL, punctuationDownloadFor } from "./punctuation";
 
 const allSteps = [
   { id: "welcome", title: "Welcome to SonoJot", dwell: 3000 },
@@ -38,10 +38,17 @@ export function onboardingSteps(platform: string): OnboardingStep[] {
   );
 }
 
-/** The profile's own downloads (punctuation is queued for every profile). */
+/**
+ * The profile's own downloads. Punctuation is queued for every profile whose
+ * speech model does not bring its own (SonoJot's models do).
+ */
 export function onboardingDownloadIds(selection: ProfileSelection): string[] {
   return [
-    ...new Set([selection.asrModel, PUNCTUATION_MODEL, selection.notesModel]),
+    ...new Set([
+      selection.asrModel,
+      ...punctuationDownloadFor(selection.asrModel),
+      selection.notesModel,
+    ]),
   ].filter((id) => id !== "openrouter" && id !== "local-rules");
 }
 
@@ -81,7 +88,7 @@ export function onboardingModelDetails(
   const ids = new Set([
     selection.asrModel,
     selection.cleanupModel,
-    PUNCTUATION_MODEL,
+    ...punctuationDownloadFor(selection.asrModel),
   ]);
   if (!online) ids.add(selection.notesModel);
   let downloadBytes: number | null = models && routeKnown ? 0 : null;

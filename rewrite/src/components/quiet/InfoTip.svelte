@@ -84,7 +84,8 @@
     if (open) hide();
     else show();
   }}><span aria-hidden="true">i</span></button
-><div
+>
+<div
   bind:this={note}
   id={uid}
   class="info-note stock paper-popover"

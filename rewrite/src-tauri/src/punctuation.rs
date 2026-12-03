@@ -14,8 +14,10 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+mod canonical;
 mod casing;
 mod cleanup_render;
+pub(crate) mod format_head;
 pub(crate) use casing::{with_pieces, Casing, CaseThresholds};
 use cleanup_render::render_clean;
 
@@ -444,6 +446,9 @@ fn written_form_finish(
         return text.into();
     };
     protected.extend(incomplete);
+    // Canonical passthrough: never re-render text already in written form
+    // ("2024-03-15", "May 12, 2024", "v2.4.1", "3.11.2", "$15.20").
+    protected.extend(canonical::spans(text));
     let words: Vec<_> = text.split_whitespace().collect();
     let mut search = 0;
     let bounds: Vec<_> = words.iter().map(|word| {
@@ -777,32 +782,82 @@ pub(crate) struct Selection {
     directory: PathBuf,
     overridden: bool,
     stamps: Vec<Option<Stamp>>,
+    /// Set when this selection is a Phase 10 format head rather than one of
+    /// the older token-classifier packages.
+    #[serde(default)]
+    head: Option<format_head::HeadSelection>,
+}
+
+/// The speech model whose text the next punctuation job formats. Dictation
+/// and meeting jobs set it when they start; it picks SonoJot's bundled head,
+/// no model (a model that formats itself) or the standalone package.
+static SPEECH_MODEL: Mutex<String> = Mutex::new(String::new());
+
+pub(crate) fn set_speech_model(id: &str) {
+    let mut current = SPEECH_MODEL.lock().unwrap_or_else(|error| error.into_inner());
+    if *current != id {
+        id.clone_into(&mut current);
+    }
+}
+
+fn speech_model() -> String {
+    SPEECH_MODEL.lock().unwrap_or_else(|error| error.into_inner()).clone()
 }
 
 impl Selection {
     pub(crate) fn new(root: &Path, override_directory: Option<PathBuf>) -> Self {
+        Self::for_speech(root, override_directory, &speech_model())
+    }
+
+    pub(crate) fn for_speech(root: &Path, override_directory: Option<PathBuf>, speech: &str) -> Self {
+        use crate::model_verification::Check;
+        use crate::sonojot_models::{HeadTier, Route};
         let overridden = override_directory.is_some();
-        let directory = identity_path(
-            &override_directory.unwrap_or_else(|| {
-                crate::punctuation_model::selected_path(root, crate::model_verification::Check::Background)
-                    .unwrap_or_else(|| crate::punctuation_model::path(root))
-            }),
-        );
-        let stamps = Self::stamps(root, &directory, overridden);
+        let (directory, head) = match override_directory {
+            // A development folder holding a format head is loaded as one.
+            Some(directory) if directory.join(format_head::VOCAB_FILE).is_file() => (directory, Some(format_head::HeadSelection {
+                tier: HeadTier::Desktop, mode: format_head::HeadMode::Auto, speech_model: None,
+            })),
+            Some(directory) => (directory, None),
+            None => match crate::sonojot_models::route(root, speech) {
+                Route::Bundled { directory, tier } if crate::optional_asr::model_status(root, speech, Check::Background).ready() => {
+                    (directory, Some(format_head::HeadSelection {
+                        tier, mode: format_head::HeadMode::SurfacePreserving, speech_model: Some(speech.to_owned()),
+                    }))
+                }
+                // A model that formats its own text, or a SonoJot model still
+                // being verified: nothing to load, so the rules finish the text.
+                Route::Native | Route::Bundled { .. } => (root.join("punctuation").join("none"), None),
+                Route::Standalone { multilingual } => {
+                    let package = crate::punctuation_model::selected_package(root, Check::Background);
+                    let directory = package.map_or_else(|| crate::punctuation_model::path(root), |package| package.path(root));
+                    let head = (package == Some(crate::punctuation_model::Package::FormatHead)).then_some(format_head::HeadSelection {
+                        tier: HeadTier::Desktop,
+                        mode: if multilingual { format_head::HeadMode::SurfacePreserving } else { format_head::HeadMode::Auto },
+                        speech_model: None,
+                    });
+                    (directory, head)
+                }
+            },
+        };
+        let directory = identity_path(&directory);
+        let stamps = Self::stamps(root, &directory, overridden, head.as_ref());
         Self {
             root: identity_path(root),
             directory,
             overridden,
             stamps,
+            head,
         }
     }
 
-    fn stamps(root: &Path, directory: &Path, overridden: bool) -> Vec<Option<Stamp>> {
-        let mut stamps: Vec<_> = crate::punctuation_model::FILES
-            .iter()
-            .map(|file| stamp(&directory.join(file)))
-            .collect();
-        if !overridden || directory.join("manifest.json").exists() {
+    fn stamps(root: &Path, directory: &Path, overridden: bool, head: Option<&format_head::HeadSelection>) -> Vec<Option<Stamp>> {
+        let mut stamps: Vec<_> = match head {
+            Some(head) => [format_head::graph_file(head.tier), format_head::VOCAB_FILE.into(), format_head::PROFILES_FILE.into()]
+                .iter().map(|file| stamp(&directory.join(file))).collect(),
+            None => crate::punctuation_model::FILES.iter().map(|file| stamp(&directory.join(file))).collect(),
+        };
+        if head.is_none() && (!overridden || directory.join("manifest.json").exists()) {
             stamps.push(stamp(&directory.join("manifest.json")));
         }
         stamps.push(stamp(&crate::diarization_model::runtime_library(root)));
@@ -814,7 +869,7 @@ impl Selection {
     /// again: the helper process does not see the parent's per-session skip list, and
     /// a newer package is noticed by the parent, which compares selections per job.
     pub(crate) fn unchanged(&self) -> bool {
-        self.stamps == Self::stamps(&self.root, &self.directory, self.overridden)
+        self.stamps == Self::stamps(&self.root, &self.directory, self.overridden, self.head.as_ref())
     }
 
     pub(crate) fn available(&self) -> bool {
@@ -826,10 +881,14 @@ impl Selection {
         (!self.overridden).then_some(self.directory.as_path())
     }
 
-    /// The package folder name for diagnostics ("sonojot-cleanup-v4").
+    /// The package folder name for diagnostics ("sonojot-cleanup-v4"), or the
+    /// speech model whose bundled head this is ("sonojot-micro-en-v1").
     pub(crate) fn label(&self) -> &str {
         if self.overridden {
             return "override";
+        }
+        if let Some(model) = self.head.as_ref().and_then(|head| head.speech_model.as_deref()) {
+            return model;
         }
         self.directory.file_name().and_then(|name| name.to_str()).unwrap_or("")
     }
@@ -934,7 +993,57 @@ pub fn release_cached() -> bool {
 }
 
 #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))]
-struct Engine {
+enum Engine {
+    /// The token-classifier packages (sonojot-punct-v1 to v4).
+    Legacy(LegacyEngine),
+    /// A Phase 10 format head.
+    Head(format_head::HeadEngine),
+}
+
+#[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))]
+impl Engine {
+    fn load(selection: &Selection, cancel: &AtomicBool) -> Result<Self> {
+        let Some(head) = &selection.head else {
+            return LegacyEngine::load(selection, cancel).map(Self::Legacy);
+        };
+        use crate::model_verification::Check;
+        let load = CpuLoad::start();
+        check(cancel)?;
+        if !crate::punctuation_worker::is_worker() {
+            return Err(Failure::Runtime);
+        }
+        if !crate::diarization_model::AVAILABLE {
+            return Err(Failure::Unsupported);
+        }
+        // Verify every pinned file of whichever package carries the head.
+        let verified = selection.overridden || match &head.speech_model {
+            Some(model) => crate::optional_asr::model_status(&selection.root, model, Check::Blocking).ready(),
+            None => crate::punctuation_model::status_at(&selection.root, &selection.directory, Check::Blocking).ready(),
+        };
+        if !verified {
+            return Err(Failure::Missing);
+        }
+        if !crate::punctuation_model::runtime_status(&selection.root, Check::Blocking).ready() {
+            return Err(Failure::Runtime);
+        }
+        crate::punctuation_worker::initialize_runtime(&selection.root)?;
+        let threads = session_threads(load);
+        event("punctuation-threads", selection.label(), 0.0, threads as u64);
+        let engine = format_head::HeadEngine::load(&selection.directory, head, threads)?;
+        check(cancel)?;
+        Ok(Self::Head(engine))
+    }
+
+    fn predict(&mut self, document: &Document<'_>, bounds: &[bool], cancel: &AtomicBool) -> Result<Prediction> {
+        match self {
+            Self::Legacy(engine) => engine.predict(document, bounds, cancel),
+            Self::Head(engine) => engine.predict(document, bounds, cancel),
+        }
+    }
+}
+
+#[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))]
+struct LegacyEngine {
     session: ort::session::Session,
     tokenizer: tokenizers::Tokenizer,
     config: Config,
@@ -1119,7 +1228,7 @@ fn session_threads(load: CpuLoad) -> usize {
 }
 
 #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))]
-impl Engine {
+impl LegacyEngine {
     fn load(selection: &Selection, cancel: &AtomicBool) -> Result<Self> {
         use crate::model_verification::Check;
         // Measure CPU load across the file checks below, before the session.
@@ -2177,10 +2286,15 @@ pub fn clean_dictation_pieces<R>(
     clean(joined.as_deref().unwrap_or(text))
 }
 
-/// Whether the package the next cleanup job loads declares a casing label.
-/// Cheap: no hashing; the worker still verifies the package before inference.
+/// Whether the package the next cleanup job loads decides casing and reads
+/// piece boundaries itself (a Phase 10 format head, or a token-classifier
+/// package that declares a casing label). Cheap: no hashing; the worker still
+/// verifies the package before inference.
 pub(crate) fn casing_package_selected(root: &Path) -> bool {
     let selection = Selection::new(root, std::env::var_os("SONOJOT_PUNCT_MODEL_DIR").map(PathBuf::from));
+    if selection.head.is_some() {
+        return true;
+    }
     std::fs::read(selection.directory.join("punct-config.json")).ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .is_some_and(|config| config.get("case_output").is_some_and(|value| value == "case_logits"))

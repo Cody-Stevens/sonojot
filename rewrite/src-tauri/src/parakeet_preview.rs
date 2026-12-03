@@ -1,4 +1,4 @@
-//! Disposable drafts from the resident Parakeet decoder. No text from here is
+//! Disposable drafts from the resident speech decoder. No text from here is
 //! ever a recognition result. The capture owner enables this only while caught
 //! up with live audio; files, meetings, recovery and Stop never request a pass.
 use std::{
@@ -14,8 +14,8 @@ const RATE: usize = 16_000;
 const TAIL: usize = 5 * RATE;
 const MIN_AUDIO: usize = RATE / 2;
 const INTERVAL: Duration = Duration::from_millis(700);
-const BUDGET: Duration = Duration::from_millis(200);
-const MAX_AGE: Duration = Duration::from_millis(1000);
+const BUDGET: Duration = Duration::from_millis(1500);
+const MAX_AGE: Duration = Duration::from_millis(2500);
 pub(crate) const MAX_CAPTURE_LAG: Duration = Duration::from_millis(250);
 
 /// Publication and expiry share a lock so a meter tick cannot clear a newer
@@ -74,8 +74,14 @@ impl Display {
     }
 }
 
+/// Every non-Moonshine speech model drafts live preview through its own
+/// resident decoder (Moonshine Small/Medium already stream live text).
 pub(crate) fn supported(model: &str) -> bool {
-    model == crate::optional_asr::PARAKEET_FT2_ID
+    !model.is_empty()
+        && !matches!(
+            model,
+            "moonshine-medium" | "moonshine-small" | crate::live_preview::MODEL_ID
+        )
         && cfg!(any(
             all(target_os = "macos", target_arch = "aarch64"),
             all(
@@ -414,6 +420,34 @@ mod tests {
         drop(preview);
         release.send(()).unwrap();
         end.recv_timeout(Duration::from_secs(2)).unwrap();
+    }
+
+    #[test]
+    fn every_non_moonshine_speech_model_supports_native_preview() {
+        for model in [
+            "sonojot-desktop-live-en-v1",
+            "sonojot-mobile-en-v1",
+            "sonojot-micro-en-v1",
+            "parakeet-tdt-0.6b-v2-sonojot-ft2",
+            "parakeet-tdt-0.6b-v2",
+            "whisper-small",
+            "whisper-small-metal",
+            "whisper-turbo-metal",
+            "whisper-large-v3-turbo",
+            "qwen3-asr-1.7b-q8-cuda",
+            "qwen3-asr-1.7b-q8-metal",
+            "qwen3-asr-1.7b",
+        ] {
+            assert!(supported(model), "expected native preview for {model}");
+        }
+        for model in [
+            "",
+            "moonshine-small",
+            "moonshine-medium",
+            crate::live_preview::MODEL_ID,
+        ] {
+            assert!(!supported(model), "unexpected native preview for {model}");
+        }
     }
 }
 

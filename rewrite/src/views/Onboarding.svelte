@@ -9,6 +9,8 @@
   import RailTour from "../components/RailTour.svelte";
   import TermsAcceptance from "../components/TermsAcceptance.svelte";
   import OnboardingShortcut from "../components/OnboardingShortcut.svelte";
+  import SettingRow from "../components/SettingRow.svelte";
+  import Toggle from "../components/Toggle.svelte";
   import Icon from "../components/Icon.svelte";
   import SetupPermissions from "../components/SetupPermissions.svelte";
   import { app } from "../lib/app.svelte";
@@ -17,6 +19,7 @@
   import type { AiSettings } from "../lib/ai";
   import { library } from "../lib/model-library.svelte";
   import { profiles } from "../lib/setup-profiles.svelte";
+  import { LIVE_PREVIEW_MODEL, previewHelperWanted } from "../lib/live-preview";
   import {
     checking,
     formatBytes,
@@ -48,7 +51,9 @@
   import {
     PUNCTUATION_MODEL,
     activePunctuation,
+    bringsOwnPunctuation,
     defaultCleanupName,
+    punctuationDownloadFor,
   } from "../lib/punctuation";
   import { scrollEdges } from "../lib/scroll-edges";
   import { needsTermsAcceptance } from "../lib/terms";
@@ -101,7 +106,18 @@
   let practiceText = $state("");
   let practiceBaseline = $state<number | null>(null);
   let practiceStarted = false;
-  let setupFinished = false;
+  let setupFinished = $state(false);
+  // First-run recommends Start at login on by default and applies it on
+  // finish_onboarding; replaying the tour keeps the saved value unless toggled.
+  let launchAtLogin = $state(
+    untrack(() =>
+      mode === "first-run" ? true : app.snapshot.settings.launchAtLogin,
+    ),
+  );
+  const startupImmediate = $derived(mode === "tour" || setupFinished);
+  const startupChecked = $derived(
+    startupImmediate ? app.snapshot.settings.launchAtLogin : launchAtLogin,
+  );
   let mediaStatus = $state<SetupStatus | null>(null);
   // FFmpeg installs through its own command, beside the model queue. It
   // never holds Continue and keeps installing while setup goes on.
@@ -121,9 +137,6 @@
   );
   // Speaker labels queue behind the profile downloads (one install at a time).
   const SPEAKER_MODEL = "nemotron-3-diarization";
-  // Live preview beside the speech model; offered where the catalog has it
-  // (Windows today) and the speech model is not itself a live Moonshine one.
-  const PREVIEW_MODEL = "moonshine-tiny-streaming";
   let speakerRequested = $state(false);
   const speakerModel = $derived(
     library.data?.models.find((model) => model.id === SPEAKER_MODEL),
@@ -151,9 +164,11 @@
       : profiles.hardware?.recommendations[selected],
   );
   const models = $derived(library.data?.models ?? []);
-  // Setup always queues the punctuation model.
+  // Setup queues the punctuation model unless the speech model brings its own.
   const cleanupLine = $derived.by(() => {
     if (!library.data) return missingDetails;
+    if (selection && bringsOwnPunctuation(selection.asrModel))
+      return "Punctuation with your vocabulary · Included with speech";
     const punctuation = models.find((model) => model.id === PUNCTUATION_MODEL);
     const status =
       punctuation && checking(punctuation)
@@ -215,10 +230,10 @@
   };
   const PURPOSES: Record<string, string> = {
     speech: "Turns speech into text",
-    [PUNCTUATION_MODEL]: "Punctuation, numbers and symbols",
+    [PUNCTUATION_MODEL]: "Punctuation, numbers and dates",
     notes: "Writes meeting notes and titles",
     [SPEAKER_MODEL]: "Who said what in meetings",
-    [PREVIEW_MODEL]: "Shows your words while you speak",
+    [LIVE_PREVIEW_MODEL]: "Shows your words while you speak",
   };
   const ffmpegConsent = $derived(
     downloadConsentGroups.find(
@@ -277,11 +292,12 @@
           ),
         );
     }
-    if (
-      selection &&
-      !["moonshine-small", "moonshine-medium"].includes(selection.asrModel)
-    )
-      rows.push(modelRow(PREVIEW_MODEL, "extra", PURPOSES[PREVIEW_MODEL]));
+    // The live preview helper, where the catalog has it (Windows and Linux)
+    // and the speech model does not show live text itself.
+    if (selection && previewHelperWanted(selection.asrModel))
+      rows.push(
+        modelRow(LIVE_PREVIEW_MODEL, "extra", PURPOSES[LIVE_PREVIEW_MODEL]),
+      );
     if (speakerOffered)
       rows.push(modelRow(SPEAKER_MODEL, "extra", PURPOSES[SPEAKER_MODEL]));
     if (mediaOffered) {
@@ -333,7 +349,7 @@
   );
   const downloadIds = $derived([
     app.snapshot.settings.asrModel,
-    PUNCTUATION_MODEL,
+    ...punctuationDownloadFor(app.snapshot.settings.asrModel),
     ...(aiSettings?.backend === "openrouter"
       ? []
       : [app.snapshot.settings.notesModel]),
@@ -347,11 +363,12 @@
   );
   const mac = $derived(app.snapshot.capabilities.platform === "macos");
   const punctuationReady = $derived(
-    models.some(
-      (model) =>
-        model.id === PUNCTUATION_MODEL &&
-        (installed(model) || !model.installable),
-    ),
+    bringsOwnPunctuation(app.snapshot.settings.asrModel) ||
+      models.some(
+        (model) =>
+          model.id === PUNCTUATION_MODEL &&
+          (installed(model) || !model.installable),
+      ),
   );
   const practiceReady = $derived(speechReady && punctuationReady);
   const publishedPractice = $derived(
@@ -528,7 +545,7 @@
         // Capture is gated by setupProfile. Save the completed choices before
         // Ready so the real global shortcut can be tried inside the tour.
         if (stepId === "where" && mode === "first-run" && !setupFinished) {
-          app.apply(await call("finish_onboarding"));
+          app.apply(await call("finish_onboarding", { launchAtLogin }));
           setupFinished = true;
         }
         await move(step + 1);
@@ -614,6 +631,13 @@
       mediaError = errorMessage(failure);
     } finally {
       mediaInstalling = false;
+    }
+  }
+  async function toggleStartup(value: boolean): Promise<void> {
+    if (startupImmediate) {
+      await app.saveSettings({ launchAtLogin: value });
+    } else {
+      launchAtLogin = value;
     }
   }
   function toggleDownload(row: SetupDownload, checked: boolean): void {
@@ -767,6 +791,10 @@
         {:else if mac && pasteAccess}<p data-text-surface="flat">
             When you finish speaking, SonoJot copies the text. Press Command+V
             to paste it, or allow Paste into apps on the Dictation page.
+          </p>{:else if !mac && app.snapshot.capabilities.pasteHelp}<p
+            data-text-surface="flat"
+          >
+            {app.snapshot.capabilities.pasteHelp}
           </p>{/if}
         <div class="tab-explanation">
           <BrandMark />
@@ -777,6 +805,22 @@
               : "system tray"}.
           </p>
         </div>
+        <Card class="tour-card ui-card startup-card">
+          <SettingRow
+            label="Start at login"
+            help={`Starts quietly in the ${mac ? "menu bar" : "system tray"} when you sign in, so your shortcut is ready. Change this in Settings.`}
+            layout="action"
+          >
+            {#snippet labelExtra()}<small class="stamp">Recommended</small
+              >{/snippet}
+            <Toggle
+              label="Start at login"
+              checked={startupChecked}
+              disabled={busy || app.busy("settings")}
+              onchange={toggleStartup}
+            />
+          </SettingRow>
+        </Card>
       {:else if stepId === "models"}
         <div class="segments choices" role="group" aria-label="Setup profile">
           {#each setupProfiles.filter((profile) => profile.id !== "custom") as profile}<button
@@ -1193,7 +1237,10 @@
   .continue span {
     position: relative;
   }
-  :global(.onboarding .tour-card) {
+  /* Setup cards keep their own compact spacing. The shared page-card rule in
+     layout.css (.paper-card:not(.ui-card), 0-2-0) loads after this component,
+     so these rules name .paper-card too and win on specificity, not order. */
+  :global(.onboarding .paper-card.tour-card) {
     margin: 0 0 18px;
     padding: 18px 24px;
   }
@@ -1237,12 +1284,17 @@
   .tab-explanation p {
     margin: 0;
   }
+  :global(.onboarding .startup-card .setting-row) {
+    padding: 0;
+  }
 
   /* Models */
   .choices {
     margin-bottom: 18px;
   }
-  .choices button {
+  /* .segments names the shared well too, so these beat layout.css's
+     .segments button:first-child (same specificity, loaded later). */
+  .segments.choices button {
     flex: 1;
     display: flex;
     flex-direction: column;
@@ -1261,7 +1313,7 @@
     gap: 18px 27px;
     margin-bottom: 18px;
   }
-  :global(.onboarding .model-summary) {
+  :global(.onboarding .paper-card.model-summary) {
     margin: 0;
   }
 
@@ -1294,7 +1346,8 @@
     line-height: 1.4;
     color: var(--ink);
   }
-  .profile-memory :global(.recommendation p) {
+  .profile-memory :global(.recommendation p),
+  .profile-memory :global(.recommendation > .reason) {
     margin: 4px 0;
     line-height: 1.4;
   }
@@ -1407,7 +1460,7 @@
     min-width: 0;
     min-height: 0;
   }
-  :global(.onboarding .practice) {
+  :global(.onboarding .paper-card.practice) {
     display: flex;
     flex-direction: column;
     margin: 0;
@@ -1489,16 +1542,12 @@
     .step-progress {
       margin-bottom: 14px;
     }
-    .profile-memory :global(.recommendation > .hardware-row),
-    .profile-memory :global(.recommendation > p:not(:last-child)) {
-      display: none;
-    }
     /* Summary above a one-line reason, so model names do not wrap. */
     .model-columns {
       grid-template-columns: minmax(0, 1fr);
       gap: 9px;
     }
-    .profile-memory :global(.recommendation > p:last-child) {
+    .profile-memory :global(.recommendation > .reason) {
       margin: 0;
     }
     /* The reason sentence names the profile; its heading stays for readers. */
@@ -1516,6 +1565,16 @@
     .download-row {
       padding: 4px 0;
     }
+    /* Ready lists the same downloads, so its rows tighten the same way. */
+    .ready-downloads > :global(.download.compact) {
+      padding-bottom: 4px;
+    }
+    .ready-downloads > :global(.download.compact + .download.compact) {
+      padding-top: 4px;
+    }
+    .onboarding-page .ready-downloads p {
+      margin-top: 6px;
+    }
     .onboarding-page p {
       margin-bottom: 12px;
     }
@@ -1526,15 +1585,20 @@
       margin: 0 0 18px;
       transform: scale(1.2);
     }
-    :global(.onboarding .tour-card) {
+    :global(.onboarding .paper-card.tour-card) {
       margin-bottom: 12px;
       padding: 14px 20px;
+    }
+    /* Cards in a grid or row keep margin: 0; the gap spaces them. */
+    :global(.onboarding .paper-card.model-summary),
+    :global(.onboarding .paper-card.practice) {
+      margin-bottom: 0;
     }
     .choices,
     .model-columns {
       margin-bottom: 12px;
     }
-    .choices button {
+    .segments.choices button {
       flex-direction: row;
       justify-content: center;
       align-items: baseline;

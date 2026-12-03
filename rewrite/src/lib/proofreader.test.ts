@@ -45,7 +45,8 @@ test("new settings keep proofreading off; saved online models survive", () => {
   assert.deepEqual(settings.proofreaderTrainingModels, []);
   for (const model of ["openai/gpt-6-luna", "anthropic/claude-haiku-5.5"]) {
     assert.equal(
-      settingsSchema.parse({ ...settings, proofreaderModel: model }).proofreaderModel,
+      settingsSchema.parse({ ...settings, proofreaderModel: model })
+        .proofreaderModel,
       model,
     );
   }

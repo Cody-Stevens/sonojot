@@ -299,6 +299,10 @@ export const snapshotSchema = z.object({
     systemAudio: z.boolean(),
     systemAudioStatus: systemAudioStatusSchema.default("unsupported"),
     globalShortcut: z.boolean(),
+    /** How the shortcut works on this desktop (Linux), from the backend. */
+    shortcutHelp: z.string().nullable().default(null),
+    /** Why automatic paste is unavailable here, when it is. */
+    pasteHelp: z.string().nullable().default(null),
     platform: z.string(),
   }),
   version: z.string(),
@@ -479,6 +483,49 @@ export const permissionStatusSchema = z.object({
 });
 export type PermissionStatus = z.infer<typeof permissionStatusSchema>;
 
+export const researchMetaSchema = z.object({
+  schemaVersion: z.number().int().nonnegative().default(1),
+  updatedAt: z.string(),
+  pagesUrl: z.string().default(""),
+  repoUrl: z.string().default(""),
+  provenanceNote: z.string().default(""),
+});
+export const researchEnglishBenchmarkSchema = z.object({
+  id: z.string().optional(),
+  name: z.string(),
+  shortName: z.string().optional(),
+  kind: z.string(),
+  license: z.string().nullable().optional(),
+  version: z.string().nullable().optional(),
+  device: z.enum(["cpu", "gpu"]).nullable().optional(),
+  appIds: z.array(z.string()).default([]),
+  chartPrimary: z.boolean().nullable().optional(),
+  sizeMb: z.number().finite().nonnegative().nullable().optional(),
+  ramMb: z.number().finite().nonnegative().nullable().optional(),
+  oa7: z.number().finite().nonnegative().nullable().optional(),
+  fast5: z.number().finite().nonnegative().nullable().optional(),
+  edacc: z.number().finite().nonnegative().nullable().optional(),
+  amiSdm: z.number().finite().nonnegative().nullable().optional(),
+  fleurs: z.number().finite().nonnegative().nullable().optional(),
+  speed: z.string().nullable().optional(),
+  src: z.string().nullable().optional(),
+});
+export const researchDataSchema = z.object({
+  meta: researchMetaSchema,
+  benchmarks: z.object({
+    english: z.array(researchEnglishBenchmarkSchema),
+  }),
+});
+export const researchBenchmarksResponseSchema = z.object({
+  data: researchDataSchema,
+  source: z.enum(["live", "cache", "bundled"]),
+  fetchedAt: z.number().int().nullable().optional(),
+  sourceUrl: z.string().nullable().optional(),
+});
+export type ResearchBenchmarksResponse = z.infer<
+  typeof researchBenchmarksResponseSchema
+>;
+
 export const commandSchemas = {
   get_pending_crash: pendingCrashSchema.nullable(),
   prepare_report: reportSchema,
@@ -496,6 +543,7 @@ export const commandSchemas = {
   get_update_changelog: whatsNewSchema.nullable(),
   test_microphone: snapshotSchema,
   get_hardware_profile: hardwareProfileSchema,
+  get_research_benchmarks: researchBenchmarksResponseSchema,
   apply_setup_profile: snapshotSchema,
   begin_onboarding: z.boolean(),
   confirm_onboarding_profile: snapshotSchema,
@@ -655,11 +703,12 @@ export interface CommandArguments {
   get_update_changelog: undefined;
   test_microphone: undefined;
   get_hardware_profile: undefined;
+  get_research_benchmarks: { refresh?: boolean };
   apply_setup_profile: { profile: SetupProfile };
   begin_onboarding: undefined;
   /** `skip`: profile downloads unchecked on setup's Downloads step. */
   confirm_onboarding_profile: { profile: SetupProfile; skip?: string[] };
-  finish_onboarding: undefined;
+  finish_onboarding: { launchAtLogin?: boolean };
   onboarding_microphone: { action: "start" | "level" | "stop" };
   open_permission_settings: { kind: "microphone" | "accessibility" };
   onboarding_paste_permission: undefined;
@@ -942,6 +991,8 @@ export const previewSnapshot: Snapshot = {
     systemAudio: false,
     systemAudioStatus: "unsupported",
     globalShortcut: false,
+    shortcutHelp: null,
+    pasteHelp: null,
     platform: "Browser preview",
   },
   version: "0.22.0",

@@ -194,15 +194,39 @@ test("text GPU wording preserves Metal on macOS instead of all-platform CUDA", (
 test("Qwen Metal and CUDA rows are labelled by their GPU backend, CPU Qwen stays CPU", () => {
   assert.equal(textGpuName("linux"), "Vulkan");
   assert.equal(textGpuName(undefined, "vulkan"), "Vulkan");
-  for (const id of ["qwen3-asr-1.7b-q8-metal", "qwen3-asr-1.7b-q4-metal", "whisper-small-metal"]) {
+  for (const id of [
+    "qwen3-asr-1.7b-q8-metal",
+    "qwen3-asr-1.7b-q4-metal",
+    "whisper-small-metal",
+  ]) {
     const result = modelAcceleration(id, "asr", null, false, "macos");
     assert.equal(result.label, "Apple Metal selected", id);
   }
-  const loaded = modelAcceleration("qwen3-asr-1.7b-q4-metal", "asr", {
-    asrRuntime: { modelId: "qwen3-asr-1.7b-q4-metal", providerInitialized: "metal" },
-  } as unknown as AccelerationStatus, false, "macos");
+  const loaded = modelAcceleration(
+    "qwen3-asr-1.7b-q4-metal",
+    "asr",
+    {
+      asrRuntime: {
+        modelId: "qwen3-asr-1.7b-q4-metal",
+        providerInitialized: "metal",
+      },
+    } as unknown as AccelerationStatus,
+    false,
+    "macos",
+  );
   assert.equal(loaded.label, "Apple Metal initialized");
-  assert.equal(modelAcceleration("qwen3-asr-1.7b-q8-cuda", "asr", null, false, "windows").label, "NVIDIA CUDA selected");
-  assert.equal(modelAcceleration("qwen3-asr-1.7b-q4-cpu", "asr", null, false, "windows").label, "CPU only");
-  assert.equal(modelAcceleration("qwen3-asr-1.7b", "asr", null, false, "windows").label, "CPU only");
+  assert.equal(
+    modelAcceleration("qwen3-asr-1.7b-q8-cuda", "asr", null, false, "windows")
+      .label,
+    "NVIDIA CUDA selected",
+  );
+  assert.equal(
+    modelAcceleration("qwen3-asr-1.7b-q4-cpu", "asr", null, false, "windows")
+      .label,
+    "CPU only",
+  );
+  assert.equal(
+    modelAcceleration("qwen3-asr-1.7b", "asr", null, false, "windows").label,
+    "CPU only",
+  );
 });

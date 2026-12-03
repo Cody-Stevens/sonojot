@@ -66,7 +66,8 @@
         label="Remove speaker echo"
         checked={echo.on}
         disabled={!app.native || app.busy("settings")}
-        onchange={(meetingRemoveEcho) => app.saveSettings({ meetingRemoveEcho })}
+        onchange={(meetingRemoveEcho) =>
+          app.saveSettings({ meetingRemoveEcho })}
       />
     </div>
     <p class="field-help">

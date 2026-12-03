@@ -138,6 +138,14 @@ const year = new Date().getFullYear();
 
     .foot-links {
       margin-left: 0;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.15rem 1.2rem;
+      width: 100%;
+    }
+
+    .foot-links a {
+      min-height: 36px;
     }
   }
 </style>

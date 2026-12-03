@@ -200,7 +200,8 @@
           <div class="title-heading-line">
             <h1 class="meeting-title-text" data-text-surface="emboss">
               {detail.title}
-            </h1><button
+            </h1>
+            <button
               bind:this={renameButton}
               type="button"
               class="rename-title"
@@ -307,8 +308,10 @@
         >The transcript changed elsewhere. Your draft is still here; copy any
         text you want to keep before reloading.</span
       >
-      <button class="button small" disabled={locked} onclick={session.reloadSaved}
-        >Reload saved meeting</button
+      <button
+        class="button small"
+        disabled={locked}
+        onclick={session.reloadSaved}>Reload saved meeting</button
       >
     </div>{/if}
   <div
@@ -324,157 +327,165 @@
         ? "Meeting notes"
         : "Meeting transcript"}
     >
-    {#if session.tab === "notes"}
-      {#if detail.status === "processingNotes" && !session.notes}<p
-          role="status"
-        >
-          Writing notes from the saved transcript…
-        </p>
-      {:else if !session.notes && !editingNotes}<div class="empty-document">
-          <h2 data-text-surface="emboss">No notes yet</h2>
-          <p class="field-help">
-            Write a summary, tasks or your own format from this transcript.
-          </p>
-          <button
-            class="button"
-            disabled={session.processingBlocked}
-            onclick={() => {
-              session.notesOpen = true;
-              void session.loadAiSettings();
-              menu = "notes";
-            }}>Write notes</button
+      {#if session.tab === "notes"}
+        {#if detail.status === "processingNotes" && !session.notes}<p
+            role="status"
           >
-        </div>
-      {:else if editingNotes}<div class="scroll-edges-frame">
-          <textarea
-            id="meeting-notes"
-            aria-label="Meeting notes"
-            rows="15"
-            bind:value={session.notes}
-            disabled={locked}
-            use:scrollEdges={{ frame: true }}></textarea>
-        </div>
-        <button
-          class="text-action"
-          onclick={() => {
-            session.notes = detail.notes;
-            editingNotes = false;
-          }}>Cancel notes edit</button
-        >
-      {:else}<button
-          class="notes-preview"
-          aria-label="Edit notes"
-          disabled={locked}
-          onclick={async () => {
-            editingNotes = true;
-            await tick();
-            document.getElementById("meeting-notes")?.focus();
-          }}
-          >{#each notesLines as line}{#if /^#{1,4}\s/.test(line)}<span
-                class="notes-heading"
-                data-text-surface="emboss"
-                >{line.replace(/^#{1,4}\s+/, "")}</span
-              >{:else if /^[-*]\s/.test(line)}<span class="notes-bullet"
-                >• {line.slice(2)}</span
-              >{:else}<span class="notes-line">{line || "\u00a0"}</span
-              >{/if}{/each}</button
-        >{/if}
-      {#if session.notes}<p class="generated-notice" data-text-surface="flat">
-          Generated notes may contain mistakes · select to edit
-        </p>{/if}
-    {:else}
-      <div class="version-label" data-text-surface="flat">
-        {session.showRaw
-          ? "As heard · read only"
-          : session.showCleaned
-            ? "Cleaned transcript"
-            : "Edited transcript"}
-      </div>
-      {#if session.showRaw}
-        {#if session.rawLoading}<p role="status">
-            Loading original recognition…
-          </p>{:else if session.rawError}<p role="alert">{session.rawError}</p>
-          <button class="button" onclick={session.viewRaw}>Try again</button
-          >{:else if session.rawTranscript === null}<p class="field-help">
-            Original recognition is unavailable for this older meeting.
-          </p>{:else}<div class="raw-transcript">
-            {session.rawTranscript}
-          </div>{/if}
-      {:else if !detail.hasTranscript}<div class="empty-document">
-          <h2 data-text-surface="emboss">Recording saved</h2>
-          <p class="field-help">
-            {detail.hasAudio
-              ? "Turn the saved audio into a transcript."
-              : "No audio file is available for this meeting."}
+            Writing notes from the saved transcript…
           </p>
-          <button
-            class="button"
-            disabled={session.transcribeBlocked}
-            onclick={() => {
-              session.openTranscribeSetup();
-              menu = "transcribe";
-            }}>Transcribe recording</button
-          >
-        </div>
-      {:else if session.structured}
-        {#each session.entries as entry}
-          {#if entry.kind === "outage"}<div
-              class="transcript-gap"
-              aria-label="Transcript gap"
+        {:else if !session.notes && !editingNotes}<div class="empty-document">
+            <h2 data-text-surface="emboss">No notes yet</h2>
+            <p class="field-help">
+              Write a summary, tasks or your own format from this transcript.
+            </p>
+            <button
+              class="button"
+              disabled={session.processingBlocked}
+              onclick={() => {
+                session.notesOpen = true;
+                void session.loadAiSettings();
+                menu = "notes";
+              }}>Write notes</button
             >
-              {outageLabel(entry.outage)}
-            </div>
-          {:else}{@const block = entry.block}
-            <div class="transcript-passage" class:chosen={passage === block.id}>
-              <div class="passage-who">
-                {#if block.speaker !== "Transcript"}<button
-                    class="speaker-label"
-                    aria-label={`Rename speaker ${block.speaker}`}
-                    title="Rename speaker"
-                    disabled={locked}
-                    onclick={(event) =>
-                      openSpeaker(event, block.speaker, block.timecode ?? null)}
-                    >{block.speaker}</button
-                  >{/if}{#if block.timecode}<time>{block.timecode}</time>{/if}
-              </div>
-              <div class="passage-body">
-                {#if passage === block.id}<textarea
-                    id={`passage-${block.id}`}
-                    aria-label={`Edit ${block.speaker} passage`}
-                    rows="3"
-                    value={block.text}
-                    disabled={locked}
-                    oninput={(event) => {
-                      block.text = event.currentTarget.value;
-                      session.transcript = serializeTranscript(
-                        session.transcriptBlocks,
-                      );
-                    }}></textarea>
-                  <button class="text-action" onclick={() => (passage = null)}
-                    >Close passage</button
-                  >
-                {:else}<button
-                    class="passage-text"
-                    disabled={locked}
-                    onclick={() => void openPassage(block.id)}
-                    >{block.text}</button
-                  >{/if}
-              </div>
-            </div>{/if}
-        {/each}
-      {:else}<div class="scroll-edges-frame">
-          <textarea
-            id="meeting-transcript"
-            aria-label="Meeting transcript"
-            rows="14"
-            bind:value={session.transcript}
+          </div>
+        {:else if editingNotes}<div class="scroll-edges-frame">
+            <textarea
+              id="meeting-notes"
+              aria-label="Meeting notes"
+              rows="15"
+              bind:value={session.notes}
+              disabled={locked}
+              use:scrollEdges={{ frame: true }}></textarea>
+          </div>
+          <button
+            class="text-action"
+            onclick={() => {
+              session.notes = detail.notes;
+              editingNotes = false;
+            }}>Cancel notes edit</button
+          >
+        {:else}<button
+            class="notes-preview"
+            aria-label="Edit notes"
             disabled={locked}
-            use:scrollEdges={{ frame: true }}></textarea>
-        </div>{/if}
-      {#each session.recognitionNotices as warning}<p class="field-help">
-          {warning}
-        </p>{/each}
-    {/if}
+            onclick={async () => {
+              editingNotes = true;
+              await tick();
+              document.getElementById("meeting-notes")?.focus();
+            }}
+            >{#each notesLines as line}{#if /^#{1,4}\s/.test(line)}<span
+                  class="notes-heading"
+                  data-text-surface="emboss"
+                  >{line.replace(/^#{1,4}\s+/, "")}</span
+                >{:else if /^[-*]\s/.test(line)}<span class="notes-bullet"
+                  >• {line.slice(2)}</span
+                >{:else}<span class="notes-line">{line || "\u00a0"}</span
+                >{/if}{/each}</button
+          >{/if}
+        {#if session.notes}<p class="generated-notice" data-text-surface="flat">
+            Generated notes may contain mistakes · select to edit
+          </p>{/if}
+      {:else}
+        <div class="version-label" data-text-surface="flat">
+          {session.showRaw
+            ? "As heard · read only"
+            : session.showCleaned
+              ? "Cleaned transcript"
+              : "Edited transcript"}
+        </div>
+        {#if session.showRaw}
+          {#if session.rawLoading}<p role="status">
+              Loading original recognition…
+            </p>{:else if session.rawError}<p role="alert">
+              {session.rawError}
+            </p>
+            <button class="button" onclick={session.viewRaw}>Try again</button
+            >{:else if session.rawTranscript === null}<p class="field-help">
+              Original recognition is unavailable for this older meeting.
+            </p>{:else}<div class="raw-transcript">
+              {session.rawTranscript}
+            </div>{/if}
+        {:else if !detail.hasTranscript}<div class="empty-document">
+            <h2 data-text-surface="emboss">Recording saved</h2>
+            <p class="field-help">
+              {detail.hasAudio
+                ? "Turn the saved audio into a transcript."
+                : "No audio file is available for this meeting."}
+            </p>
+            <button
+              class="button"
+              disabled={session.transcribeBlocked}
+              onclick={() => {
+                session.openTranscribeSetup();
+                menu = "transcribe";
+              }}>Transcribe recording</button
+            >
+          </div>
+        {:else if session.structured}
+          {#each session.entries as entry}
+            {#if entry.kind === "outage"}<div
+                class="transcript-gap"
+                aria-label="Transcript gap"
+              >
+                {outageLabel(entry.outage)}
+              </div>
+            {:else}{@const block = entry.block}
+              <div
+                class="transcript-passage"
+                class:chosen={passage === block.id}
+              >
+                <div class="passage-who">
+                  {#if block.speaker !== "Transcript"}<button
+                      class="speaker-label"
+                      aria-label={`Rename speaker ${block.speaker}`}
+                      title="Rename speaker"
+                      disabled={locked}
+                      onclick={(event) =>
+                        openSpeaker(
+                          event,
+                          block.speaker,
+                          block.timecode ?? null,
+                        )}>{block.speaker}</button
+                    >{/if}{#if block.timecode}<time>{block.timecode}</time>{/if}
+                </div>
+                <div class="passage-body">
+                  {#if passage === block.id}<textarea
+                      id={`passage-${block.id}`}
+                      aria-label={`Edit ${block.speaker} passage`}
+                      rows="3"
+                      value={block.text}
+                      disabled={locked}
+                      oninput={(event) => {
+                        block.text = event.currentTarget.value;
+                        session.transcript = serializeTranscript(
+                          session.transcriptBlocks,
+                        );
+                      }}></textarea>
+                    <button class="text-action" onclick={() => (passage = null)}
+                      >Close passage</button
+                    >
+                  {:else}<button
+                      class="passage-text"
+                      disabled={locked}
+                      onclick={() => void openPassage(block.id)}
+                      >{block.text}</button
+                    >{/if}
+                </div>
+              </div>{/if}
+          {/each}
+        {:else}<div class="scroll-edges-frame">
+            <textarea
+              id="meeting-transcript"
+              aria-label="Meeting transcript"
+              rows="14"
+              bind:value={session.transcript}
+              disabled={locked}
+              use:scrollEdges={{ frame: true }}></textarea>
+          </div>{/if}
+        {#each session.recognitionNotices as warning}<p class="field-help">
+            {warning}
+          </p>{/each}
+      {/if}
     </section>
   </div>
   {#if menu}<MeetingMenu
@@ -523,12 +534,18 @@
       <div class="sheet-actions">
         {#if count > 1 && naming.clock}<button
             class="button"
-            disabled={locked || session.processingBlocked || !name || name === from}
+            disabled={locked ||
+              session.processingBlocked ||
+              !name ||
+              name === from}
             onclick={() => void applySpeaker("one")}>Only this one</button
           >{/if}
         <button
           class="button primary"
-          disabled={locked || session.processingBlocked || !name || name === from}
+          disabled={locked ||
+            session.processingBlocked ||
+            !name ||
+            name === from}
           onclick={() => void applySpeaker("all")}
           >{count > 1 ? `All ${count} passages` : "Rename"}</button
         >

@@ -16,3 +16,5 @@ evaluation/test_logs/
 # Generated machine-readable benchmark dumps; keep the curated Markdown reports.
 evaluation/BENCHMARK*-SUMMARY-2026-*.json
 evaluation/CLEANUP-TARGETED-SUMMARY-2026-*.json
+# E2E harness output (screenshots, diffs, reports, live runs)
+e2e/output/

@@ -2,7 +2,7 @@
 const repo = "Cody-Stevens/sonojot";
 export const site = {
   name: "SonoJot",
-  titleLine: "Free Local Dictation App for Windows and Mac",
+  titleLine: "Private, Powerful, Open Source Dictation for Windows, macOS, and Linux",
   origin: "https://sonojot.com",
   repo,
   repoUrl: `https://github.com/${repo}`,
@@ -22,9 +22,8 @@ export const platforms = [
     command: { label: "Terminal", lines: ["curl --proto '=https' --proto-redir '=https' -fsSL https://sonojot.com/install.sh | sh"] },
   },
   {
-    id: "linux", name: "Linux", detail: "Arch Linux and Omarchy, x86_64; Hyprland for the shortcut and paste",
+    id: "linux", name: "Linux", detail: "x86_64 · Early alpha, expect bugs.",
     status: "source", stage: "alpha",
-    note: "Early and rough: expect bugs and missing pieces. It builds from source, and meetings record the microphone only. Use Feedback in the app to report problems.",
-    command: { label: "Terminal", lines: ["git clone https://github.com/Cody-Stevens/sonojot.git", "sonojot/rewrite/scripts/linux/install.sh"] },
+    command: { label: "Terminal", lines: ["git clone https://github.com/Cody-Stevens/sonojot.git && sonojot/rewrite/scripts/linux/install.sh"] },
   },
 ];
