@@ -1,8 +1,8 @@
 import { Tokenizer } from "@huggingface/tokenizers";
 import type { PackageManifest, PunctuationPackage, PunctuationRunner } from "./contract.ts";
 import { check } from "./shared.ts";
-import { isFormatHead } from "./format-head.ts";
-import type { FormatHeadPackage } from "./format-head.ts";
+import { isFhv2, isFormatHead } from "./format-head.ts";
+import type { Fhv2Package, FormatHeadPackage } from "./format-head.ts";
 import { Document, recognizerCue } from "./punctuation.ts";
 import type { Mark } from "./punctuation.ts";
 import type { BioLabel } from "./written-form.ts";
@@ -164,8 +164,8 @@ export function parseConfig(value: unknown, manifest?: unknown): Config {
   };
 }
 /** Rust punctuation.rs::casing_package_selected: the package decides casing and reads piece boundaries itself. */
-export const hasCasing = (pkg: PunctuationPackage | FormatHeadPackage | undefined): boolean =>
-  !!pkg && (isFormatHead(pkg) || !!initialize(pkg).config.caseThresholds);
+export const hasCasing = (pkg: PunctuationPackage | FormatHeadPackage | Fhv2Package | undefined): boolean =>
+  !!pkg && (isFormatHead(pkg) || isFhv2(pkg) || !!initialize(pkg).config.caseThresholds);
 // Rust punctuation.rs::Engine::load. Runtime ownership remains with the caller.
 export function loadPunctuationPackage(
   configJson: unknown,

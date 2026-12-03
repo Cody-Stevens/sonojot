@@ -2,7 +2,7 @@ import type { PostprocessOptions, PostprocessResult } from "./contract.ts";
 import { localRules } from "./rules.ts";
 import { Document, respaceGluedApostrophes, sameWords } from "./punctuation.ts";
 import { predict } from "./model.ts";
-import { isFormatHead, predictHead } from "./format-head.ts";
+import { isFhv2, isFormatHead, predictFhv2, predictHead } from "./format-head.ts";
 import { finishWrittenForm, projectSpanLabels } from "./written-form.ts";
 import type { BioLabel } from "./written-form.ts";
 import { check, trimSpace } from "./shared.ts";
@@ -12,8 +12,8 @@ import { renderClean } from "./cleanup-render.ts";
 export { loadPunctuationPackage } from "./model.ts";
 export { lowerSegmentStartCapitals } from "./punctuation.ts";
 export { hasCasing } from "./model.ts";
-export { loadFormatHeadPackage, isFormatHead } from "./format-head.ts";
-export type { FormatHeadPackage, FormatHeadRunner, FormatHeadInput, FormatHeadOutput } from "./format-head.ts";
+export { loadFormatHeadPackage, isFormatHead, loadFhv2Package, isFhv2 } from "./format-head.ts";
+export type { FormatHeadPackage, FormatHeadRunner, FormatHeadInput, FormatHeadOutput, Fhv2Package, Fhv2Runner, Fhv2Input, Fhv2Thresholds } from "./format-head.ts";
 export type * from "./contract.ts";
 
 // Rust cleanup.rs::run_with_delete_policy and punctuation.rs::finish_prediction.
@@ -34,9 +34,11 @@ export async function postprocess(raw: string, options: PostprocessOptions): Pro
   try {
     if (!options.punctuation || !document.words.length) throw new Error("No punctuation prediction");
     const bounds = options.pieces ? boundsFor(document.words.map((w) => w.text), options.pieces) : [];
-    const prediction = isFormatHead(options.punctuation)
-      ? await predictHead(document, options.punctuation, options.signal, bounds)
-      : await predict(document, options.punctuation, options.signal, bounds);
+    const prediction = isFhv2(options.punctuation)
+      ? await predictFhv2(document, options.punctuation, options.signal, bounds)
+      : isFormatHead(options.punctuation)
+        ? await predictHead(document, options.punctuation, options.signal, bounds)
+        : await predict(document, options.punctuation, options.signal, bounds);
     spans = prediction.spans;
     if (prediction.cases && prediction.caseThresholds && prediction.cases.length === document.words.length)
       document.casing = {

@@ -3,22 +3,27 @@
 // recognition (WebGPU when available, otherwise WASM), then punctuation and
 // cleanup. One job runs at a time; the page queues the rest.
 import * as ort from "onnxruntime-web/webgpu";
+import { GraniteCtc } from "./asr/granite/index.ts";
 import { Parakeet, AbortError } from "./asr/parakeet.ts";
 import { splitForRecognition, SAMPLE_RATE } from "./audio.ts";
-import { speechPlan, type ModelFile, type ModelUrl, type SpeechPlan } from "./models.ts";
+import { speechPlan, type FormattingPlan, type ModelFile, type ModelUrl, type SpeechPlan } from "./models.ts";
 import type { Device, LoadReport, ProgressEvent, Request, Response, TranscribeJob, TranscribeResult, WorkerConfig } from "./protocol.ts";
 import { clearModelCache, ModelStore, type DownloadProgress } from "./store.ts";
 import { isHardwareAdapter, type AdapterLike } from "./gpu.ts";
-import { hasCasing, loadFormatHeadPackage, lowerSegmentStartCapitals, postprocess } from "./text/index.ts";
-import type { FormatHeadPackage } from "./text/index.ts";
-import { formatHeadRunner } from "./text/runner.ts";
+import { hasCasing, loadFhv2Package, loadFormatHeadPackage, lowerSegmentStartCapitals, postprocess } from "./text/index.ts";
+import type { Fhv2Package, FormatHeadPackage } from "./text/index.ts";
+import { fhv2Runner, formatHeadRunner } from "./text/runner.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
 
+interface SpeechEngine {
+  transcribe(samples: Float32Array, signal?: AbortSignal): Promise<string>;
+}
+
 interface Engine {
-  asr: Parakeet;
+  asr: SpeechEngine;
   plan: SpeechPlan;
-  punctuation?: FormatHeadPackage;
+  punctuation?: FormatHeadPackage | Fhv2Package;
   device: Device;
   report: LoadReport;
 }
@@ -145,7 +150,7 @@ async function loadEngine(loading: Loading): Promise<Engine> {
   const gpu = wanted === "wasm" ? Promise.resolve(false) : hasWebGpu(wanted);
   await models.sweep().catch(() => 0);
   const withPunctuation = config?.punctuation !== false;
-  const plan = speechPlan(config?.speechModel ?? "parakeet", withPunctuation);
+  const plan = speechPlan(config?.speechModel ?? "desktop", withPunctuation);
   const files = plan.files;
   const total = files.reduce((sum, file) => sum + file.bytes, 0);
   const loaded = new Map<string, number>();
@@ -214,14 +219,19 @@ async function loadEngine(loading: Loading): Promise<Engine> {
     return session;
   };
   try {
-    // The format head's word table and profiles are small; parse them first.
+    // The format head metadata is small; parse it first.
     let punctSession: ort.InferenceSession | undefined;
-    let punctuation: FormatHeadPackage | undefined;
+    let punctuation: FormatHeadPackage | Fhv2Package | undefined;
     const formatting = plan.formatting;
     if (formatting) {
-      const [vocab, profiles] = await Promise.all([take(formatting.vocab), take(formatting.profiles)]);
       const tokenizerStarted = performance.now();
-      punctuation = loadPunctuation(vocab, profiles, formatting, () => punctSession!);
+      if (formatting.kind === "fhv2") {
+        const recipeBytes = await take(formatting.recipe);
+        punctuation = loadFhv2Package(new TextDecoder().decode(recipeBytes), fhv2Runner(ort, () => punctSession!));
+      } else {
+        const [vocab, profiles] = await Promise.all([take(formatting.vocab), take(formatting.profiles)]);
+        punctuation = loadPunctuation(vocab, profiles, formatting, () => punctSession!);
+      }
       report.timings.tokenizerMs = Math.round(performance.now() - tokenizerStarted);
     }
 
@@ -229,13 +239,33 @@ async function loadEngine(loading: Loading): Promise<Engine> {
     const encoder = await createEncoder(await take(plan.asr.encoder), await gpu, wanted);
     sessions.push(encoder.session);
     report.device = encoder.device;
-    const [preprocessor, decoder, joiner] = await Promise.all([
-      create(plan.asr.preprocessor),
-      create(plan.asr.decoder),
-      plan.asr.joiner ? create(plan.asr.joiner) : Promise.resolve(undefined),
-    ]);
-    const vocab = new TextDecoder().decode(await take(plan.asr.vocab));
-    const asr = new Parakeet(ort, { preprocessor, encoder: encoder.session, decoder, ...(joiner ? { joiner } : {}) }, vocab);
+    let asr: SpeechEngine;
+    if (plan.asr.kind === "granite") {
+      const [configBytes, recipeBytes, frontendMetaBytes, windowPaddedBytes, melFbBytes, lmGzipBytes] = await Promise.all([
+        take(plan.asr.config),
+        take(plan.asr.recipe),
+        take(plan.asr.frontendMeta),
+        take(plan.asr.windowPadded),
+        take(plan.asr.melFb),
+        take(plan.asr.lm),
+      ]);
+      asr = await GraniteCtc.create(ort, encoder.session, {
+        configBytes,
+        recipeBytes,
+        frontendMetaBytes,
+        windowPaddedBytes,
+        melFbBytes,
+        lmGzipBytes,
+      });
+    } else {
+      const [preprocessor, decoder, joiner] = await Promise.all([
+        create(plan.asr.preprocessor),
+        create(plan.asr.decoder),
+        plan.asr.joiner ? create(plan.asr.joiner) : Promise.resolve(undefined),
+      ]);
+      const vocab = new TextDecoder().decode(await take(plan.asr.vocab));
+      asr = new Parakeet(ort, { preprocessor, encoder: encoder.session, decoder, ...(joiner ? { joiner } : {}) }, vocab);
+    }
     report.timings.recognitionSessionsMs = Math.round(performance.now() - recognitionStarted);
 
     if (formatting) {
@@ -264,7 +294,7 @@ async function loadEngine(loading: Loading): Promise<Engine> {
 function loadPunctuation(
   vocab: Uint8Array,
   profiles: Uint8Array,
-  formatting: NonNullable<SpeechPlan["formatting"]>,
+  formatting: Extract<FormattingPlan, { kind: "format-head" }>,
   session: () => ort.InferenceSession,
 ): FormatHeadPackage {
   const text = new TextDecoder();

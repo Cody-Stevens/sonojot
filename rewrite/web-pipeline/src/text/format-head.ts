@@ -14,6 +14,9 @@ import type { CaseThresholds } from "./casing.ts";
 
 export const HINT_DIM = 8;
 export const PROSODY_DIM = 6;
+export const FHV2_BYTE_WIDTH = 20;
+export const FHV2_STYLE_READ = 0;
+export const FHV2_STYLE_PARL = 1;
 const PUNCT = 5,
   SPAN = 27,
   CASE = 3;
@@ -66,6 +69,38 @@ export interface FormatHeadPackage {
   tier: HeadTier;
   mode: HeadMode;
   runner: FormatHeadRunner;
+}
+
+/** Mode C conservative residual thresholds for Rev 2 `FHv2-T` (`fhv2_text_dyn_int8.onnx`). */
+export interface Fhv2Thresholds {
+  style_id: number;
+  p_punct_add: number;
+  p_punct_override: number;
+  p_itn: number;
+  p_case_override: number;
+  case_cap_bias: number;
+  case_upper_bias: number;
+}
+
+/** Inputs for one window of the `FHv2-T` Byte-CNN graph. */
+export interface Fhv2Input {
+  /** Row-major int64 [words x 20] (UTF-8 bytes of lowercased core + 1, 0-padded). */
+  byteIds: BigInt64Array;
+  /** Row-major float32 [words x 8]. */
+  hints: Float32Array;
+  /** Style id (0 = READ, 1 = PARL; 2 is forbidden). */
+  styleId: number;
+}
+
+export interface Fhv2Runner {
+  run(input: Fhv2Input): Promise<FormatHeadOutput>;
+}
+
+/** A loaded Rev 2 `FHv2-T` Byte-CNN formatter package (e.g. bundled in SonoJot Micro EN v2). */
+export interface Fhv2Package {
+  kind: "fhv2";
+  thresholds: Fhv2Thresholds;
+  runner: Fhv2Runner;
 }
 
 /** The renderer's casing rules take probabilities; one-hot rows follow the head's decision. */
@@ -599,3 +634,181 @@ export function loadFormatHeadPackage(
 }
 
 export const isFormatHead = (pkg: unknown): pkg is FormatHeadPackage => (pkg as FormatHeadPackage | undefined)?.kind === "format-head";
+
+// ---------------------------------------------------------------------- FHv2
+
+const UTF8 = new TextEncoder();
+
+export function parseFhv2Recipe(json: unknown): Fhv2Thresholds {
+  const file = json as {
+    format_head_runtime?: {
+      onnx_file?: string;
+      dev_calibrated_mode_c_profile?: Partial<Fhv2Thresholds>;
+    };
+  };
+  const rt = file?.format_head_runtime;
+  const p = rt?.dev_calibrated_mode_c_profile;
+  if (!rt || rt.onnx_file !== "fhv2_text_dyn_int8.onnx" || !p) throw new Error("Invalid FHv2 inference recipe");
+  const thresholds: Fhv2Thresholds = {
+    style_id: Number(p.style_id),
+    p_punct_add: Number(p.p_punct_add),
+    p_punct_override: Number(p.p_punct_override),
+    p_itn: Number(p.p_itn),
+    p_case_override: Number(p.p_case_override),
+    case_cap_bias: Number(p.case_cap_bias ?? 0),
+    case_upper_bias: Number(p.case_upper_bias ?? 0),
+  };
+  const ok =
+    (thresholds.style_id === FHV2_STYLE_READ || thresholds.style_id === FHV2_STYLE_PARL) &&
+    Number.isFinite(thresholds.p_punct_add) &&
+    thresholds.p_punct_add >= 0 &&
+    thresholds.p_punct_add <= 1.01 &&
+    Number.isFinite(thresholds.p_punct_override) &&
+    thresholds.p_punct_override >= 0 &&
+    thresholds.p_punct_override <= 1.01 &&
+    Number.isFinite(thresholds.p_itn) &&
+    thresholds.p_itn >= 0 &&
+    thresholds.p_itn <= 1.0 &&
+    Number.isFinite(thresholds.p_case_override) &&
+    thresholds.p_case_override >= 0 &&
+    thresholds.p_case_override <= 1.01 &&
+    Number.isFinite(thresholds.case_cap_bias) &&
+    Math.abs(thresholds.case_cap_bias) <= 5 &&
+    Number.isFinite(thresholds.case_upper_bias) &&
+    Math.abs(thresholds.case_upper_bias) <= 5;
+  if (!ok) throw new Error("Invalid FHv2 Mode C thresholds");
+  return thresholds;
+}
+
+/** Rust format_head/core.rs::encode_fhv2_bytes: UTF-8 bytes of lowercased core + 1, 0-padded to 20. */
+export function encodeFhv2Bytes(tokens: readonly HeadToken[]): BigInt64Array {
+  const out = new BigInt64Array(tokens.length * FHV2_BYTE_WIDTH);
+  for (let i = 0; i < tokens.length; i++) {
+    const bytes = UTF8.encode(tokens[i]!.core.toLowerCase());
+    const limit = Math.min(FHV2_BYTE_WIDTH, bytes.length);
+    const base = i * FHV2_BYTE_WIDTH;
+    for (let j = 0; j < limit; j++) out[base + j] = BigInt(bytes[j]! + 1);
+  }
+  return out;
+}
+
+// Rust format_head/core.rs::decide_fhv2_with_boundaries.
+export function decideFhv2(
+  tokens: readonly HeadToken[],
+  out: FormatHeadOutput,
+  t: Fhv2Thresholds,
+  pieceStarts: readonly boolean[] = [],
+): Decision[] {
+  if (t.style_id !== FHV2_STYLE_READ && t.style_id !== FHV2_STYLE_PARL) throw new Error("Forbidden FHv2 style_id");
+  const rows = tokens.length;
+  if (out.punct.length !== rows * PUNCT || out.span.length !== rows * SPAN || out.delete.length !== rows * 2 || out.case.length !== rows * CASE)
+    throw new Error("Invalid FHv2 output");
+  for (const head of [out.punct, out.span, out.delete, out.case]) if (head.some((v) => !Number.isFinite(v))) throw new Error("Invalid FHv2 output");
+  const hasBounds = pieceStarts.length === rows;
+  const decisions: Decision[] = [];
+  tokens.forEach((token, i) => {
+    const isPieceEnd = hasBounds && Boolean(pieceStarts[i + 1]);
+    const isPieceStart = hasBounds && i > 0 && Boolean(pieceStarts[i]);
+    const punct = out.punct.subarray(i * PUNCT, (i + 1) * PUNCT);
+    const probabilities = softmax(punct);
+    const best = argmax(punct);
+    const suspectJoinPeriod =
+      isPieceEnd &&
+      token.mark === "." &&
+      !writtenFormToken(token.core) &&
+      MARKS[best] !== "." &&
+      probabilities[best]! >= JOIN_PERIOD_MIN_ALT_P &&
+      probabilities[1]! < JOIN_PERIOD_MAX_KEEP_P;
+    const splicedCommaPeriod = token.mark === "." && (token.hint[1] ?? 0) > 0.5 && !writtenFormToken(token.core);
+    const impossibleMidPeriod =
+      !isPieceEnd &&
+      token.mark === "." &&
+      i + 1 < rows &&
+      !writtenFormToken(token.core) &&
+      MARKS[best] === "" &&
+      probabilities[0]! >= FALSE_PERIOD_MIN_NONE_P &&
+      probabilities[1]! <= FALSE_PERIOD_MAX_PERIOD_P;
+    const punctGate = token.mark === "" ? MARKS[best] !== "" && probabilities[best]! >= t.p_punct_add : probabilities[best]! >= t.p_punct_override;
+    const mark = suspectJoinPeriod || splicedCommaPeriod || impossibleMidPeriod || punctGate ? MARKS[best]! : token.mark;
+
+    const spanRow = out.span.subarray(i * SPAN, (i + 1) * SPAN);
+    const spanBest = argmax(spanRow);
+    let span: BioLabel = spanBest !== 0 && softmax(spanRow)[spanBest]! >= t.p_itn ? bio(spanBest) : "O";
+    if (span.startsWith("I-")) {
+      const prev = decisions.length > 0 ? decisions[decisions.length - 1]!.span : undefined;
+      if (!prev || classOf(prev) !== classOf(span)) span = "O";
+    }
+
+    const removedPeriodBefore = i > 0 && tokens[i - 1]!.mark === "." && decisions[i - 1]!.mark !== ".";
+    const positionalCapital =
+      (isPieceStart || removedPeriodBefore) && !writtenFormToken(token.core) && !I_FORMS.has(token.word) && surfaceClass(token.core) === 1 && commonLowercase(token.word);
+    const caseRow = Array.from(out.case.subarray(i * CASE, (i + 1) * CASE));
+    caseRow[1]! += t.case_cap_bias;
+    caseRow[2]! += t.case_upper_bias;
+    const caseBest = argmax(caseRow);
+    const caseClass = positionalCapital || softmax(caseRow)[caseBest]! >= t.p_case_override ? caseBest : undefined;
+
+    decisions.push({ mark, span, delete: false, ...(caseClass === undefined ? {} : { case: caseClass }) });
+  });
+  return decisions;
+}
+
+export function finishFhv2(
+  document: Document,
+  tokens: readonly HeadToken[],
+  out: FormatHeadOutput,
+  thresholds: Fhv2Thresholds,
+  pieceStarts: readonly boolean[] = [],
+): HeadPrediction {
+  const decisions = decideFhv2(tokens, out, thresholds, pieceStarts);
+  guard(tokens, decisions);
+  repairSpans(tokens, decisions);
+  return project(document, tokens, decisions);
+}
+
+async function runAllFhv2(tokens: readonly HeadToken[], pkg: Fhv2Package, signal?: AbortSignal): Promise<FormatHeadOutput> {
+  const pieces = tokens.length > MAX_WINDOW ? Array.from({ length: Math.ceil(tokens.length / WINDOW) }, (_, k) => tokens.slice(k * WINDOW, (k + 1) * WINDOW)) : [tokens];
+  const parts: FormatHeadOutput[] = [];
+  for (const piece of pieces) {
+    check(signal);
+    const hints = new Float32Array(piece.length * HINT_DIM);
+    piece.forEach((token, i) => hints.set(token.hint, i * HINT_DIM));
+    parts.push(await pkg.runner.run({ byteIds: encodeFhv2Bytes(piece), hints, styleId: pkg.thresholds.style_id }));
+  }
+  check(signal);
+  const join = (key: keyof FormatHeadOutput) => {
+    const total = parts.reduce((n, p) => n + p[key].length, 0);
+    const all = new Float32Array(total);
+    let offset = 0;
+    for (const p of parts) {
+      all.set(p[key], offset);
+      offset += p[key].length;
+    }
+    return all;
+  };
+  return { punct: join("punct"), span: join("span"), delete: join("delete"), case: join("case") };
+}
+
+export async function predictFhv2(
+  document: Document,
+  pkg: Fhv2Package,
+  signal?: AbortSignal,
+  bounds: readonly boolean[] = [],
+): Promise<HeadPrediction> {
+  const tokens = headTokens(document.text);
+  if (!tokens.length) throw new Error("No words for FHv2");
+  const pieceStarts = tokenPieceStarts(document, tokens, bounds);
+  const out = await runAllFhv2(tokens, pkg, signal);
+  if (pieceStarts.some(Boolean)) {
+    const neutral = await runAllFhv2(neutralTokens(tokens), pkg, signal);
+    mergePieceBoundaryLogits(tokens, pieceStarts, out, neutral);
+  }
+  return finishFhv2(document, tokens, out, pkg.thresholds, pieceStarts);
+}
+
+export function loadFhv2Package(recipeJson: unknown, runner: Fhv2Runner): Fhv2Package {
+  const parsed = typeof recipeJson === "string" ? JSON.parse(recipeJson) : recipeJson;
+  return { kind: "fhv2", thresholds: parseFhv2Recipe(parsed), runner };
+}
+
+export const isFhv2 = (pkg: unknown): pkg is Fhv2Package => (pkg as Fhv2Package | undefined)?.kind === "fhv2";

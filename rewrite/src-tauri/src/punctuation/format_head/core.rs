@@ -14,6 +14,11 @@ use std::collections::HashMap;
 
 pub const VOCAB_FILE: &str = "format_head_vocab.json";
 pub const PROFILES_FILE: &str = "format_head_inference_profiles.json";
+pub const FHV2_GRAPH_FILE: &str = "fhv2_text_dyn_int8.onnx";
+pub const FHV2_RECIPE_FILE: &str = "inference_recipe.json";
+pub const FHV2_BYTE_WIDTH: usize = 20;
+pub const FHV2_STYLE_READ: i64 = 0;
+pub const FHV2_STYLE_PARL: i64 = 1;
 pub const HINT_DIM: usize = 8;
 #[allow(dead_code)]
 pub const PROSODY_DIM: usize = 6;
@@ -37,6 +42,12 @@ pub const INPUT_NAMES: [&str; 6] = [
     "prosody",
     "audio_on",
     "pad_mask",
+];
+#[allow(dead_code)]
+pub const FHV2_INPUT_NAMES: [&str; 3] = [
+    "byte_ids",
+    "hints",
+    "style_id",
 ];
 #[allow(dead_code)]
 pub const OUTPUT_NAMES: [&str; 4] = [
@@ -88,6 +99,17 @@ pub enum HeadMode {
     SurfacePreserving,
 }
 
+/// Which ONNX format-head family a selection runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HeadVariant {
+    /// Phase 10 closed-vocabulary transformer (`format_head_<tier>_int8.onnx`).
+    #[default]
+    Phase10,
+    /// Rev 2 open-vocabulary Byte-CNN (`fhv2_text_dyn_int8.onnx`, Mode C residual).
+    Fhv2,
+}
+
 /// Which head a punctuation selection loads. `speech_model` is set when the
 /// head is bundled with a SonoJot speech model, so loading verifies that
 /// model's pinned files.
@@ -97,6 +119,8 @@ pub struct HeadSelection {
     pub tier: HeadTier,
     pub mode: HeadMode,
     pub speech_model: Option<String>,
+    #[serde(default)]
+    pub variant: HeadVariant,
 }
 
 /// The renderer's casing rules take probabilities; the head hands it a
@@ -240,6 +264,111 @@ pub fn parse_profiles(bytes: &[u8], tier: HeadTier) -> Result<Profile> {
         full: modes.mode_a,
         surface: modes.mode_b,
     })
+}
+
+/// Mode C conservative residual thresholds for `FHv2-T` (`fhv2_text_dyn_int8.onnx`).
+///
+/// Mandatory inference guardrails from `sonojot-micro-en-v2/inference_recipe.json`:
+/// - `style_id` MUST be `0` (`READ`) or `1` (`PARL`); `2` (`CONV`) is forbidden.
+/// - `delete_logits` is always overridden to keep (`delete = false`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fhv2Thresholds {
+    pub style_id: i64,
+    pub p_punct_add: f32,
+    pub p_punct_override: f32,
+    pub p_itn: f32,
+    pub p_case_override: f32,
+    pub case_cap_bias: f32,
+    pub case_upper_bias: f32,
+}
+
+impl Fhv2Thresholds {
+    pub const MODE_C_DEFAULT: Self = Self {
+        style_id: FHV2_STYLE_READ,
+        p_punct_add: 1.01,
+        p_punct_override: 1.01,
+        p_itn: 0.45,
+        p_case_override: 0.98,
+        case_cap_bias: 0.0,
+        case_upper_bias: 0.0,
+    };
+
+    fn valid(&self) -> bool {
+        let finite = [
+            self.p_punct_add,
+            self.p_punct_override,
+            self.p_itn,
+            self.p_case_override,
+            self.case_cap_bias,
+            self.case_upper_bias,
+        ]
+        .iter()
+        .all(|value| value.is_finite());
+        finite
+            && matches!(self.style_id, FHV2_STYLE_READ | FHV2_STYLE_PARL)
+            && (0.0..=1.01).contains(&self.p_punct_add)
+            && (0.0..=1.01).contains(&self.p_punct_override)
+            && (0.0..=1.0).contains(&self.p_itn)
+            && (0.0..=1.01).contains(&self.p_case_override)
+            && self.case_cap_bias.abs() <= 5.0
+            && self.case_upper_bias.abs() <= 5.0
+    }
+}
+
+pub fn parse_fhv2_recipe(bytes: &[u8]) -> Result<Fhv2Thresholds> {
+    #[derive(Deserialize)]
+    struct Profile {
+        style_id: i64,
+        p_punct_add: f32,
+        p_punct_override: f32,
+        p_itn: f32,
+        p_case_override: f32,
+        #[serde(default)]
+        case_cap_bias: f32,
+        #[serde(default)]
+        case_upper_bias: f32,
+    }
+    #[derive(Deserialize)]
+    struct Runtime {
+        onnx_file: String,
+        dev_calibrated_mode_c_profile: Profile,
+    }
+    #[derive(Deserialize)]
+    struct Recipe {
+        format_head_runtime: Runtime,
+    }
+    let recipe: Recipe = serde_json::from_slice(bytes).map_err(|_| Failure::Config)?;
+    if recipe.format_head_runtime.onnx_file != FHV2_GRAPH_FILE {
+        return Err(Failure::Config);
+    }
+    let p = recipe.format_head_runtime.dev_calibrated_mode_c_profile;
+    let thresholds = Fhv2Thresholds {
+        style_id: p.style_id,
+        p_punct_add: p.p_punct_add,
+        p_punct_override: p.p_punct_override,
+        p_itn: p.p_itn,
+        p_case_override: p.p_case_override,
+        case_cap_bias: p.case_cap_bias,
+        case_upper_bias: p.case_upper_bias,
+    };
+    if !thresholds.valid() {
+        return Err(Failure::Config);
+    }
+    Ok(thresholds)
+}
+
+/// Encode tokens for `FHv2-T`: `int64[L, 20]` containing UTF-8 bytes of the
+/// lowercased word core plus 1, truncated to 20 bytes and 0-padded.
+pub fn encode_fhv2_bytes(tokens: &[HeadToken<'_>]) -> Vec<i64> {
+    let mut out = vec![0i64; tokens.len() * FHV2_BYTE_WIDTH];
+    for (index, token) in tokens.iter().enumerate() {
+        let lower = token.core.to_lowercase();
+        let row = &mut out[index * FHV2_BYTE_WIDTH..(index + 1) * FHV2_BYTE_WIDTH];
+        for (slot, &byte) in row.iter_mut().zip(lower.as_bytes().iter()) {
+            *slot = i64::from(byte) + 1;
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -962,6 +1091,133 @@ pub fn finish_with_boundaries(
         &profile.full
     };
     let mut decisions = decide_with_boundaries(tokens, logits, thresholds, surface, piece_starts)?;
+    guard(tokens, &mut decisions);
+    repair_spans(tokens, &mut decisions);
+    project(document, tokens, &decisions)
+}
+
+/// Mode C conservative residual decision decoding for `FHv2-T`.
+///
+/// Always forces `delete = false` (mandatory rule: `delete_ids = [0] * L`),
+/// gates punctuation additions and overrides separately via `p_punct_add` and
+/// `p_punct_override`, and gates non-O written-form spans at `p_itn`.
+pub fn decide_fhv2_with_boundaries(
+    tokens: &[HeadToken<'_>],
+    logits: &Logits,
+    thresholds: &Fhv2Thresholds,
+    piece_starts: &[bool],
+) -> Result<Vec<Decision>> {
+    if !thresholds.valid() {
+        return Err(Failure::Config);
+    }
+    if logits.rows() != Some(tokens.len()) {
+        return Err(Failure::Output);
+    }
+    let has_bounds = piece_starts.len() == tokens.len();
+    let mut out: Vec<Decision> = Vec::with_capacity(tokens.len());
+    for (index, token) in tokens.iter().enumerate() {
+        let is_piece_end = has_bounds && piece_starts.get(index + 1).copied().unwrap_or(false);
+        let is_piece_start = has_bounds && index > 0 && piece_starts[index];
+        let punct = &logits.punct[index * PUNCT_CLASSES..(index + 1) * PUNCT_CLASSES];
+        let probabilities = softmax(punct);
+        let best = argmax(punct);
+        let suspect_join_period = is_piece_end
+            && token.mark == Mark::Period
+            && !written_form_token(token.core)
+            && MARKS[best] != Mark::Period
+            && probabilities[best] >= JOIN_PERIOD_MIN_ALT_P
+            && probabilities[1] < JOIN_PERIOD_MAX_KEEP_P;
+        let spliced_comma_period = token.mark == Mark::Period
+            && token.hint[1] > 0.5
+            && !written_form_token(token.core);
+        let impossible_mid_period = !is_piece_end
+            && token.mark == Mark::Period
+            && index + 1 < tokens.len()
+            && !written_form_token(token.core)
+            && MARKS[best] == Mark::None
+            && probabilities[0] >= FALSE_PERIOD_MIN_NONE_P
+            && probabilities[1] <= FALSE_PERIOD_MAX_PERIOD_P;
+        let punct_gate = if token.mark == Mark::None {
+            MARKS[best] != Mark::None && probabilities[best] >= thresholds.p_punct_add
+        } else {
+            probabilities[best] >= thresholds.p_punct_override
+        };
+        let mark = if suspect_join_period
+            || spliced_comma_period
+            || impossible_mid_period
+            || punct_gate
+        {
+            MARKS[best]
+        } else {
+            token.mark
+        };
+
+        let span_row = &logits.span[index * SPAN_CLASSES..(index + 1) * SPAN_CLASSES];
+        let span_best = argmax(span_row);
+        let raw_span = if span_best != 0 && softmax(span_row)[span_best] >= thresholds.p_itn {
+            bio(span_best)
+        } else {
+            BioLabel::O
+        };
+        let span = match raw_span {
+            BioLabel::I(class)
+                if !out.last().is_some_and(|prev| {
+                    matches!(prev.span, BioLabel::B(c) | BioLabel::I(c) if c == class)
+                }) =>
+            {
+                BioLabel::O
+            }
+            other => other,
+        };
+
+        let removed_period_before = index > 0
+            && tokens[index - 1].mark == Mark::Period
+            && out[index - 1].mark != Mark::Period;
+        let positional_capital = (is_piece_start || removed_period_before)
+            && !written_form_token(token.core)
+            && !is_i_form(&token.word)
+            && surface_class(token.core) == 1
+            && super::super::common_lowercase(&token.word);
+        let mut case_row = logits.case[index * CASE_CLASSES..(index + 1) * CASE_CLASSES].to_vec();
+        case_row[1] += thresholds.case_cap_bias;
+        case_row[2] += thresholds.case_upper_bias;
+        let case_best = argmax(&case_row);
+        let case = if positional_capital
+            || softmax(&case_row)[case_best] >= thresholds.p_case_override
+        {
+            Some(case_best)
+        } else {
+            None
+        };
+
+        out.push(Decision {
+            mark,
+            span,
+            delete: false,
+            case,
+        });
+    }
+    Ok(out)
+}
+
+#[allow(dead_code)]
+pub fn finish_fhv2(
+    document: &Document<'_>,
+    tokens: &[HeadToken<'_>],
+    logits: &Logits,
+    thresholds: &Fhv2Thresholds,
+) -> Result<Prediction> {
+    finish_fhv2_with_boundaries(document, tokens, logits, thresholds, &[])
+}
+
+pub fn finish_fhv2_with_boundaries(
+    document: &Document<'_>,
+    tokens: &[HeadToken<'_>],
+    logits: &Logits,
+    thresholds: &Fhv2Thresholds,
+    piece_starts: &[bool],
+) -> Result<Prediction> {
+    let mut decisions = decide_fhv2_with_boundaries(tokens, logits, thresholds, piece_starts)?;
     guard(tokens, &mut decisions);
     repair_spans(tokens, &mut decisions);
     project(document, tokens, &decisions)

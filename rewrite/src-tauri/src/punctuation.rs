@@ -815,19 +815,27 @@ impl Selection {
         let overridden = override_directory.is_some();
         let (directory, head) = match override_directory {
             // A development folder holding a format head is loaded as one.
+            Some(directory) if directory.join(format_head::FHV2_GRAPH_FILE).is_file() => (directory, Some(format_head::HeadSelection {
+                tier: HeadTier::Micro, mode: format_head::HeadMode::SurfacePreserving, speech_model: None, variant: format_head::HeadVariant::Fhv2,
+            })),
             Some(directory) if directory.join(format_head::VOCAB_FILE).is_file() => (directory, Some(format_head::HeadSelection {
-                tier: HeadTier::Desktop, mode: format_head::HeadMode::Auto, speech_model: None,
+                tier: HeadTier::Desktop, mode: format_head::HeadMode::Auto, speech_model: None, variant: format_head::HeadVariant::Phase10,
             })),
             Some(directory) => (directory, None),
             None => match crate::sonojot_models::route(root, speech) {
                 Route::Bundled { directory, tier } if crate::optional_asr::model_status(root, speech, Check::Background).ready() => {
                     (directory, Some(format_head::HeadSelection {
-                        tier, mode: format_head::HeadMode::SurfacePreserving, speech_model: Some(speech.to_owned()),
+                        tier, mode: format_head::HeadMode::SurfacePreserving, speech_model: Some(speech.to_owned()), variant: format_head::HeadVariant::Phase10,
+                    }))
+                }
+                Route::BundledFhv2 { directory } if crate::optional_asr::model_status(root, speech, Check::Background).ready() => {
+                    (directory, Some(format_head::HeadSelection {
+                        tier: HeadTier::Micro, mode: format_head::HeadMode::SurfacePreserving, speech_model: Some(speech.to_owned()), variant: format_head::HeadVariant::Fhv2,
                     }))
                 }
                 // A model that formats its own text, or a SonoJot model still
                 // being verified: nothing to load, so the rules finish the text.
-                Route::Native | Route::Bundled { .. } => (root.join("punctuation").join("none"), None),
+                Route::Native | Route::Bundled { .. } | Route::BundledFhv2 { .. } => (root.join("punctuation").join("none"), None),
                 Route::Standalone { multilingual } => {
                     let package = crate::punctuation_model::selected_package(root, Check::Background);
                     let directory = package.map_or_else(|| crate::punctuation_model::path(root), |package| package.path(root));
@@ -835,6 +843,7 @@ impl Selection {
                         tier: HeadTier::Desktop,
                         mode: if multilingual { format_head::HeadMode::SurfacePreserving } else { format_head::HeadMode::Auto },
                         speech_model: None,
+                        variant: format_head::HeadVariant::Phase10,
                     });
                     (directory, head)
                 }
@@ -853,6 +862,8 @@ impl Selection {
 
     fn stamps(root: &Path, directory: &Path, overridden: bool, head: Option<&format_head::HeadSelection>) -> Vec<Option<Stamp>> {
         let mut stamps: Vec<_> = match head {
+            Some(head) if head.variant == format_head::HeadVariant::Fhv2 => [format_head::FHV2_GRAPH_FILE, format_head::FHV2_RECIPE_FILE]
+                .iter().map(|file| stamp(&directory.join(file))).collect(),
             Some(head) => [format_head::graph_file(head.tier), format_head::VOCAB_FILE.into(), format_head::PROFILES_FILE.into()]
                 .iter().map(|file| stamp(&directory.join(file))).collect(),
             None => crate::punctuation_model::FILES.iter().map(|file| stamp(&directory.join(file))).collect(),

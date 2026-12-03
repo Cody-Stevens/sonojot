@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const DESKTOP_EN_V1: &str = "sonojot-desktop-en-v1";
 pub(crate) const MOBILE_EN_V1: &str = "sonojot-mobile-en-v1";
+pub(crate) const MICRO_EN_V2: &str = "sonojot-micro-en-v2";
 pub(crate) const MICRO_EN_V1: &str = "sonojot-micro-en-v1";
 pub(crate) const ULTRA_EN_V1: &str = "sonojot-ultra-en-v1";
 
@@ -58,8 +59,10 @@ impl Runtime {
 /// Where punctuation, casing and written forms come from for a speech model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Formatting {
-    /// The model's own folder carries a format head for its tier.
+    /// The model's own folder carries a Phase 10 format head for its tier.
     BundledHead { tier: HeadTier, file: &'static str },
+    /// The model's own folder carries a Rev 2 `FHv2-T` Byte-CNN formatter.
+    BundledFhv2 { file: &'static str },
     /// The model writes punctuated, cased text itself.
     Native,
 }
@@ -91,8 +94,15 @@ pub(crate) const MODELS: &[SonoJotModel] = &[
         formatting: Formatting::BundledHead { tier: HeadTier::Mobile, file: "format_head/format_head_mobile_int8.onnx" },
     },
     SonoJotModel {
-        id: MICRO_EN_V1,
+        id: MICRO_EN_V2,
         name: "SonoJot Micro",
+        language: "en",
+        runtime: Runtime::SherpaTransducer { encoder: "encoder.b128_pe1250.int8.onnx" },
+        formatting: Formatting::BundledFhv2 { file: crate::punctuation::format_head::FHV2_GRAPH_FILE },
+    },
+    SonoJotModel {
+        id: MICRO_EN_V1,
+        name: "SonoJot Micro (v1)",
         language: "en",
         runtime: Runtime::SherpaTransducer { encoder: "encoder.b128_pe1250.int8.onnx" },
         formatting: Formatting::BundledHead { tier: HeadTier::Micro, file: "format_head/format_head_micro_int8.onnx" },
@@ -151,8 +161,10 @@ pub(crate) fn multilingual(id: &str) -> bool {
 /// package someone already has).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Route {
-    /// This SonoJot model's own format head, in its own folder.
+    /// This SonoJot model's own Phase 10 format head, in its own folder.
     Bundled { directory: PathBuf, tier: HeadTier },
+    /// This SonoJot model's own `FHv2-T` Byte-CNN formatter, in its model folder.
+    BundledFhv2 { directory: PathBuf },
     /// The model formats its own text; no punctuation model runs.
     Native,
     /// A third-party model: the standalone package, when installed.
@@ -165,6 +177,14 @@ pub(crate) fn route(models_root: &Path, speech_model: &str) -> Route {
             let model_dir = crate::optional_asr::model_dir(models_root, speech_model);
             let directory = Path::new(file).parent().map_or(model_dir.clone(), |parent| model_dir.join(parent));
             Route::Bundled { directory, tier }
+        }
+        Some(Formatting::BundledFhv2 { file }) => {
+            let model_dir = crate::optional_asr::model_dir(models_root, speech_model);
+            let directory = Path::new(file)
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .map_or(model_dir.clone(), |parent| model_dir.join(parent));
+            Route::BundledFhv2 { directory }
         }
         Some(Formatting::Native) => Route::Native,
         None => Route::Standalone { multilingual: multilingual(speech_model) },
@@ -190,6 +210,9 @@ mod tests {
             assert_eq!(directory, crate::optional_asr::model_dir(root, id).join("format_head"));
             assert!(!needs_standalone_punctuation(id));
         }
+        let Route::BundledFhv2 { directory } = route(root, MICRO_EN_V2) else { panic!("{MICRO_EN_V2} should bundle FHv2") };
+        assert_eq!(directory, crate::optional_asr::model_dir(root, MICRO_EN_V2));
+        assert!(!needs_standalone_punctuation(MICRO_EN_V2));
         assert_eq!(route(root, ULTRA_EN_V1), Route::Native);
         assert!(!needs_standalone_punctuation(ULTRA_EN_V1));
     }
@@ -211,24 +234,35 @@ mod tests {
 
     #[test]
     fn desktop_mobile_and_micro_run_in_this_build_and_every_listed_model_has_pins() {
-        assert_eq!(sherpa_encoder(MICRO_EN_V1), Some("encoder.b128_pe1250.int8.onnx"));
-        assert!(runtime_unavailable(MICRO_EN_V1).is_none());
+        for id in [MICRO_EN_V2, MICRO_EN_V1] {
+            assert_eq!(sherpa_encoder(id), Some("encoder.b128_pe1250.int8.onnx"));
+            assert!(runtime_unavailable(id).is_none());
+            assert!(!granite_ctc(id));
+        }
         for id in [DESKTOP_EN_V1, MOBILE_EN_V1] {
             assert!(granite_ctc(id));
             assert!(sherpa_encoder(id).is_none());
             assert_eq!(runtime_unavailable(id).is_none(), Runtime::GraniteCtc.in_this_build(), "{id}");
         }
-        assert!(!granite_ctc(MICRO_EN_V1) && !granite_ctc(ULTRA_EN_V1) && !granite_ctc("parakeet-tdt-0.6b-v2"));
+        assert!(!granite_ctc(ULTRA_EN_V1) && !granite_ctc("parakeet-tdt-0.6b-v2"));
         assert!(runtime_unavailable(ULTRA_EN_V1).is_some());
         assert!(sherpa_encoder(ULTRA_EN_V1).is_none());
         for model in MODELS {
             assert_eq!(model.language, "en");
-            assert!(model.id.ends_with("-en-v1"));
+            assert!(model.id.ends_with("-en-v1") || model.id.ends_with("-en-v2"));
             assert_eq!(crate::optional_asr::find(model.id).is_some(), model.id != ULTRA_EN_V1, "{}", model.id);
-            if let (Formatting::BundledHead { file, .. }, Some(pins)) = (model.formatting, crate::optional_asr::find(model.id)) {
-                for needed in [file, "format_head/format_head_vocab.json", "format_head/format_head_inference_profiles.json"] {
-                    assert!(pins.files.iter().any(|pin| pin.relative == needed), "{} lacks {needed}", model.id);
+            match (model.formatting, crate::optional_asr::find(model.id)) {
+                (Formatting::BundledHead { file, .. }, Some(pins)) => {
+                    for needed in [file, "format_head/format_head_vocab.json", "format_head/format_head_inference_profiles.json"] {
+                        assert!(pins.files.iter().any(|pin| pin.relative == needed), "{} lacks {needed}", model.id);
+                    }
                 }
+                (Formatting::BundledFhv2 { file }, Some(pins)) => {
+                    for needed in [file, crate::punctuation::format_head::FHV2_RECIPE_FILE] {
+                        assert!(pins.files.iter().any(|pin| pin.relative == needed), "{} lacks {needed}", model.id);
+                    }
+                }
+                _ => {}
             }
         }
     }

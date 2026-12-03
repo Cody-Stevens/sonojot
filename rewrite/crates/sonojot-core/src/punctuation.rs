@@ -234,6 +234,17 @@ pub fn run_format_head_cleanup(
     })
 }
 
+pub fn run_fhv2_cleanup(
+    text: &str, vocabulary: &[Vocabulary], cancel: &AtomicBool,
+    mode: WrittenFormMode, clean: bool, model: bool,
+    inference: Option<(&format_head::Fhv2Head, &mut dyn format_head::Fhv2Backend)>,
+) -> Outcome {
+    run_cleanup_with_bounded_predict(text, vocabulary, cancel, mode, clean, model, |document, bounds| {
+        let (head, backend) = inference.ok_or(Failure::Missing)?;
+        head.predict_with_bounds(document, bounds, cancel, backend)
+    })
+}
+
 #[cfg(test)]
 fn finish(
     text: &str,

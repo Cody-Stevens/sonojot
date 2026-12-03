@@ -2,7 +2,18 @@
 // decision level (the shared renderer is covered by the text parity goldens).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decide, guard, headTokens, mergePieceBoundaryLogits, neutralTokens, repairSpans, tokenPieceStarts } from "../src/text/format-head.ts";
+import {
+  decide,
+  decideFhv2,
+  encodeFhv2Bytes,
+  guard,
+  headTokens,
+  mergePieceBoundaryLogits,
+  neutralTokens,
+  parseFhv2Recipe,
+  repairSpans,
+  tokenPieceStarts,
+} from "../src/text/format-head.ts";
 import { Document } from "../src/text/punctuation.ts";
 import type { FormatHeadOutput, Thresholds } from "../src/text/format-head.ts";
 import { CLASSES } from "../src/text/wf-shared.ts";
@@ -62,7 +73,50 @@ test("pounds stay money only with a currency cue", () => {
   const money: Row[] = [[O, O, false, 0], [O, O, false, 0], [O, b("MONEY"), false, 0], [1, i("MONEY"), false, 0]];
   assert.deepEqual(repaired("it weighs ten pounds", money).slice(2).map((d) => d.span), ["B-CARDINAL", "O"]);
   assert.deepEqual(repaired("it costs ten pounds", money).slice(2).map((d) => d.span), ["B-MONEY", "I-MONEY"]);
-  assert.deepEqual(repaired("it weighs ten dollars", money).slice(2).map((d) => d.span), ["B-MONEY", "I-MONEY"]);
+  assert.equal(repaired("it weighs ten dollars", money).slice(2).map((d) => d.span).join(","), "B-MONEY,I-MONEY");
+});
+
+test("FHv2-T recipe validation, byte encoding, and Mode C zero-deletion guardrails match desktop", () => {
+  const recipe = {
+    format_head_runtime: {
+      onnx_file: "fhv2_text_dyn_int8.onnx",
+      dev_calibrated_mode_c_profile: {
+        style_id: 0,
+        p_punct_add: 1.01,
+        p_punct_override: 1.01,
+        p_itn: 0.45,
+        p_case_override: 0.98,
+        case_cap_bias: 0.0,
+      },
+    },
+  };
+  const t = parseFhv2Recipe(recipe);
+  assert.equal(t.style_id, 0);
+  assert.equal(t.p_itn, 0.45);
+  assert.throws(() => parseFhv2Recipe({ format_head_runtime: { ...recipe.format_head_runtime, dev_calibrated_mode_c_profile: { ...recipe.format_head_runtime.dev_calibrated_mode_c_profile, style_id: 2 } } }));
+
+  const tokens = headTokens("Um, twenty five dollars.");
+  const bytes = encodeFhv2Bytes(tokens);
+  assert.equal(bytes.length, 4 * 20);
+  assert.deepEqual(Array.from(bytes.slice(0, 4)), [118n, 110n, 0n, 0n]);
+
+  const out: FormatHeadOutput = {
+    punct: Float32Array.from([0, 20, 0, 0, 0, 0, 20, 0, 0, 0, 0, 20, 0, 0, 0, 0, 20, 0, 0, 0]),
+    span: new Float32Array(4 * 27),
+    delete: Float32Array.from([-10, 20, -10, 20, -10, 20, -10, 20]),
+    case: new Float32Array(4 * 3),
+  };
+  out.span[0] = 8;
+  out.span[27 + 3] = 8;
+  out.span[54 + 16] = 8;
+  out.span[81 + 16] = 2; // softmax ~0.22 < 0.45
+  const decisions = decideFhv2(tokens, out, t);
+  assert.ok(decisions.every((d) => !d.delete), "FHv2-T never deletes words");
+  assert.equal(decisions[0]!.mark, ",");
+  assert.equal(decisions[1]!.mark, "");
+  assert.equal(decisions[1]!.span, "B-MONEY");
+  assert.equal(decisions[2]!.span, "I-MONEY");
+  assert.equal(decisions[3]!.span, "O");
 });
 
 test("piece-join neutralization and Mode B false-period repair match desktop", () => {

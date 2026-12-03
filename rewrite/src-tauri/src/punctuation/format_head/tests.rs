@@ -390,7 +390,7 @@ fn real_format_head_runs_text_only_and_keeps_canonical_spans() {
         panic!("set SONOJOT_TEST_ORT_LIB and SONOJOT_TEST_FORMAT_HEAD_DIR");
     };
     assert!(ort::init_from(&library).unwrap().with_telemetry(false).commit());
-    let head = HeadSelection { tier: HeadTier::Desktop, mode: HeadMode::Auto, speech_model: None };
+    let head = HeadSelection { tier: HeadTier::Desktop, mode: HeadMode::Auto, speech_model: None, variant: HeadVariant::Phase10 };
     let mut engine = HeadEngine::load(std::path::Path::new(&directory), &head, 4).unwrap();
     let cancel = AtomicBool::new(false);
     // Parity dump against the Python reference (ids, hints, argmax labels).
@@ -408,7 +408,7 @@ fn real_format_head_runs_text_only_and_keeps_canonical_spans() {
             };
             rows.push(serde_json::json!({
                 "words": tokens.iter().map(|t| t.word.clone()).collect::<Vec<_>>(),
-                "ids": tokens.iter().map(|t| engine.vocab.encode(&t.word)).collect::<Vec<_>>(),
+                "ids": tokens.iter().map(|t| engine.vocab().unwrap().encode(&t.word)).collect::<Vec<_>>(),
                 "hints": tokens.iter().map(|t| t.hint.to_vec()).collect::<Vec<_>>(),
                 "punct": arg(&logits.punct, 5, [0.0; 3]),
                 "span": arg(&logits.span, 27, [0.0; 3]),
@@ -471,7 +471,7 @@ fn real_bundled_heads_format_granite_transcripts_in_mode_b() {
         let crate::sonojot_models::Route::Bundled { directory, tier: routed } =
             crate::sonojot_models::route(std::path::Path::new(&root), model) else { panic!("{model} bundles a head") };
         assert_eq!(routed, tier);
-        let head = HeadSelection { tier, mode: HeadMode::SurfacePreserving, speech_model: Some(model.into()) };
+        let head = HeadSelection { tier, mode: HeadMode::SurfacePreserving, speech_model: Some(model.into()), variant: HeadVariant::Phase10 };
         let mut engine = HeadEngine::load(&directory, &head, 2).unwrap();
         for clip in manifest["tiers"][name]["clips"].as_array().unwrap() {
             let text = clip["beam_sym_fix"].as_str().unwrap();
@@ -640,6 +640,7 @@ fn real_format_head_repairs_piece_joins() {
         tier: HeadTier::Desktop,
         mode: HeadMode::SurfacePreserving,
         speech_model: None,
+        variant: HeadVariant::Phase10,
     };
     let mut engine = HeadEngine::load(std::path::Path::new(&directory), &head, 4).unwrap();
     let cancel = AtomicBool::new(false);
@@ -736,4 +737,113 @@ fn real_format_head_repairs_piece_joins() {
         ),
         "However, I think when we tried it in the Calendar window today it was slow.",
     );
+}
+
+#[test]
+fn fhv2_recipe_parsing_enforces_style_and_threshold_guardrails() {
+    let valid = br#"{
+        "format_head_runtime": {
+            "onnx_file": "fhv2_text_dyn_int8.onnx",
+            "dev_calibrated_mode_c_profile": {
+                "style_id": 0,
+                "p_punct_add": 1.01,
+                "p_punct_override": 1.01,
+                "p_itn": 0.45,
+                "p_case_override": 0.98,
+                "case_cap_bias": 0.0
+            }
+        }
+    }"#;
+    let parsed = parse_fhv2_recipe(valid).unwrap();
+    assert_eq!(parsed, Fhv2Thresholds::MODE_C_DEFAULT);
+
+    // Forbidden style_id = 2 MUST be rejected.
+    let poisoned = String::from_utf8_lossy(valid).replace("\"style_id\": 0", "\"style_id\": 2");
+    assert!(parse_fhv2_recipe(poisoned.as_bytes()).is_err());
+
+    // Wrong onnx_file MUST be rejected.
+    let wrong_file = String::from_utf8_lossy(valid).replace("fhv2_text_dyn_int8.onnx", "other.onnx");
+    assert!(parse_fhv2_recipe(wrong_file.as_bytes()).is_err());
+}
+
+#[test]
+fn fhv2_byte_encoding_and_mode_c_decisions_preserve_prose_and_never_delete() {
+    let text = "Um, twenty five dollars.";
+    let tokens = head_tokens(text);
+    assert_eq!(tokens.len(), 4);
+    let bytes = encode_fhv2_bytes(&tokens);
+    assert_eq!(bytes.len(), 4 * FHV2_BYTE_WIDTH);
+    // "um" -> 'u'=117+1=118, 'm'=109+1=110, then zero-padded.
+    assert_eq!(&bytes[0..4], &[118, 110, 0, 0]);
+
+    // Even with maximal delete_logits on "Um", FHv2-T Mode C MUST NOT delete.
+    // Span logits: "twenty" -> B-MONEY (3) high, "five" -> I-MONEY (16) high, "dollars" -> I-MONEY (16) below p_itn (0.45).
+    let mut logits = Logits::default();
+    for i in 0..4 {
+        let mut p = [0.0f32; PUNCT_CLASSES];
+        p[1] = 20.0; // high period logit, still blocked by p_punct_add/override = 1.01
+        logits.punct.extend(p);
+        let mut s = [0.0f32; SPAN_CLASSES];
+        match i {
+            1 => s[3] = 8.0,  // B-MONEY (~0.99)
+            2 => s[16] = 8.0, // I-MONEY (~0.99)
+            3 => s[16] = 2.0, // softmax ~0.22 < p_itn (0.45) -> O
+            _ => s[0] = 8.0,
+        }
+        logits.span.extend(s);
+        logits.delete.extend([-10.0f32, 20.0f32]); // extreme delete logit
+        logits.case.extend([0.0f32, 0.0, 0.0]);
+    }
+    let decisions = decide_fhv2_with_boundaries(&tokens, &logits, &Fhv2Thresholds::MODE_C_DEFAULT, &[]).unwrap();
+    assert!(decisions.iter().all(|d| !d.delete), "FHv2-T must never delete words");
+    assert_eq!(decisions[0].mark, Mark::Comma, "keeps recognizer comma under 1.01 override gate");
+    assert_eq!(decisions[1].mark, Mark::None, "does not add mark under 1.01 add gate");
+    assert_eq!(decisions[1].span, BioLabel::B(Class::Money));
+    assert_eq!(decisions[2].span, BioLabel::I(Class::Money));
+    assert_eq!(decisions[3].span, BioLabel::O, "sub-p_itn span is gated off");
+}
+
+#[test]
+#[ignore = "needs ONNX Runtime and fhv2_text_dyn_int8.onnx + inference_recipe.json"]
+fn real_fhv2_formats_numbers_without_deleting_words() {
+    let (Some(library), Some(directory)) = (
+        std::env::var_os("SONOJOT_TEST_ORT_LIB"),
+        std::env::var_os("SONOJOT_TEST_FHV2_DIR"),
+    ) else {
+        panic!("set SONOJOT_TEST_ORT_LIB and SONOJOT_TEST_FHV2_DIR");
+    };
+    assert!(ort::init_from(&library).unwrap().with_telemetry(false).commit());
+    let head = HeadSelection {
+        tier: HeadTier::Micro,
+        mode: HeadMode::SurfacePreserving,
+        speech_model: None,
+        variant: HeadVariant::Fhv2,
+    };
+    let mut engine = HeadEngine::load(std::path::Path::new(&directory), &head, 4).unwrap();
+    let cancel = AtomicBool::new(false);
+    let text = "Um, meet John on October first twenty twenty six for twenty five dollars.";
+    let mut document = Document::new(text, &[], &cancel).unwrap();
+    let mut prediction = engine.predict(&document, &[], &cancel).unwrap();
+    assert!(prediction.deletes.as_ref().unwrap().iter().all(|&d| !d));
+    let texts: Vec<&str> = document.words.iter().map(|w| w.text).collect();
+    document.casing = Some(super::super::Casing {
+        probs: prediction.cases.take().unwrap(),
+        bounds: super::super::casing::piece_bounds(&texts),
+        thresholds: prediction.case_thresholds.unwrap(),
+    });
+    let output = super::super::finish_prediction(
+        text,
+        Ok(&document),
+        Ok(prediction),
+        &[],
+        &cancel,
+        super::super::WrittenFormMode::Model,
+        true,
+    )
+    .0;
+    println!("FHv2-T real output: {output}");
+    assert!(output.contains("$25"), "{output}");
+    assert!(output.contains("October 1"), "{output}");
+    assert!(output.contains("2026"), "{output}");
+    assert!(output.starts_with("Um,"), "FHv2-T never deletes words: {output}");
 }

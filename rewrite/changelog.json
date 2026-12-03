@@ -3,6 +3,13 @@
   "next": [],
   "releases": [
     {
+      "version": "0.28.13",
+      "date": "2026-12-03",
+      "notes": [
+        "SonoJot Micro is updated to English v2 with a new 2.9 MB open-vocabulary formatter, shrinking the download to 71 MB and formatting punctuation, capitalization and numbers without dropping words. SonoJot Desktop Live remains the default on desktop, and existing Micro v1 installs keep working until you switch."
+      ]
+    },
+    {
       "version": "0.28.12",
       "date": "2026-12-03",
       "notes": [

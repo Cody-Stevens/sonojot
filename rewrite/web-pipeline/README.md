@@ -18,9 +18,10 @@ const { raw, text, language } = await transcriber.transcribe(recordingBlob, { la
 
 | Stage | Model | Download | License |
 | --- | --- | ---: | --- |
-| Speech recognition | SonoJot Parakeet v1 (SonoJot's fine-tune of NVIDIA Parakeet TDT 0.6B v2), encoder weights in 4-bit | 375 MB | CC BY 4.0 |
-| Punctuation, written form, casing and deleting fillers | SonoJot Formatting v1 (the format head, 8-bit weights, no tokenizer) | 6.4 MB | Apache-2.0 |
-| Or, with `speechModel: "micro"`: speech recognition and formatting together | SonoJot Micro v1 (SonoJot's fine-tune of NVIDIA Parakeet TDT-CTC 110M, 4-bit encoder) with its own micro-tier formatting head | 75 MB | CC BY 4.0 (speech), Apache-2.0 (formatting) |
+| Default (`speechModel: "desktop"`): speech and formatting | SonoJot Desktop Live (Granite CTC + 4-gram KenLM) with bundled format head | 270 MB | Apache-2.0 |
+| `speechModel: "mobile"`: speech and formatting | SonoJot Mobile (Granite CTC + 5-gram KenLM) with bundled format head | 143 MB | Apache-2.0 |
+| `speechModel: "micro"`: speech and formatting | SonoJot Micro v2 (SonoJot's fine-tune of NVIDIA Parakeet TDT-CTC 110M) with bundled 2.9 MB open-vocabulary `FHv2-T` Byte-CNN formatter | 71.5 MB | CC BY 4.0 (speech), Apache-2.0 (formatting) |
+| `speechModel: "parakeet"`: speech and formatting | SonoJot Parakeet v1 (4-bit encoder, 375 MB) + SonoJot Formatting v1 (6.4 MB) | 381 MB | CC BY 4.0 (speech), Apache-2.0 (formatting) |
 | Cleanup rules | ported from the desktop app | in the package | Apache-2.0 |
 
 Recognition uses WebGPU when the browser has it and WebAssembly otherwise. Punctuation runs on WebAssembly. Everything runs in a Web Worker, so the page stays responsive. Only English is supported; any other `language` rejects with `UnsupportedLanguageError`, so an app can say so instead of showing a wrong transcript.
@@ -45,7 +46,7 @@ During a download the worker holds only the chunk in flight. The whole file is r
 
 ## API
 
-- `createTranscriber(options)`: `modelUrl`, `device` (`"auto"`, `"webgpu"`, `"wasm"`), `speechModel` (`"parakeet"`, the default, 381 MB with formatting; or `"micro"`, 75 MB, smaller and faster to load, more word errors), `punctuation` (default true), `maxAgeDays`, `cleanup`, `wasmPaths`, `worker`. `speechPlan(speechModel)` lists the exact files and sizes. SonoJot Mobile and Desktop Live will be added as `"mobile"` and `"desktop"` once their speech runtime is in the package.
+- `createTranscriber(options)`: `modelUrl`, `device` (`"auto"`, `"webgpu"`, `"wasm"`), `speechModel` (`"desktop"`, the default, 270 MB; `"mobile"`, 143 MB; `"micro"`, 71.5 MB with `FHv2-T`; or `"parakeet"`, 381 MB), `punctuation` (default true), `maxAgeDays`, `cleanup`, `wasmPaths`, `worker`. `speechPlan(speechModel)` lists the exact files and sizes.
 - `preload({ signal })` downloads (or reads from the cache) and loads every model. Callers share one load. It resolves with a `LoadReport`: the device, how many files came from the cache or the network, and per-step timings (`filesMs`, `recognitionSessionsMs`, `punctuationSessionMs`, `tokenizerMs`, `totalMs`). The steps overlap, so they do not add up to the total.
 - `transcribe(audio, { language, cleanup, sampleRate, signal })` takes a recording (any format the browser can decode) or 16 kHz mono `Float32Array` samples.
 - `onProgress(listener)`, `cacheInfo()`, `dispose()`, `clearModelCache()`, `decodeAudio()`. `cacheInfo()` resolves with `{ files, bytes, partialFiles, partialBytes }` (type `CacheInfo`).
@@ -64,8 +65,8 @@ During a download the worker holds only the chunk in flight. The whole file is r
 
 ## Host requirements
 
-- By default the models are downloaded from Hugging Face at pinned commits: the `web/` folder of `SonoJot/sonojot-parakeet-v1` and the root of `SonoJot/sonojot-format-head-en-v1` (or, for `speechModel: "micro"`, `SonoJot/sonojot-micro-en-v1` including `SonoJot/sonojot-micro-en-v1/web/nemo80.onnx`). Downloads redirect to CDN hosts, so `connect-src` needs `https://huggingface.co https://*.hf.co`.
-- To serve them yourself, lay the files out as `<model>/<file>` (`sonojot-parakeet-v1-web-q4/…`, `sonojot-format-head-en-v1/…`) on a host listed in `connect-src`, with CORS allowing your origin, and pass `modelUrl: "https://models.example.com/{model}/{name}"`. Files are cached by hash, so changing hosts later does not cause a new download.
+- By default the models are downloaded from Hugging Face at pinned commits: `SonoJot/sonojot-desktop-en-v1` (default `"desktop"`), `SonoJot/sonojot-mobile-en-v1` (`"mobile"`), `SonoJot/sonojot-micro-en-v2` plus `SonoJot/sonojot-micro-en-v1/web/nemo80.onnx` (`"micro"`), or the `web/` folder of `SonoJot/sonojot-parakeet-v1` plus `SonoJot/sonojot-format-head-en-v1` (`"parakeet"`). Downloads redirect to CDN hosts, so `connect-src` needs `https://huggingface.co https://*.hf.co`.
+- To serve them yourself, lay the files out as `<model>/<file>` (`sonojot-desktop-en-v1/…`, `sonojot-mobile-en-v1/…`, `sonojot-micro-en-v2/…`, `sonojot-micro-en-v1-web/nemo80.onnx`, `sonojot-parakeet-v1-web-q4/…`, `sonojot-format-head-en-v1/…`) on a host listed in `connect-src`, with CORS allowing your origin, and pass `modelUrl: "https://models.example.com/{model}/{name}"`. Files are cached by hash, so changing hosts later does not cause a new download.
 - `script-src` needs `'wasm-unsafe-eval'` to compile WebAssembly. Workers and `.wasm` files load from your own origin, so `worker-src 'self'` (or the `script-src` fallback) is enough. No third-party scripts are loaded.
 - Recording needs `Permissions-Policy: microphone=(self)`.
 - Optional: `Cross-Origin-Opener-Policy: same-origin` with `Cross-Origin-Embedder-Policy: require-corp` lets WebAssembly use several threads, which speeds up the WebAssembly path.
@@ -134,6 +135,23 @@ SONOJOT_MODEL_DIR=/path/to/models npm run demo
 `npm pack` and `npm publish` run `npm run build` first, which compiles `src/` to `dist/`; the tarball holds `dist/`, this README, `NOTICE` and `LICENSE`. Check it with `npm pack --dry-run`, then publish from this folder with `npm publish` (the `@sonojot` organization must exist and the publisher must be a member; `publishConfig.access` is `public`). Every pipeline change gets a new version; see the checklist in the repository's `docs/WebPipeline.md`.
 
 ## Changes
+
+### 0.3.0
+
+Added the Granite CTC + KenLM speech runtime (`src/asr/granite/`) and open-vocabulary `FHv2-T` Byte-CNN formatting head (`src/text/format-head.ts`, `src/text/runner.ts`) to match the desktop English lineup:
+
+- `speechModel: "desktop"` (new default, 270 MB): SonoJot Desktop Live (`Granite-8L-Nano-P9` CTC encoder, 4-gram KenLM beam search, and bundled 6.4 MB format head).
+- `speechModel: "mobile"` (143 MB): SonoJot Mobile (`G470-P9` CTC encoder, 5-gram KenLM beam search, and bundled 6.4 MB format head).
+- `speechModel: "micro"` (71.5 MB): upgraded to SonoJot Micro EN v2 (`SonoJot/sonojot-micro-en-v2`), replacing its 6.2 MB vocab-table format head with the 2.9 MB open-vocabulary `FHv2-T` Byte-CNN formatter (READ style, zero prose deletions).
+- `speechModel: "parakeet"` (381 MB): remains available unchanged.
+
+Measured on single-threaded `onnxruntime-web` WASM (Ryzen 9 9900X): SonoJot Mobile loads in 0.58 s and transcribes 5 s of speech in 1.32 s; SonoJot Desktop Live loads in 0.74 s and transcribes 5 s of speech in 2.31 s.
+
+#### Re-vendoring
+
+- The default `speechModel` is now `"desktop"` (270 MB) instead of `"parakeet"` (381 MB). Pass `speechModel: "parakeet"` to keep the previous model.
+- Self-hosted models: add `sonojot-desktop-en-v1/`, `sonojot-mobile-en-v1/`, and `sonojot-micro-en-v2/` (with `format_head/fhv2_text_dyn_int8.onnx` and `format_head/inference_recipe.json`). Hugging Face downloads need no CSP change.
+- `DecompressionStream("gzip")` is used to unpack the `.arpa.gz` language models for `"desktop"` and `"mobile"` (supported in all current Chrome, Safari, Firefox and Node 18+ runtimes).
 
 ### 0.2.2
 

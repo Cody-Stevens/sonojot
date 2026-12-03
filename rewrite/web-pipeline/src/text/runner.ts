@@ -3,8 +3,8 @@
 // harness passes onnxruntime-node, so both run the graph the same way. The
 // engine is a parameter: this module imports none.
 import type { PunctuationInput, PunctuationOutput, PunctuationRunner } from "./contract.ts";
-import type { FormatHeadInput, FormatHeadOutput, FormatHeadRunner } from "./format-head.ts";
-import { HINT_DIM, PROSODY_DIM } from "./format-head.ts";
+import type { Fhv2Input, Fhv2Runner, FormatHeadInput, FormatHeadOutput, FormatHeadRunner } from "./format-head.ts";
+import { FHV2_BYTE_WIDTH, HINT_DIM, PROSODY_DIM } from "./format-head.ts";
 
 /** The part of an onnxruntime tensor the runner reads. */
 export interface TensorLike {
@@ -83,6 +83,32 @@ export function formatHeadRunner<T extends TensorLike>(ort: OrtLike<T>, session:
         prosody: new ort.Tensor("float32", new Float32Array(words * PROSODY_DIM), [1, words, PROSODY_DIM]),
         audio_on: new ort.Tensor("float32", new Float32Array(1), [1, 1]),
         pad_mask: new ort.Tensor("bool", new Uint8Array(words), [1, words]),
+      };
+      const output = await session().run(feeds);
+      const read = (name: string) => {
+        const data = head(output, name, words);
+        if (!data) throw new Error(`Missing ${name} tensor`);
+        return data;
+      };
+      return { punct: read("punct_logits"), span: read("span_logits"), delete: read("delete_logits"), case: read("case_logits") };
+    },
+  };
+}
+
+/**
+ * Rev 2 `FHv2-T` Byte-CNN formatter: `byte_ids` int64 [1 x words x 20],
+ * `hints` float32 [1 x words x 8], and `style_id` int64 [1].
+ * Reads `punct_logits`, `span_logits`, `delete_logits` and `case_logits`.
+ */
+export function fhv2Runner<T extends TensorLike>(ort: OrtLike<T>, session: () => SessionLike<T>): Fhv2Runner {
+  return {
+    async run({ byteIds, hints, styleId }: Fhv2Input): Promise<FormatHeadOutput> {
+      const words = byteIds.length / FHV2_BYTE_WIDTH;
+      if (!Number.isInteger(words) || words <= 0 || hints.length !== words * HINT_DIM) throw new Error("Invalid FHv2 input dimensions");
+      const feeds: Record<string, T> = {
+        byte_ids: new ort.Tensor("int64", byteIds, [1, words, FHV2_BYTE_WIDTH]),
+        hints: new ort.Tensor("float32", hints, [1, words, HINT_DIM]),
+        style_id: new ort.Tensor("int64", BigInt64Array.of(BigInt(styleId)), [1]),
       };
       const output = await session().run(feeds);
       const read = (name: string) => {

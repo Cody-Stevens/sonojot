@@ -473,13 +473,35 @@ const SONOJOT_MOBILE: OptionalModel = OptionalModel {
     ],
 };
 
-/// SonoJot Micro EN v1 (FastConformer TDT 110M fine-tune of
-/// nvidia/parakeet-tdt_ctc-110m, CC BY 4.0). Runs on the existing sherpa-onnx
-/// `nemo_transducer` path with the smaller `b128_pe1250` encoder (the repo's
-/// default variant, chunks up to 100 s). README.md carries the attribution.
+/// SonoJot Micro EN v2 (FastConformer TDT 110M fine-tune + 2.90 MB open-vocab
+/// `FHv2-T` Byte-CNN formatter). Runs on the existing sherpa-onnx `nemo_transducer`
+/// path (`b128_pe1250`, chunks up to 100 s) with Mode C conservative residual
+/// formatting (`style_id = 0`, `delete_ids = [0]*L`).
+const SONOJOT_MICRO_V2: OptionalModel = OptionalModel {
+    id: crate::sonojot_models::MICRO_EN_V2,
+    name: "SonoJot Micro",
+    description: "English · SonoJot Micro EN v2",
+    repo: "SonoJot/sonojot-micro-en-v2",
+    revision: "e24fca83b258b4f40453a97146786c7e1ce5113a",
+    previous: &[],
+    update_note: "",
+    files: &[
+        PinnedFile { relative: "encoder.b128_pe1250.int8.onnx", bytes: 63_060_112, sha256: "e007aa7a8dcafd403613a4074f2ebae1a70267230dbfbc75e0105b1446f0eb2a" },
+        PinnedFile { relative: "decoder.int8.onnx", bytes: 3_981_473, sha256: "eb82d6c2b4d603839f70397dab90ec38c5650ae6066d469975347461af4625b0" },
+        PinnedFile { relative: "joiner.int8.onnx", bytes: 1_424_659, sha256: "f5090c59026e24a8e5a9282c6be2f988d8192561c576cbbafc9ec54967bd1f9b" },
+        PinnedFile { relative: "tokens.txt", bytes: 9_953, sha256: "450e56bd2f036fe5b6aa821865838cc5aa9d8b0106134ce9a9ba0664abe6cd10" },
+        PinnedFile { relative: "fhv2_text_dyn_int8.onnx", bytes: 2_895_599, sha256: "3bb62a2a17044854820fdc06d5029f9d0037d409d466ceb2e105d00a8c5c9025" },
+        PinnedFile { relative: "config.json", bytes: 1_404, sha256: "4480e2063b6d6622e8efe0f02ed740188899bc5ecfea01ef7d4b7b697d9418c8" },
+        PinnedFile { relative: "inference_recipe.json", bytes: 2_647, sha256: "4fd70dba8ebfee4e0e8277aed698cc219cb1fa9e16e6da02cf7393de3c064b81" },
+        PinnedFile { relative: "LICENSE_NOTICE.txt", bytes: 779, sha256: "9adae0b0eed1c36bcf80de67fa25a3e9970da8de50411f71bea8f65e3e28bb91" },
+        PinnedFile { relative: "README.md", bytes: 1_720, sha256: "b5cd64ed40b03fcc1b0e0b9270f433b0a73d7d3b6365842722e0641de3925358" },
+    ],
+};
+
+/// SonoJot Micro EN v1 (superseded by v2; retained so existing installs keep working).
 const SONOJOT_MICRO: OptionalModel = OptionalModel {
     id: crate::sonojot_models::MICRO_EN_V1,
-    name: "SonoJot Micro",
+    name: "SonoJot Micro (v1)",
     description: "English · SonoJot Micro EN v1",
     repo: "SonoJot/sonojot-micro-en-v1",
     revision: "a6390268096b89aede11c204a1ebdfe95b49f0b7",
@@ -497,7 +519,7 @@ const SONOJOT_MICRO: OptionalModel = OptionalModel {
 };
 
 /// SonoJot's own models first; the library keeps this order.
-pub const MODELS: &[OptionalModel] = &[SONOJOT_DESKTOP, SONOJOT_MOBILE, SONOJOT_MICRO, PARAKEET, PARAKEET_FT2, QWEN];
+pub const MODELS: &[OptionalModel] = &[SONOJOT_DESKTOP, SONOJOT_MOBILE, SONOJOT_MICRO_V2, SONOJOT_MICRO, PARAKEET, PARAKEET_FT2, QWEN];
 
 /// sherpa-onnx `nemo_transducer` models and the encoder file each one uses.
 pub fn transducer_encoder(id: &str) -> Option<&'static str> {
@@ -2028,18 +2050,20 @@ mod tests {
 
     #[test]
     fn catalog_covers_requested_models_without_loading_them() {
-        assert_eq!(MODELS.len(), 6);
+        assert_eq!(MODELS.len(), 7);
         assert_eq!(MODELS.iter().take(3).map(|model| model.id).collect::<Vec<_>>(),
-            [crate::sonojot_models::DESKTOP_EN_V1, crate::sonojot_models::MOBILE_EN_V1, crate::sonojot_models::MICRO_EN_V1],
+            [crate::sonojot_models::DESKTOP_EN_V1, crate::sonojot_models::MOBILE_EN_V1, crate::sonojot_models::MICRO_EN_V2],
             "SonoJot's own models lead the catalog");
-        // The bundled format head adds about 6.4 MB to each edge pack.
+        // Micro v2 uses the 2.9 MB FHv2-T Byte-CNN formatter; Desktop/Mobile keep Phase 10 (~6.4 MB).
+        assert_eq!(package_bytes(&SONOJOT_MICRO_V2), 71_378_346);
         assert_eq!(package_bytes(&SONOJOT_MICRO), 74_785_328);
         assert_eq!(package_bytes(&SONOJOT_DESKTOP), 270_350_134);
         assert_eq!(package_bytes(&SONOJOT_MOBILE), 143_167_452);
+        assert_eq!(transducer_encoder(crate::sonojot_models::MICRO_EN_V2), Some("encoder.b128_pe1250.int8.onnx"));
         assert_eq!(transducer_encoder(crate::sonojot_models::MICRO_EN_V1), Some("encoder.b128_pe1250.int8.onnx"));
         assert_eq!(transducer_encoder(PARAKEET.id), Some("encoder.int8.onnx"));
         assert_eq!(transducer_encoder(crate::sonojot_models::DESKTOP_EN_V1), None);
-        for model in [SONOJOT_DESKTOP, SONOJOT_MOBILE, SONOJOT_MICRO] {
+        for model in [SONOJOT_DESKTOP, SONOJOT_MOBILE, SONOJOT_MICRO_V2, SONOJOT_MICRO] {
             assert!(published(&model) && model.revision.len() == 40, "{}", model.id);
             assert!(model.repo.starts_with("SonoJot/"));
         }

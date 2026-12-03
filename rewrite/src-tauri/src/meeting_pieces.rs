@@ -417,6 +417,7 @@ mod tests {
         assert_eq!(default_cut("parakeet-tdt-0.6b-v2-sonojot-ft2"), Some(CUT));
         assert_eq!(default_cut("parakeet-tdt-0.6b-v2"), Some(CUT));
         assert_eq!(default_cut("parakeet-tdt-0.6b-v2-fp16-cuda"), None, "GPU Parakeet keeps 20 s sections");
+        assert_eq!(default_cut(crate::sonojot_models::MICRO_EN_V2), Some(CUT));
         assert_eq!(default_cut(crate::sonojot_models::MICRO_EN_V1), Some(CUT));
         if crate::sonojot_models::Runtime::GraniteCtc.in_this_build() {
             assert_eq!(default_cut(crate::sonojot_models::DESKTOP_EN_V1), Some(CUT));

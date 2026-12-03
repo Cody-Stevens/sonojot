@@ -52,7 +52,7 @@ const FT2_REASON: &str = "SonoJot Parakeet is tuned by SonoJot for English dicta
 /// tap away under More models; Accurate keeps Qwen until SonoJot Ultra's CUDA
 /// runtime lands. Desktop Live runs on the Granite CTC runtime (`granite_ctc`).
 const SONOJOT_DESKTOP: &str = crate::sonojot_models::DESKTOP_EN_V1;
-const SONOJOT_MICRO: &str = crate::sonojot_models::MICRO_EN_V1;
+const SONOJOT_MICRO: &str = crate::sonojot_models::MICRO_EN_V2;
 const SONOJOT_REASON: &str = "SonoJot Desktop Live is SonoJot's own English model. Punctuation, capitals and written numbers come with it, so there is no separate punctuation download.";
 const SONOJOT_MICRO_REASON: &str = "SonoJot Micro is SonoJot's smallest English model and brings its own punctuation.";
 const MOONSHINE_SMALL: &str = "moonshine-small";

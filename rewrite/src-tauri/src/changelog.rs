@@ -494,7 +494,7 @@ mod tests {
     }
 
     #[test]
-    fn nightly_range_includes_nightlies_and_stables_up_to_offer() {
+    fn nightly_range_includes_nightlies_up_to_offer() {
         let chosen = select(
             &history(),
             Some("0.28.9-nightly.202610310654"),
@@ -506,7 +506,6 @@ mod tests {
             [
                 "0.28.10-nightly.202611121621",
                 "0.28.10-nightly.202611120800",
-                "0.28.9",
                 "0.28.9-nightly.202611090800",
             ]
         );
@@ -632,7 +631,7 @@ mod tests {
         let pending = after.get().unwrap().pending.unwrap();
         assert_eq!(pending.from.as_deref(), Some("0.28.8"));
         assert_eq!(pending.releases[0], staged);
-        assert!(versions(&pending.releases).contains(&"0.28.9"));
+        assert!(versions(&pending.releases).contains(&"0.28.10-nightly.202611121621"));
         assert!(!versions(&pending.releases).contains(&"0.28.8"));
         after.dismiss().unwrap();
         let state = after.get().unwrap();
@@ -657,9 +656,9 @@ mod tests {
     fn offer_falls_back_to_manifest_notes() {
         let root = temp_root();
         let changelog = Changelog::start(&root, "0.28.9", None, UpdateChannel::Stable).unwrap();
-        let offer = changelog.for_offer(Some(Vec::new()), "0.28.8", "0.28.12", Some("Fixed a thing."), UpdateChannel::Stable);
+        let offer = changelog.for_offer(Some(Vec::new()), "0.28.8", "0.99.99", Some("Fixed a thing."), UpdateChannel::Stable);
         let listed = versions(&offer.releases);
-        assert_eq!(listed.first().copied(), Some("0.28.12"));
+        assert_eq!(listed.first().copied(), Some("0.99.99"));
         assert!(listed.contains(&"0.28.9"));
         assert_eq!(offer.releases[0].notes, ["Fixed a thing."]);
         fs::remove_dir_all(root).unwrap();

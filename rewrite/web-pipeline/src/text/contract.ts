@@ -3,7 +3,7 @@
 // worker passes an onnxruntime-web session and the Node parity tests pass an
 // onnxruntime-node session, both wrapped in `PunctuationRunner` (or
 // `FormatHeadRunner` for SonoJot Formatting, the format head).
-import type { FormatHeadPackage } from "./format-head.ts";
+import type { Fhv2Package, FormatHeadPackage } from "./format-head.ts";
 
 /** Mirrors the desktop's cleanup modes (`cleanup::Mode`). */
 export type CleanupMode = "clean" | "format" | "original";
@@ -61,7 +61,7 @@ export interface PostprocessOptions {
    * The formatting model: SonoJot Formatting (the format head) or an older
    * punctuation package. Absent: rules only, as the desktop does when none is installed.
    */
-  punctuation?: PunctuationPackage | FormatHeadPackage;
+  punctuation?: PunctuationPackage | FormatHeadPackage | Fhv2Package;
   /** Written numbers, money and dates in Clean mode. Default true, like the desktop. */
   writtenForm?: boolean;
   /** Separately decoded recognizer pieces of `raw`, in order; a casing package reads their starts. */

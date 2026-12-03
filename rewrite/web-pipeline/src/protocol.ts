@@ -12,7 +12,7 @@ export interface WorkerConfig {
    */
   modelUrl: string | Record<string, string>;
   device: "auto" | Device;
-  /** The speech model: "parakeet" (SonoJot Parakeet, default) or "micro" (SonoJot Micro). */
+  /** The speech model: "desktop" (default), "mobile", "micro", or "parakeet". */
   speechModel?: import("./models.ts").SpeechModel;
   /** Download and run the formatting model. Off: rules only, on the speech model's own punctuation. */
   punctuation: boolean;

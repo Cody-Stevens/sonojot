@@ -18,6 +18,14 @@
     },
     {
       "catalogIds": [
+        "sonojot-micro-en-v2"
+      ],
+      "kind": "model",
+      "license": "CC-BY-4.0",
+      "licenseUrl": "https://huggingface.co/SonoJot/sonojot-micro-en-v2/blob/e24fca83b258b4f40453a97146786c7e1ce5113a/LICENSE_NOTICE.txt"
+    },
+    {
+      "catalogIds": [
         "sonojot-micro-en-v1"
       ],
       "kind": "model",

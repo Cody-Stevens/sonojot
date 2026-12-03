@@ -427,6 +427,7 @@ mod tests {
         for model in [
             "sonojot-desktop-live-en-v1",
             "sonojot-mobile-en-v1",
+            "sonojot-micro-en-v2",
             "sonojot-micro-en-v1",
             "parakeet-tdt-0.6b-v2-sonojot-ft2",
             "parakeet-tdt-0.6b-v2",

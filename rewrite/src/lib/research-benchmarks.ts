@@ -127,7 +127,7 @@ export const BUNDLED_RESEARCH: ResearchDataset = bundledRaw as ResearchDataset;
  * that predate schema v2's explicit `appIds` field.
  */
 const FALLBACK_APP_IDS: Record<string, string[]> = {
-  "sonojot micro (68.5 mb)": ["sonojot-micro-en-v1"],
+  "sonojot micro (68.5 mb)": ["sonojot-micro-en-v2", "sonojot-micro-en-v1"],
   "sonojot mobile en v1": ["sonojot-mobile-en-v1"],
   "sonojot desktop live en v1": ["sonojot-desktop-en-v1"],
   "sonojot ultra g2 (standalone)": ["sonojot-ultra-en-v1"],

@@ -95,7 +95,7 @@
         "speed": "79× 4T CPU",
         "src": "Same-Harness",
         "id": "sonojot-micro-en-v1",
-        "appIds": ["sonojot-micro-en-v1"],
+        "appIds": ["sonojot-micro-en-v2", "sonojot-micro-en-v1"],
         "shortName": "SonoJot Micro",
         "version": "v1",
         "device": "cpu"

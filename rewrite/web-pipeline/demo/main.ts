@@ -3,7 +3,8 @@ import {
   createTranscriber,
   type WasmPaths,
   clearModelCache,
-  ALL_FILES,
+  speechPlan,
+  type SpeechModel,
   type Transcriber,
   type CleanupMode,
   type LoadReport,
@@ -17,15 +18,20 @@ const MODEL_URL =
   new URLSearchParams(location.search).get("models") === "hf"
     ? undefined
     : ((import.meta.env.VITE_MODEL_URL as string | undefined) ?? "/model-files/{model}/{name}");
-const TOTAL = ALL_FILES.reduce((sum, file) => sum + file.bytes, 0);
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const status = $("status");
 const bar = document.querySelector<HTMLElement>(".bar")!;
 const progress = document.querySelector<HTMLElement>(".progress")!;
+const model = $<HTMLSelectElement>("model");
 const device = $<HTMLSelectElement>("device");
 const cleanup = $<HTMLSelectElement>("cleanup");
 const record = $<HTMLButtonElement>("record");
+
+const requestedModel = new URLSearchParams(location.search).get("speech");
+if (requestedModel === "desktop" || requestedModel === "mobile" || requestedModel === "micro" || requestedModel === "parakeet") {
+  model.value = requestedModel;
+}
 
 let transcriber: Transcriber | undefined;
 /** Set once the current transcriber's load report is on the page; a new transcriber clears it. */
@@ -33,12 +39,19 @@ let reported = false;
 /** Set when any file in this load continues an interrupted download. */
 let resuming = false;
 
+function selectedSpeechModel(): SpeechModel {
+  return model.value as SpeechModel;
+}
+
 function current(): Transcriber {
   if (!transcriber) {
     const wasmPaths = import.meta.env.VITE_WASM_PATHS as WasmPaths | undefined; // see vite.config.ts
-    // ?speech=micro runs SonoJot Micro (75 MB) instead of SonoJot Parakeet (381 MB).
-    const speechModel = new URLSearchParams(location.search).get("speech") === "micro" ? "micro" : "parakeet";
-    transcriber = createTranscriber({ modelUrl: MODEL_URL, device: device.value as "auto" | "webgpu" | "wasm", wasmPaths, speechModel });
+    transcriber = createTranscriber({
+      modelUrl: MODEL_URL,
+      device: device.value as "auto" | "webgpu" | "wasm",
+      wasmPaths,
+      speechModel: selectedSpeechModel(),
+    });
     transcriber.onProgress(show);
     reported = false;
     resuming = false;
@@ -80,7 +93,8 @@ function describe(report: LoadReport): string {
 
 async function preload(): Promise<void> {
   const started = performance.now();
-  status.textContent = `Preparing ${megabytes(TOTAL)} of models…`;
+  const total = speechPlan(selectedSpeechModel()).files.reduce((sum, file) => sum + file.bytes, 0);
+  status.textContent = `Preparing ${megabytes(total)} of models…`;
   const report = await current().preload();
   status.textContent = `Models are ready (${((performance.now() - started) / 1000).toFixed(1)} s).`;
   if (!reported) {
@@ -125,11 +139,13 @@ async function run(audio: Blob): Promise<void> {
 }
 
 $("preload").addEventListener("click", () => preload().catch((e: Error) => (status.textContent = e.message)));
-device.addEventListener("change", () => {
+const resetTranscriber = () => {
   transcriber?.dispose();
   transcriber = undefined;
   $("load").textContent = "";
-});
+};
+model.addEventListener("change", resetTranscriber);
+device.addEventListener("change", resetTranscriber);
 $<HTMLInputElement>("file").addEventListener("change", (event) => {
   const file = (event.target as HTMLInputElement).files?.[0];
   if (file) void run(file);

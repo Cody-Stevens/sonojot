@@ -36,10 +36,11 @@ export type SpeechMeasurement = {
 const observations: Record<string, SpeechMeasurement> = measurements;
 /** SonoJot's fine-tune of Parakeet TDT 0.6B v2 (`ft2`). */
 export const SONOJOT_PARAKEET = "parakeet-tdt-0.6b-v2-sonojot-ft2";
-/** SonoJot's own v1 speech models (sonojot_models.rs). */
+/** SonoJot's own speech models (sonojot_models.rs). */
 export const SONOJOT_DESKTOP = "sonojot-desktop-en-v1";
 export const SONOJOT_MOBILE = "sonojot-mobile-en-v1";
-export const SONOJOT_MICRO = "sonojot-micro-en-v1";
+export const SONOJOT_MICRO = "sonojot-micro-en-v2";
+export const SONOJOT_MICRO_V1 = "sonojot-micro-en-v1";
 /** The catalog family of SonoJot's own speech models. */
 export function sonojotModel(model: Pick<ModelEntry, "family">): boolean {
   return model.family === "SonoJot";
@@ -93,7 +94,7 @@ export function shortSpeechName(id: string, fallback: string): string {
   if (id === SONOJOT_PARAKEET) return "SonoJot Parakeet";
   if (id === SONOJOT_DESKTOP) return "SonoJot Desktop";
   if (id === SONOJOT_MOBILE) return "SonoJot Mobile";
-  if (id === SONOJOT_MICRO) return "SonoJot Micro";
+  if (id === SONOJOT_MICRO || id === SONOJOT_MICRO_V1) return "SonoJot Micro";
   if (id.startsWith("parakeet")) return "Parakeet";
   if (id.startsWith("granite")) return "Granite";
   if (id === "moonshine-medium") return "Moonshine";
@@ -374,7 +375,7 @@ export function speechLine(
   if (model.id === SONOJOT_DESKTOP)
     return "English. Tuned by SonoJot for live dictation.";
   if (model.id === SONOJOT_MOBILE) return "English. Lighter on the processor.";
-  if (model.id === SONOJOT_MICRO)
+  if (model.id === SONOJOT_MICRO || model.id === SONOJOT_MICRO_V1)
     return "English. Smallest download, punctuation built in.";
   if (model.id.startsWith("qwen3-asr")) {
     if (context.mac)

@@ -8,13 +8,18 @@ import { HUGGING_FACE_MODEL_URLS, type SpeechModel } from "./models.ts";
 
 export type { CacheInfo, CleanupMode, LoadReport, ProgressEvent, TranscribeResult, WasmPaths };
 export {
-  PARAKEET,
-  PUNCTUATION,
+  DESKTOP,
+  MOBILE,
   MICRO,
   MICRO_PREPROCESSOR,
+  PARAKEET,
+  PUNCTUATION,
   ALL_FILES,
+  KNOWN_FILES,
   HUGGING_FACE_MODEL_URLS,
   speechPlan,
+  type AsrPlan,
+  type FormattingPlan,
   type ModelFile,
   type SpeechModel,
   type SpeechPlan,
@@ -34,10 +39,11 @@ export interface TranscriberOptions {
   /** "auto" (default) uses WebGPU for recognition when the browser has it. */
   device?: WorkerConfig["device"];
   /**
-   * Which size of SonoJot speech model to run (English):
-   * - "parakeet" (default): SonoJot Parakeet, 375 MB, plus SonoJot Formatting (6.4 MB). Fewest word errors.
-   * - "micro": SonoJot Micro, 75 MB including its own formatting head. Smallest and fastest to load.
-   * "mobile" and "desktop" (SonoJot Mobile and Desktop Live) follow once their runtime is in the package.
+   * Which SonoJot English speech model to run:
+   * - "desktop" (default): SonoJot Desktop Live EN v1, 270 MB including its bundled format head.
+   * - "mobile": SonoJot Mobile EN v1, 143 MB including its bundled format head.
+   * - "micro": SonoJot Micro EN v2, 71.5 MB including its bundled `FHv2-T` formatter.
+   * - "parakeet": SonoJot Parakeet v1, 375 MB plus SonoJot Formatting (6.4 MB).
    * `speechPlan(model)` lists the exact files and sizes.
    */
   speechModel?: SpeechModel;
@@ -221,7 +227,7 @@ export function createTranscriber(options: TranscriberOptions = {}): Transcriber
     config: {
       modelUrl: options.modelUrl ?? HUGGING_FACE_MODEL_URLS,
       device: options.device ?? "auto",
-      speechModel: options.speechModel ?? "parakeet",
+      speechModel: options.speechModel ?? "desktop",
       punctuation: options.punctuation ?? true,
       maxAgeDays: options.maxAgeDays ?? 30,
       wasmPaths: resolveWasmPaths(options.wasmPaths),

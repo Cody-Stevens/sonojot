@@ -34,12 +34,22 @@ use super::{Document, Failure, Prediction, Result};
 // ---------------------------------------------------------------------------
 
 #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))]
+enum HeadRuntime {
+    Phase10 {
+        vocab: Vocab,
+        profile: Profile,
+        mode: HeadMode,
+        audio_dim: usize,
+    },
+    Fhv2 {
+        thresholds: Fhv2Thresholds,
+    },
+}
+
+#[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))]
 pub(super) struct HeadEngine {
     session: ort::session::Session,
-    vocab: Vocab,
-    profile: Profile,
-    mode: HeadMode,
-    audio_dim: usize,
+    runtime: HeadRuntime,
 }
 
 #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))]
@@ -52,48 +62,104 @@ impl HeadEngine {
             }
             std::fs::read(path).map_err(|_| Failure::Config)
         };
-        let vocab = Vocab::parse(&read(VOCAB_FILE, MAX_VOCAB_BYTES)?)?;
-        let profile = parse_profiles(&read(PROFILES_FILE, MAX_PROFILES_BYTES)?, head.tier)?;
-        let session = ort::session::Session::builder()
-            .map_err(|_| Failure::Load)?
-            .with_logger(std::sync::Arc::new(|_, _, _, _, _| {}))
-            .map_err(|_| Failure::Load)?
-            .with_execution_providers([ort::ep::CPU::default().build().error_on_failure()])
-            .map_err(|_| Failure::Load)?
-            .with_intra_threads(threads)
-            .map_err(|_| Failure::Load)?
-            .with_inter_threads(1)
-            .map_err(|_| Failure::Load)?
-            .commit_from_file(directory.join(graph_file(head.tier)))
-            .map_err(|_| Failure::Load)?;
-        if session.inputs().len() != INPUT_NAMES.len()
-            || session.outputs().len() != OUTPUT_NAMES.len()
-            || !INPUT_NAMES.iter().all(|name| session.inputs().iter().any(|input| input.name() == *name))
-            || !OUTPUT_NAMES.iter().all(|name| session.outputs().iter().any(|output| output.name() == *name))
-        {
-            return Err(Failure::Load);
+        match head.variant {
+            HeadVariant::Phase10 => {
+                let vocab = Vocab::parse(&read(VOCAB_FILE, MAX_VOCAB_BYTES)?)?;
+                let profile = parse_profiles(&read(PROFILES_FILE, MAX_PROFILES_BYTES)?, head.tier)?;
+                let session = ort::session::Session::builder()
+                    .map_err(|_| Failure::Load)?
+                    .with_logger(std::sync::Arc::new(|_, _, _, _, _| {}))
+                    .map_err(|_| Failure::Load)?
+                    .with_execution_providers([ort::ep::CPU::default().build().error_on_failure()])
+                    .map_err(|_| Failure::Load)?
+                    .with_intra_threads(threads)
+                    .map_err(|_| Failure::Load)?
+                    .with_inter_threads(1)
+                    .map_err(|_| Failure::Load)?
+                    .commit_from_file(directory.join(graph_file(head.tier)))
+                    .map_err(|_| Failure::Load)?;
+                if session.inputs().len() != INPUT_NAMES.len()
+                    || session.outputs().len() != OUTPUT_NAMES.len()
+                    || !INPUT_NAMES.iter().all(|name| session.inputs().iter().any(|input| input.name() == *name))
+                    || !OUTPUT_NAMES.iter().all(|name| session.outputs().iter().any(|output| output.name() == *name))
+                {
+                    return Err(Failure::Load);
+                }
+                Ok(Self {
+                    session,
+                    runtime: HeadRuntime::Phase10 { vocab, profile, mode: head.mode, audio_dim: head.tier.audio_dim() },
+                })
+            }
+            HeadVariant::Fhv2 => {
+                let thresholds = parse_fhv2_recipe(&read(FHV2_RECIPE_FILE, MAX_PROFILES_BYTES)?)?;
+                let session = ort::session::Session::builder()
+                    .map_err(|_| Failure::Load)?
+                    .with_logger(std::sync::Arc::new(|_, _, _, _, _| {}))
+                    .map_err(|_| Failure::Load)?
+                    .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build().error_on_failure()])
+                    .map_err(|_| Failure::Load)?
+                    .with_memory_pattern(false)
+                    .map_err(|_| Failure::Load)?
+                    .with_config_entry("session.set_denormal_as_zero", "1")
+                    .map_err(|_| Failure::Load)?
+                    .with_intra_threads(threads)
+                    .map_err(|_| Failure::Load)?
+                    .with_inter_threads(1)
+                    .map_err(|_| Failure::Load)?
+                    .commit_from_file(directory.join(FHV2_GRAPH_FILE))
+                    .map_err(|_| Failure::Load)?;
+                if session.inputs().len() != FHV2_INPUT_NAMES.len()
+                    || session.outputs().len() != OUTPUT_NAMES.len()
+                    || !FHV2_INPUT_NAMES.iter().all(|name| session.inputs().iter().any(|input| input.name() == *name))
+                    || !OUTPUT_NAMES.iter().all(|name| session.outputs().iter().any(|output| output.name() == *name))
+                {
+                    return Err(Failure::Load);
+                }
+                Ok(Self { session, runtime: HeadRuntime::Fhv2 { thresholds } })
+            }
         }
-        Ok(Self { session, vocab, profile, mode: head.mode, audio_dim: head.tier.audio_dim() })
+    }
+
+    #[cfg(test)]
+    fn vocab(&self) -> Option<&Vocab> {
+        match &self.runtime {
+            HeadRuntime::Phase10 { vocab, .. } => Some(vocab),
+            HeadRuntime::Fhv2 { .. } => None,
+        }
     }
 
     fn run(&mut self, tokens: &[HeadToken<'_>]) -> Result<Logits> {
         use ort::value::Tensor;
         let length = tokens.len();
         let failed = |_| Failure::Inference;
-        let ids: Vec<i64> = tokens.iter().map(|token| self.vocab.encode(&token.word)).collect();
         let hints: Vec<f32> = tokens.iter().flat_map(|token| token.hint).collect();
-        let word_ids = Tensor::from_array(([1, length], ids)).map_err(failed)?;
-        let surface_hints = Tensor::from_array(([1, length, HINT_DIM], hints)).map_err(failed)?;
-        let h_audio = Tensor::from_array(([1, length, self.audio_dim], vec![0.0f32; length * self.audio_dim])).map_err(failed)?;
-        let prosody = Tensor::from_array(([1, length, PROSODY_DIM], vec![0.0f32; length * PROSODY_DIM])).map_err(failed)?;
-        let audio_on = Tensor::from_array(([1, 1], vec![0.0f32])).map_err(failed)?;
-        let pad_mask = Tensor::from_array(([1, length], vec![false; length])).map_err(failed)?;
-        let values = self.session
-            .run(ort::inputs![
-                "word_ids" => word_ids, "surface_hints" => surface_hints, "h_audio" => h_audio,
-                "prosody" => prosody, "audio_on" => audio_on, "pad_mask" => pad_mask,
-            ])
-            .map_err(|_| Failure::Inference)?;
+        let values = match &self.runtime {
+            HeadRuntime::Phase10 { vocab, audio_dim, .. } => {
+                let ids: Vec<i64> = tokens.iter().map(|token| vocab.encode(&token.word)).collect();
+                let word_ids = Tensor::from_array(([1, length], ids)).map_err(failed)?;
+                let surface_hints = Tensor::from_array(([1, length, HINT_DIM], hints)).map_err(failed)?;
+                let h_audio = Tensor::from_array(([1, length, *audio_dim], vec![0.0f32; length * *audio_dim])).map_err(failed)?;
+                let prosody = Tensor::from_array(([1, length, PROSODY_DIM], vec![0.0f32; length * PROSODY_DIM])).map_err(failed)?;
+                let audio_on = Tensor::from_array(([1, 1], vec![0.0f32])).map_err(failed)?;
+                let pad_mask = Tensor::from_array(([1, length], vec![false; length])).map_err(failed)?;
+                self.session
+                    .run(ort::inputs![
+                        "word_ids" => word_ids, "surface_hints" => surface_hints, "h_audio" => h_audio,
+                        "prosody" => prosody, "audio_on" => audio_on, "pad_mask" => pad_mask,
+                    ])
+                    .map_err(|_| Failure::Inference)?
+            }
+            HeadRuntime::Fhv2 { thresholds } => {
+                let byte_ids = Tensor::from_array(([1, length, FHV2_BYTE_WIDTH], encode_fhv2_bytes(tokens))).map_err(failed)?;
+                let hints = Tensor::from_array(([1, length, HINT_DIM], hints)).map_err(failed)?;
+                let style_id = Tensor::from_array(([1], vec![thresholds.style_id])).map_err(failed)?;
+                self.session
+                    .run(ort::inputs![
+                        "byte_ids" => byte_ids, "hints" => hints, "style_id" => style_id,
+                    ])
+                    .map_err(|_| Failure::Inference)?
+            }
+        };
         let read = |name: &str, classes: usize| -> Result<Vec<f32>> {
             let (shape, data) = values.get(name).ok_or(Failure::Output)?
                 .try_extract_tensor::<f32>().map_err(|_| Failure::Output)?;
@@ -131,17 +197,30 @@ impl HeadEngine {
         if tokens.is_empty() {
             return Err(Failure::Missing);
         }
-        if !english_enough(&tokens, &self.vocab) {
-            return Err(Failure::Unsupported);
+        if let HeadRuntime::Phase10 { vocab, .. } = &self.runtime {
+            if !english_enough(&tokens, vocab) {
+                return Err(Failure::Unsupported);
+            }
         }
         let piece_starts = token_piece_starts(document, &tokens, bounds);
         let mut logits = self.run_all(&tokens, cancel)?;
-        let surface = self.mode == HeadMode::SurfacePreserving || has_surface(document.text);
-        if surface && piece_starts.iter().any(|&start| start) {
-            let neutral = self.run_all(&neutral_tokens(&tokens), cancel)?;
-            merge_piece_boundary_logits(&tokens, &piece_starts, &mut logits, &neutral);
+        match self.runtime {
+            HeadRuntime::Phase10 { profile, mode, .. } => {
+                let surface = mode == HeadMode::SurfacePreserving || has_surface(document.text);
+                if surface && piece_starts.iter().any(|&start| start) {
+                    let neutral = self.run_all(&neutral_tokens(&tokens), cancel)?;
+                    merge_piece_boundary_logits(&tokens, &piece_starts, &mut logits, &neutral);
+                }
+                finish_with_boundaries(document, &tokens, &logits, &profile, surface, &piece_starts)
+            }
+            HeadRuntime::Fhv2 { thresholds } => {
+                if piece_starts.iter().any(|&start| start) {
+                    let neutral = self.run_all(&neutral_tokens(&tokens), cancel)?;
+                    merge_piece_boundary_logits(&tokens, &piece_starts, &mut logits, &neutral);
+                }
+                finish_fhv2_with_boundaries(document, &tokens, &logits, &thresholds, &piece_starts)
+            }
         }
-        finish_with_boundaries(document, &tokens, &logits, &self.profile, surface, &piece_starts)
     }
 }
 

@@ -181,6 +181,125 @@ impl FormatHead {
     }
 }
 
+/// One window of inputs for the Rev 2 `FHv2-T` Byte-CNN formatter (`fhv2_text_dyn_int8.onnx`).
+///
+/// The graph takes three tensors:
+/// - `byte_ids`: int64 `[1, L, 20]` (UTF-8 bytes of lowercased word core + 1, 0-padded)
+/// - `hints`: float32 `[1, L, 8]` (row-major surface hints)
+/// - `style_id`: int64 `[1]` (`0` = READ, `1` = PARL; `2` is forbidden)
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fhv2Inputs {
+    pub byte_ids: Vec<i64>,
+    pub hints: Vec<f32>,
+    pub style_id: i64,
+}
+
+pub trait Fhv2Backend {
+    fn run(&mut self, inputs: &Fhv2Inputs) -> Result<Logits>;
+}
+
+/// Validated `FHv2-T` Mode C metadata (`inference_recipe.json`); contains no inference runtime.
+pub struct Fhv2Head {
+    thresholds: Fhv2Thresholds,
+}
+
+impl Fhv2Head {
+    /// True when `directory` directly holds `fhv2_text_dyn_int8.onnx` and `inference_recipe.json`.
+    pub fn is_fhv2_dir(directory: &Path) -> bool {
+        directory.join(FHV2_GRAPH_FILE).is_file() && directory.join(FHV2_RECIPE_FILE).is_file()
+    }
+
+    pub fn load(directory: &Path) -> Result<Self> {
+        let path = directory.join(FHV2_RECIPE_FILE);
+        let meta = std::fs::metadata(&path).map_err(|_| Failure::Config)?;
+        if !meta.is_file() || meta.len() > MAX_PROFILES_BYTES {
+            return Err(Failure::Config);
+        }
+        let recipe_bytes = std::fs::read(path).map_err(|_| Failure::Config)?;
+        Self::load_from_bytes(&recipe_bytes)
+    }
+
+    pub fn load_from_bytes(recipe_bytes: &[u8]) -> Result<Self> {
+        let thresholds = parse_fhv2_recipe(recipe_bytes)?;
+        Ok(Self { thresholds })
+    }
+
+    pub fn thresholds(&self) -> Fhv2Thresholds {
+        self.thresholds
+    }
+
+    pub fn graph_file(&self) -> &'static str {
+        FHV2_GRAPH_FILE
+    }
+
+    pub fn expected_inputs(&self) -> &'static [&'static str] {
+        &FHV2_INPUT_NAMES
+    }
+
+    pub fn expected_outputs(&self) -> &'static [&'static str] {
+        &OUTPUT_NAMES
+    }
+
+    pub fn predict(
+        &self,
+        document: &Document<'_>,
+        cancel: &AtomicBool,
+        backend: &mut dyn Fhv2Backend,
+    ) -> Result<Prediction> {
+        self.predict_with_bounds(document, &[], cancel, backend)
+    }
+
+    fn run_all(
+        &self,
+        tokens: &[HeadToken<'_>],
+        cancel: &AtomicBool,
+        backend: &mut dyn Fhv2Backend,
+    ) -> Result<Logits> {
+        let mut logits = Logits::default();
+        let pieces: Vec<&[HeadToken<'_>]> = if tokens.len() > MAX_WINDOW {
+            tokens.chunks(WINDOW).collect()
+        } else {
+            vec![tokens]
+        };
+        for piece in pieces {
+            check(cancel)?;
+            let inputs = Fhv2Inputs {
+                byte_ids: encode_fhv2_bytes(piece),
+                hints: piece.iter().flat_map(|token| token.hint).collect(),
+                style_id: self.thresholds.style_id,
+            };
+            let part = backend.run(&inputs)?;
+            check(cancel)?;
+            if part.rows() != Some(piece.len()) {
+                return Err(Failure::Output);
+            }
+            logits.extend(part);
+        }
+        check(cancel)?;
+        Ok(logits)
+    }
+
+    pub fn predict_with_bounds(
+        &self,
+        document: &Document<'_>,
+        bounds: &[bool],
+        cancel: &AtomicBool,
+        backend: &mut dyn Fhv2Backend,
+    ) -> Result<Prediction> {
+        let tokens = head_tokens(document.text);
+        if tokens.is_empty() {
+            return Err(Failure::Missing);
+        }
+        let piece_starts = token_piece_starts(document, &tokens, bounds);
+        let mut logits = self.run_all(&tokens, cancel, backend)?;
+        if piece_starts.iter().any(|&start| start) {
+            let neutral = self.run_all(&neutral_tokens(&tokens), cancel, backend)?;
+            merge_piece_boundary_logits(&tokens, &piece_starts, &mut logits, &neutral);
+        }
+        finish_fhv2_with_boundaries(document, &tokens, &logits, &self.thresholds, &piece_starts)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

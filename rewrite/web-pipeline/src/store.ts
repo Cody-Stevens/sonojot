@@ -13,7 +13,7 @@
 // that finds the file in use downloads into memory instead. Where OPFS is
 // missing or fails (private windows, a full disk), downloads go to memory and an
 // interruption starts the file again, as before.
-import { ALL_FILES, type ModelFile, type ModelUrl } from "./models.ts";
+import { KNOWN_FILES, type ModelFile, type ModelUrl } from "./models.ts";
 import type { CacheInfo } from "./protocol.ts";
 
 const CACHE_NAME = "sonojot-transcribe-v1";
@@ -198,7 +198,7 @@ export class ModelStore {
     const ledger = cache ? await readLedger(cache) : {};
     const files = Object.values(ledger);
     const partialFiles = (await listPartials()).map(({ sha256, bytes, lastModified }) => {
-      const known = ALL_FILES.find((file) => file.sha256 === sha256);
+      const known = KNOWN_FILES.find((file) => file.sha256 === sha256);
       return { name: known ? `${known.model}/${known.name}` : "unknown", bytes, total: known?.bytes, lastUsed: lastModified };
     });
     return {

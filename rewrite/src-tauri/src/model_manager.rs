@@ -522,6 +522,14 @@ fn optional_asr_entries(models_root: &Path, settings: &Settings) -> Vec<ModelEnt
     for model in crate::optional_asr::catalog() {
         let status = crate::optional_asr::model_status(models_root, model.id, Check::Background);
         let ready = status.ready();
+        // Hide superseded Micro v1 unless already installed or selected so the
+        // library shows one SonoJot Micro (v2) while existing v1 installs keep working.
+        if model.id == crate::sonojot_models::MICRO_EN_V1
+            && !ready
+            && used_by(settings, model.id).is_empty()
+        {
+            continue;
+        }
         let package = crate::optional_asr::package_bytes(model);
         let disk = if ready {
             folder_size(&crate::optional_asr::model_dir(models_root, model.id))
@@ -562,7 +570,7 @@ fn optional_asr_entries(models_root: &Path, settings: &Settings) -> Vec<ModelEnt
             roles: vec!["asr".into()],
             family: family.into(),
             languages,
-            older: false,
+            older: model.id == crate::sonojot_models::MICRO_EN_V1,
             deprecated: false,
             disk_bytes: disk,
             ram_min_bytes: ram_min,
@@ -3706,10 +3714,11 @@ mod tests {
         let settings = Settings::default();
         let library = build_library(&root, &settings);
         let mac = cfg!(all(target_os = "macos", target_arch = "aarch64"));
-        // Existing CPU/text packages plus the sherpa and llama GPU catalogs.
+        // Existing CPU/text packages plus the sherpa and llama GPU catalogs
+        // (minus superseded Micro v1, which stays hidden unless installed or selected).
         assert_eq!(
             library.models.len(),
-            2 + 1 + crate::optional_asr::catalog().len() + 1 + crate::punctuation_model::Package::ALL.len() // punctuation packages
+            2 + 1 + (crate::optional_asr::catalog().len() - 1) + 1 + crate::punctuation_model::Package::ALL.len() // punctuation packages
                 + crate::optional_llm::catalog().len() + 2 + 12 + crate::gpu_asr::GPU_MODELS.len()
                 + crate::llama_asr::catalog().len()
                 + if mac { crate::mac_speech::catalog().len() } else { 0 }
