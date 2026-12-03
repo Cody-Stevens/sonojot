@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { call, native } from "./api";
 import { app } from "./app.svelte";
 import { ensureDownloadConsent } from "./download-consent.svelte";
@@ -9,9 +10,11 @@ const ACTIVE_POLL_MS = 2000;
 
 class ModelUpdatesState {
   list = $state<ModelUpdate[]>([]);
-  /** Later: hidden until SonoJot next starts, or a different update appears. */
+  /** Later: hidden until SonoJot next starts, reopened from the rail, or a different update appears. */
   dismissed = $state<string[]>([]);
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private unlisten: (() => void) | undefined;
+  private listenGeneration = 0;
   private users = 0;
   private running = new Map<string, string>();
 
@@ -27,6 +30,9 @@ class ModelUpdatesState {
     this.running = new Map(
       list.filter(updateRunning).map((update) => [update.id, update.name]),
     );
+    if (this.dismissed.some((id) => !remaining.has(id))) {
+      this.dismissed = this.dismissed.filter((id) => remaining.has(id));
+    }
     this.list = list;
     this.schedule();
   }
@@ -62,14 +68,41 @@ class ModelUpdatesState {
     this.dismissed = [...new Set([...this.dismissed, ...ids])];
   }
 
+  reopen(): void {
+    this.dismissed = [];
+  }
+
   acquire(): () => void {
     this.users++;
-    if (this.users === 1) void this.refresh();
+    if (this.users === 1) {
+      void this.refresh();
+      if (native) {
+        const generation = ++this.listenGeneration;
+        void listen("model-updates-changed", () => {
+          void this.refresh();
+        })
+          .then((unlisten) => {
+            if (this.users === 0 || this.listenGeneration !== generation) {
+              unlisten();
+            } else {
+              this.unlisten = unlisten;
+            }
+          })
+          .catch(() => {
+            // Polling stays active if event registration is unavailable.
+          });
+      }
+    }
     return () => {
       this.users = Math.max(0, this.users - 1);
-      if (this.users === 0 && this.timer !== undefined) {
-        clearTimeout(this.timer);
-        this.timer = undefined;
+      if (this.users === 0) {
+        this.listenGeneration++;
+        this.unlisten?.();
+        this.unlisten = undefined;
+        if (this.timer !== undefined) {
+          clearTimeout(this.timer);
+          this.timer = undefined;
+        }
       }
     };
   }

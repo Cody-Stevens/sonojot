@@ -18,8 +18,9 @@
 //! an earlier release are never touched.
 
 use crate::model_verification::Check;
-use crate::optional_asr::{self, InstalledRelease, OptionalModel, PinnedFile, Release};
+use crate::optional_asr::{self, InstalledRelease, OptionalModel, Release, SpeechRelease, SpeechTarget};
 use crate::punctuation_model::Package;
+use crate::remote_models::{FilePin, OwnedFile};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -61,14 +62,14 @@ pub struct ModelUpdate {
 
 #[derive(Clone)]
 pub(crate) enum Plan {
-    Speech { model: &'static OptionalModel, from: &'static Release },
+    Speech { target: SpeechTarget, from: SpeechRelease },
     Cleanup { to: Package, from: Vec<Package> },
 }
 
 impl Plan {
     pub(crate) fn id(&self) -> &'static str {
         match self {
-            Plan::Speech { model, .. } => model.id,
+            Plan::Speech { target, .. } => target.id,
             Plan::Cleanup { to, .. } => to.id(),
         }
     }
@@ -80,39 +81,42 @@ impl Plan {
     /// What a failure is remembered against: the target files.
     fn key(&self) -> String {
         match self {
-            Plan::Speech { model, .. } => format!(
-                "{}@{}",
-                model.id,
-                model.files.first().map_or("", |file| &file.sha256[..16])
-            ),
+            Plan::Speech { target, .. } => {
+                let tag = if !target.revision.is_empty() {
+                    &target.revision[..target.revision.len().min(16)]
+                } else {
+                    target.files.first().map_or("", |file| &file.sha256[..file.sha256.len().min(16)])
+                };
+                format!("{}@{tag}", target.id)
+            }
             Plan::Cleanup { to, .. } => to.id().into(),
         }
     }
 
     fn replaces(&self) -> Vec<String> {
         match self {
-            Plan::Speech { model, .. } => vec![model.id.into()],
+            Plan::Speech { target, .. } => vec![target.id.into()],
             Plan::Cleanup { from, .. } => from.iter().map(|package| package.id().into()).collect(),
         }
     }
 
     fn name(&self) -> &'static str {
         match self {
-            Plan::Speech { model, .. } => model.name,
+            Plan::Speech { target, .. } => target.name,
             Plan::Cleanup { to, .. } => to.name(),
         }
     }
 
-    fn note(&self) -> &'static str {
+    fn note(&self) -> &str {
         match self {
-            Plan::Speech { model, .. } => model.update_note,
+            Plan::Speech { target, .. } => &target.update_note,
             Plan::Cleanup { to, .. } => to.update_note(),
         }
     }
 
     fn download_bytes(&self, root: &Path, check: Check) -> u64 {
         match self {
-            Plan::Speech { model, from } => changed_files(model, from).map(|file| file.bytes).sum(),
+            Plan::Speech { target, from } => changed_target_files(target, from).map(|file| file.bytes).sum(),
             Plan::Cleanup { to, .. } => {
                 if to.model_status(root, check).ready() { 0 } else { to.download_bytes(root, check) }
             }
@@ -120,26 +124,43 @@ impl Plan {
     }
 }
 
-/// Files of the current release that the installed one does not already have.
-fn changed_files<'a>(model: &'a OptionalModel, from: &'a Release) -> impl Iterator<Item = &'a PinnedFile> + 'a {
-    model.files.iter().filter(move |file| reusable(from, file).is_none())
+/// Files of the target release that the installed one does not already have.
+fn changed_target_files<'a>(target: &'a SpeechTarget, from: &'a SpeechRelease) -> impl Iterator<Item = &'a OwnedFile> + 'a {
+    target.files.iter().filter(move |file| reusable_owned(from, file).is_none())
 }
 
-fn reusable<'a>(from: &'a Release, file: &PinnedFile) -> Option<&'a PinnedFile> {
-    from.files
-        .iter()
-        .find(|old| old.relative == file.relative && old.sha256.eq_ignore_ascii_case(file.sha256) && old.bytes == file.bytes)
+fn reusable_owned<'a>(from: &'a SpeechRelease, file: &OwnedFile) -> Option<&'a OwnedFile> {
+    from.files.iter().find(|old| {
+        old.relative == file.relative
+            && old.sha256.eq_ignore_ascii_case(&file.sha256)
+            && old.bytes == file.bytes
+    })
+}
+
+#[cfg(test)]
+fn changed_files<'a>(model: &'a OptionalModel, from: &'a Release) -> impl Iterator<Item = &'a crate::optional_asr::PinnedFile> + 'a {
+    model.files.iter().filter(move |file| {
+        !from.files.iter().any(|old| {
+            old.relative == file.relative
+                && old.sha256.eq_ignore_ascii_case(file.sha256)
+                && old.bytes == file.bytes
+        })
+    })
 }
 
 /// Every update that applies to what is installed under `root` right now.
 pub(crate) fn plans(root: &Path, check: Check) -> Vec<Plan> {
     let mut out = Vec::new();
     for model in optional_asr::catalog() {
-        if model.previous.is_empty() || !optional_asr::obtainable(model) {
+        let target = optional_asr::effective_target(root, model);
+        if model.previous.is_empty() && target.revision == model.revision {
+            continue;
+        }
+        if !optional_asr::target_obtainable(&target) {
             continue;
         }
         if let InstalledRelease::Previous(from) = optional_asr::installed_release(root, model, check) {
-            out.push(Plan::Speech { model, from });
+            out.push(Plan::Speech { target, from });
         }
     }
     if let Some(plan) = cleanup_plan(root, check) {
@@ -190,7 +211,7 @@ pub(crate) struct Hooks<'a> {
     /// worker can open it exactly as it opens an installed model.
     pub probe_speech: &'a dyn Fn(&str, &Path) -> Result<(), String>,
     pub probe_cleanup: &'a dyn Fn(Package) -> Result<(), String>,
-    pub fetch: &'a dyn Fn(&str, &Path, &PinnedFile, &AtomicBool, &dyn Fn(u64, u64)) -> Result<(), String>,
+    pub fetch: &'a dyn Fn(&str, &Path, FilePin<'_>, &AtomicBool, &dyn Fn(u64, u64)) -> Result<(), String>,
     pub install_cleanup: &'a dyn Fn(Package, &AtomicBool, &dyn Fn(u64, u64)) -> Result<(), String>,
     pub cleanup_ready: &'a dyn Fn(Package) -> bool,
     /// Pause between idle checks. False when cancelled.
@@ -200,13 +221,18 @@ pub(crate) struct Hooks<'a> {
 
 /// A throwaway models root for one update; the new files sit in
 /// `optional/<id>/` inside it.
-fn staging_dir(root: &Path, model: &OptionalModel) -> PathBuf {
-    let tag = if model.revision.is_empty() {
-        model.files.first().map_or("dev", |file| &file.sha256[..12])
+fn staging_dir_for(root: &Path, target: &SpeechTarget) -> PathBuf {
+    let tag = if target.revision.is_empty() {
+        target.files.first().map_or("dev", |file| &file.sha256[..file.sha256.len().min(12)])
     } else {
-        &model.revision[..model.revision.len().min(12)]
+        &target.revision[..target.revision.len().min(12)]
     };
-    optional_asr::optional_root(root).join(format!(".update-{}-{tag}", model.id))
+    optional_asr::optional_root(root).join(format!(".update-{}-{tag}", target.id))
+}
+
+#[cfg(test)]
+fn staging_dir(root: &Path, model: &'static OptionalModel) -> PathBuf {
+    staging_dir_for(root, &SpeechTarget::from_model(model))
 }
 
 fn remove_stale_staging(root: &Path, keep: &[PathBuf]) {
@@ -222,6 +248,7 @@ fn remove_stale_staging(root: &Path, keep: &[PathBuf]) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn update_speech(
     root: &Path,
     model: &'static OptionalModel,
@@ -230,41 +257,70 @@ pub(crate) fn update_speech(
     progress: &dyn Fn(u64, u64),
     hooks: &Hooks<'_>,
 ) -> Result<(), Failure> {
-    let dest = optional_asr::model_dir(root, model.id);
-    let probe_root = staging_dir(root, model);
-    let staging = optional_asr::model_dir(&probe_root, model.id);
+    update_speech_target(
+        root,
+        &SpeechTarget::from_model(model),
+        &SpeechRelease::from_release(from),
+        cancel,
+        progress,
+        hooks,
+    )
+}
+
+pub(crate) fn update_speech_target(
+    root: &Path,
+    target_model: &SpeechTarget,
+    from: &SpeechRelease,
+    cancel: &AtomicBool,
+    progress: &dyn Fn(u64, u64),
+    hooks: &Hooks<'_>,
+) -> Result<(), Failure> {
+    let dest = optional_asr::model_dir(root, target_model.id);
+    let probe_root = staging_dir_for(root, target_model);
+    let staging = optional_asr::model_dir(&probe_root, target_model.id);
     let retry = |e: String| Failure::Retry(e);
     fs::create_dir_all(&staging).map_err(|e| retry(format!("Cannot prepare the update folder: {e}")))?;
     optional_asr::ensure_within(root, &staging).map_err(retry)?;
-    let total: u64 = changed_files(model, from).map(|file| file.bytes).sum();
+    let total: u64 = changed_target_files(target_model, from).map(|file| file.bytes).sum();
     let mut done = 0u64;
     progress(0, total);
     (hooks.phase)("downloading");
-    for file in model.files {
+    for file in &target_model.files {
         if cancel.load(Ordering::Acquire) {
             return Err(Failure::Cancelled);
         }
-        let target = staging.join(file.relative);
-        if optional_asr::file_matches(&target, file).unwrap_or(false) {
-            if reusable(from, file).is_none() {
+        let target = staging.join(&file.relative);
+        let pin = file.as_pin();
+        if optional_asr::pin_matches(&target, pin).unwrap_or(false) {
+            if reusable_owned(from, file).is_none() {
                 done += file.bytes;
             }
             continue;
         }
-        if reusable(from, file).is_some() {
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| retry(format!("Cannot prepare {}: {e}", file.relative)))?;
+        }
+        if reusable_owned(from, file).is_some() {
             // Unchanged between releases: copy it from the installed folder.
-            fs::copy(dest.join(file.relative), &target)
+            fs::copy(dest.join(&file.relative), &target)
                 .map_err(|e| retry(format!("Cannot copy {}: {e}", file.relative)))?;
-            if !optional_asr::file_matches(&target, file).unwrap_or(false) {
+            if !optional_asr::pin_matches(&target, pin).unwrap_or(false) {
                 let _ = fs::remove_file(&target);
                 return Err(retry(format!("The installed {} changed. Try again later.", file.relative)));
             }
             continue;
         }
-        let url = optional_asr::download_url(model, file).ok_or_else(|| retry(optional_asr::UNPUBLISHED.into()))?;
+        let url = optional_asr::download_url_for(
+            target_model.repo,
+            &target_model.revision,
+            target_model.id,
+            &file.relative,
+        )
+        .ok_or_else(|| retry(optional_asr::UNPUBLISHED.into()))?;
         let part = staging.join(format!("{}.part", file.relative));
         let base = done;
-        (hooks.fetch)(&url, &part, file, cancel, &|got, _| progress(base + got.min(file.bytes), total)).map_err(
+        (hooks.fetch)(&url, &part, pin, cancel, &|got, _| progress(base + got.min(file.bytes), total)).map_err(
             |e| {
                 if cancel.load(Ordering::Acquire) {
                     Failure::Cancelled
@@ -280,8 +336,8 @@ pub(crate) fn update_speech(
         progress(done, total);
     }
     // Every staged file is checked against the new pins before anything else.
-    for file in model.files {
-        if !optional_asr::file_matches(&staging.join(file.relative), file).unwrap_or(false) {
+    for file in &target_model.files {
+        if !optional_asr::pin_matches(&staging.join(&file.relative), file.as_pin()).unwrap_or(false) {
             let _ = fs::remove_dir_all(&probe_root);
             return Err(Failure::Rejected(format!("The downloaded {} did not match its pinned checksum.", file.relative)));
         }
@@ -293,15 +349,15 @@ pub(crate) fn update_speech(
             let _ = fs::remove_dir_all(&probe_root);
             return Err(Failure::Cancelled);
         }
-        if (hooks.idle)(model.id) && (hooks.release_speech)(model.id) {
+        if (hooks.idle)(target_model.id) && (hooks.release_speech)(target_model.id) {
             (hooks.phase)("installing");
-            if let Err(error) = (hooks.probe_speech)(model.id, &probe_root) {
+            if let Err(error) = (hooks.probe_speech)(target_model.id, &probe_root) {
                 let _ = fs::remove_dir_all(&probe_root);
                 return Err(Failure::Rejected(format!("{NOT_LOADED} ({error})")));
             }
             // Same guard as installs and removals; busy means try again shortly.
             if let Ok(_gate) = optional_asr::try_install_gate() {
-                if (hooks.idle)(model.id) && (hooks.release_speech)(model.id) {
+                if (hooks.idle)(target_model.id) && (hooks.release_speech)(target_model.id) {
                     let _activity = crate::resource_manager::begin_update_activity(
                         crate::resource_manager::UpdateActivity::Models,
                     )
@@ -309,7 +365,7 @@ pub(crate) fn update_speech(
                     optional_asr::transactional_activate(root, &staging, &dest, "speech model").map_err(retry)?;
                     let _ = fs::remove_dir_all(&probe_root);
                     // Verify at the final path now, so the next dictation does not hash.
-                    Check::Blocking.files(root, &dest, model.files);
+                    Check::Blocking.owned_files(root, &dest, &target_model.files);
                     crate::model_manager::invalidate_sizes();
                     return Ok(());
                 }
@@ -394,6 +450,8 @@ fn remove_package(root: &Path, package: Package) {
 struct Remembered {
     #[serde(default)]
     rejected: Vec<String>,
+    #[serde(default)]
+    notified: Vec<String>,
 }
 
 fn remembered_key(plan: &Plan) -> String {
@@ -408,20 +466,104 @@ fn load_remembered(root: &Path) -> Remembered {
         .unwrap_or_default()
 }
 
+fn save_remembered(root: &Path, state: &Remembered) {
+    if let Ok(bytes) = serde_json::to_vec(state) {
+        let _ = crate::store::atomic_write(&root.join(STATE_FILE), &bytes);
+    }
+}
+
 fn remember_rejection(root: &Path, plan: &Plan) {
     let mut state = load_remembered(root);
     let key = remembered_key(plan);
     if !state.rejected.contains(&key) {
         state.rejected.push(key);
         state.rejected.retain(|item| item.ends_with(env!("CARGO_PKG_VERSION")));
-        if let Ok(bytes) = serde_json::to_vec(&state) {
-            let _ = fs::write(root.join(STATE_FILE), bytes);
-        }
+        save_remembered(root, &state);
     }
 }
 
 fn rejected(root: &Path, plan: &Plan) -> bool {
     load_remembered(root).rejected.contains(&remembered_key(plan))
+}
+
+/// Deliver one native OS notification per newly discovered non-automatic speech
+/// model update (keyed by target release hash so relaunches never repeat).
+fn notify_available_model_updates_with(
+    root: &Path,
+    available: &[(String, String, String)],
+    sync_test: bool,
+    send: impl FnOnce(&str, &str) -> Result<(), String>,
+) -> bool {
+    if sync_test || available.is_empty() {
+        return false;
+    }
+    let mut state = load_remembered(root);
+    let unseen: Vec<&(String, String, String)> = available
+        .iter()
+        .filter(|(key, _, _)| !state.notified.contains(key))
+        .collect();
+    if unseen.is_empty() {
+        return false;
+    }
+    let (title, body) = if unseen.len() == 1 {
+        let (_, name, note) = unseen[0];
+        let body = if note.trim().is_empty() {
+            format!("{name} has an update ready in SonoJot.")
+        } else {
+            format!("{name} has an update. {}", note.trim())
+        };
+        ("Model update available".to_string(), body)
+    } else {
+        let names: Vec<&str> = unseen.iter().map(|(_, name, _)| name.as_str()).collect();
+        (
+            "Model updates available".to_string(),
+            format!("Updates are ready for {}. Open SonoJot to update.", names.join(", ")),
+        )
+    };
+    if send(&title, &body).is_err() {
+        return false;
+    }
+    for (key, _, _) in unseen {
+        if !state.notified.contains(key) {
+            state.notified.push(key.clone());
+        }
+    }
+    if state.notified.len() > 64 {
+        let drain = state.notified.len() - 64;
+        state.notified.drain(..drain);
+    }
+    save_remembered(root, &state);
+    true
+}
+
+fn notify_available_model_updates(app: &tauri::AppHandle, root: &Path, all: &[Plan]) {
+    let available: Vec<(String, String, String)> = all
+        .iter()
+        .filter(|plan| !plan.automatic() && plan.download_bytes(root, Check::Background) > 0)
+        .map(|plan| (plan.key(), plan.name().to_string(), plan.note().to_string()))
+        .collect();
+    let _ = notify_available_model_updates_with(root, &available, crate::flavor::SYNC_TEST, |title, body| {
+        use tauri_plugin_notification::NotificationExt;
+        app.notification()
+            .builder()
+            .title(title)
+            .body(body)
+            .show()
+            .map_err(|_| "System notification is unavailable.".to_string())
+    });
+}
+
+fn emit_updates_changed(app: &tauri::AppHandle) {
+    use tauri::Emitter;
+    let _ = app.emit("model-updates-changed", ());
+}
+
+/// Count of user-visible model updates currently waiting or needing attention.
+pub(crate) fn pending_user_count(root: &Path) -> usize {
+    list(root)
+        .into_iter()
+        .filter(|update| !update.automatic || update.state == "failed")
+        .count()
 }
 
 // ---------------------------------------------------------------------------
@@ -457,6 +599,12 @@ fn signal() {
         *flag = true;
         condvar.notify_all();
     }
+}
+
+/// Wake the background model-update loop immediately (for example after an
+/// explicit Check now in Settings > Updates).
+pub(crate) fn trigger_check() {
+    signal();
 }
 
 /// Sleep up to `limit`, returning early when an update was requested.
@@ -558,15 +706,19 @@ pub(crate) fn start(runtime: &Arc<crate::app::Runtime>, app: &tauri::AppHandle) 
 
 fn tick(runtime: &Arc<crate::app::Runtime>, app: &tauri::AppHandle) {
     let root = runtime.models_root.clone();
+    let _ = crate::remote_models::refresh(&root);
     let all = plans(&root, Check::Blocking);
     let keep: Vec<PathBuf> = all
         .iter()
         .filter_map(|plan| match plan {
-            Plan::Speech { model, .. } => Some(staging_dir(&root, model)),
+            Plan::Speech { target, .. } => Some(staging_dir_for(&root, target)),
             Plan::Cleanup { .. } => None,
         })
         .collect();
     remove_stale_staging(&root, &keep);
+    notify_available_model_updates(app, &root, &all);
+    emit_updates_changed(app);
+    crate::refresh_tray_updates(app, runtime);
     for plan in all {
         let id = plan.id();
         let asked = approved().lock().is_ok_and(|set| set.contains(id));
@@ -589,7 +741,11 @@ fn tick(runtime: &Arc<crate::app::Runtime>, app: &tauri::AppHandle) {
             });
         };
         let phase_id = id.to_owned();
-        let phase = move |state: &'static str| set_job(&phase_id, |job| job.state = state);
+        let phase_app = app.clone();
+        let phase = move |state: &'static str| {
+            set_job(&phase_id, |job| job.state = state);
+            emit_updates_changed(&phase_app);
+        };
         let models_root = root.clone();
         let snapshot_runtime = runtime.clone();
         let idle = move |id: &str| {
@@ -611,7 +767,7 @@ fn tick(runtime: &Arc<crate::app::Runtime>, app: &tauri::AppHandle) {
         let probe_speech = move |id: &str, staged: &Path| probe_speech_in_worker(&runtime_root, id, staged);
         let cleanup_root = root.clone();
         let probe_cleanup = move |to: Package| probe_cleanup(&cleanup_root, to);
-        let fetch = |url: &str, dest: &Path, file: &PinnedFile, cancel: &AtomicBool, progress: &dyn Fn(u64, u64)| {
+        let fetch = |url: &str, dest: &Path, file: FilePin<'_>, cancel: &AtomicBool, progress: &dyn Fn(u64, u64)| {
             optional_asr::download_resumable(url, dest, file.bytes, file.sha256, "speech model", cancel, progress)
         };
         let install_root = root.clone();
@@ -636,7 +792,7 @@ fn tick(runtime: &Arc<crate::app::Runtime>, app: &tauri::AppHandle) {
             phase: &phase,
         };
         let result = match &plan {
-            Plan::Speech { model, from } => update_speech(&models_root, model, from, &cancel, &progress, &hooks),
+            Plan::Speech { target, from } => update_speech_target(&models_root, target, from, &cancel, &progress, &hooks),
             Plan::Cleanup { to, from } => update_cleanup(&models_root, *to, from, &cancel, &progress, &hooks),
         };
         let mut drop_job = true;
@@ -648,8 +804,8 @@ fn tick(runtime: &Arc<crate::app::Runtime>, app: &tauri::AppHandle) {
                 crate::recognition_diagnostics::event("model-update-installed", id, 0, 0, 0, 0);
             }
             Err(Failure::Cancelled) => {
-                if let Plan::Speech { model, .. } = &plan {
-                    let _ = fs::remove_dir_all(staging_dir(&root, model));
+                if let Plan::Speech { target, .. } = &plan {
+                    let _ = fs::remove_dir_all(staging_dir_for(&root, target));
                 }
             }
             Err(Failure::Retry(error)) => {
@@ -688,22 +844,58 @@ fn tick(runtime: &Arc<crate::app::Runtime>, app: &tauri::AppHandle) {
             }
         }
         let _ = optional_asr::refresh_snapshot(app, runtime);
+        emit_updates_changed(app);
+        crate::refresh_tray_updates(app, runtime);
     }
+}
+
+fn link_or_copy(source: &Path, target: &Path) -> Result<(), String> {
+    if target.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Cannot prepare the test runtime: {e}"))?;
+    }
+    if fs::hard_link(source, target).is_err() {
+        fs::copy(source, target).map_err(|e| format!("Cannot prepare the test runtime: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Borrow the installed speech runtimes into the throwaway probe root.
+/// On macOS, Granite CTC speech models load ONNX Runtime from the shared
+/// `optional_asr::runtime_dir` (separate from `sherpa_runtime_dir` on Mac) or
+/// from the speaker-diarization package folder when present.
+pub(crate) fn stage_probe_runtimes(root: &Path, staged: &Path, macos: bool) -> Result<(), String> {
+    let from = optional_asr::sherpa_runtime_dir(root);
+    let to = optional_asr::sherpa_runtime_dir(staged);
+    fs::create_dir_all(&to).map_err(|e| format!("Cannot prepare the test runtime: {e}"))?;
+    for file in optional_asr::RUNTIME_FILES {
+        link_or_copy(&from.join(file.relative), &to.join(file.relative))?;
+    }
+    if macos {
+        for (src_dir, dst_dir) in [
+            (optional_asr::runtime_dir(root), optional_asr::runtime_dir(staged)),
+            (crate::diarization_model::path(root), crate::diarization_model::path(staged)),
+        ] {
+            let has_members = crate::diarization_model::MAC_RUNTIME_MEMBERS
+                .iter()
+                .all(|(_, pin)| src_dir.join(pin.relative).is_file());
+            if has_members {
+                for (_, pin) in &crate::diarization_model::MAC_RUNTIME_MEMBERS {
+                    link_or_copy(&src_dir.join(pin.relative), &dst_dir.join(pin.relative))?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Load the staged speech model in the real recognition worker (its own
 /// process, as for dictation) and transcribe a second of quiet audio. The
 /// staged root borrows the installed speech runtime by link or copy.
 pub(crate) fn probe_speech_in_worker(root: &Path, id: &str, staged: &Path) -> Result<(), String> {
-    let from = optional_asr::sherpa_runtime_dir(root);
-    let to = optional_asr::sherpa_runtime_dir(staged);
-    fs::create_dir_all(&to).map_err(|e| format!("Cannot prepare the test runtime: {e}"))?;
-    for file in optional_asr::RUNTIME_FILES {
-        let (source, target) = (from.join(file.relative), to.join(file.relative));
-        if !target.exists() && fs::hard_link(&source, &target).is_err() {
-            fs::copy(&source, &target).map_err(|e| format!("Cannot prepare the test runtime: {e}"))?;
-        }
-    }
+    stage_probe_runtimes(root, staged, crate::diarization_model::MAC)?;
     let wav = staged.join("probe.wav");
     let spec = hound::WavSpec {
         channels: 1,
@@ -751,13 +943,17 @@ pub async fn get_model_updates(
 /// Start one update (`id`) or every waiting one (no `id`).
 #[tauri::command]
 pub async fn start_model_update(
+    app: tauri::AppHandle,
     state: tauri::State<'_, Arc<crate::app::Runtime>>,
     id: Option<String>,
 ) -> Result<Vec<ModelUpdate>, String> {
     let runtime = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         approve(&runtime.models_root, id.as_deref());
-        list(&runtime.models_root)
+        let updates = list(&runtime.models_root);
+        emit_updates_changed(&app);
+        crate::refresh_tray_updates(&app, &runtime);
+        updates
     })
     .await
     .map_err(|e| e.to_string())
@@ -765,13 +961,17 @@ pub async fn start_model_update(
 
 #[tauri::command]
 pub async fn cancel_model_update(
+    app: tauri::AppHandle,
     state: tauri::State<'_, Arc<crate::app::Runtime>>,
     id: String,
 ) -> Result<Vec<ModelUpdate>, String> {
     let runtime = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         cancel(&id);
-        list(&runtime.models_root)
+        let updates = list(&runtime.models_root);
+        emit_updates_changed(&app);
+        crate::refresh_tray_updates(&app, &runtime);
+        updates
     })
     .await
     .map_err(|e| e.to_string())

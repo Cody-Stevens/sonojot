@@ -3,6 +3,16 @@
   "next": [],
   "releases": [
     {
+      "version": "0.28.12",
+      "date": "2026-12-03",
+      "notes": [
+        "Nightly installs now stay on the Nightly channel instead of updating onto Stable when a new Stable version ships, keeping Account and sync available.",
+        "SonoJot now sends one native notification on Windows, Mac and Linux when a new app version or speech-model update is ready, and shows subtle update indicators in the left rail, system tray menu and idle screen tab or menu-bar sheet.",
+        "Available speech-model updates now appear in a non-blocking floating Model update pop-up so you can update in one click from anywhere in the app or tuck it into the left rail with Later.",
+        "Incremental speech-model updates now support nested model folders, verify SonoJot Desktop Live and Mobile updates cleanly on Mac, and can be delivered between app releases through a signed model manifest."
+      ]
+    },
+    {
       "version": "0.28.11",
       "date": "2026-12-03",
       "notes": [

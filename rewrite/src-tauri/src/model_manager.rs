@@ -599,8 +599,8 @@ fn optional_asr_entries(models_root: &Path, settings: &Settings) -> Vec<ModelEnt
             used_by: used_by(settings, model.id),
             // The release on disk: an older one stays until its update swaps in.
             revision: match crate::optional_asr::installed_release(models_root, model, Check::Background) {
-                crate::optional_asr::InstalledRelease::Previous(release) => release.revision.into(),
-                _ => model.revision.into(),
+                crate::optional_asr::InstalledRelease::Previous(release) => release.revision,
+                _ => crate::optional_asr::effective_target(models_root, model).revision,
             },
             quantization: "int8".into(),
             context_tokens: None, supported: true, stage: None,

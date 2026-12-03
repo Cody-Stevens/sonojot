@@ -76,6 +76,8 @@ pub fn show_settings_page(app: &AppHandle, page: &str) -> Result<(), String> {
         "appearance" => "index.html?page=appearance",
         "microphone" => "index.html?page=microphone",
         "shortcuts" => "index.html?page=shortcuts",
+        "updates" => "index.html?page=updates",
+        "disk" => "index.html?page=disk",
         _ => "index.html",
     };
     let url = if crate::flavor::SYNC_TEST {

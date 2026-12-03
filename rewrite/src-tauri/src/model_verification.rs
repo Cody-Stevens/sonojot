@@ -88,6 +88,21 @@ impl Check {
             )
         }))
     }
+    pub fn owned_files(
+        self,
+        root: &Path,
+        directory: &Path,
+        files: &[crate::remote_models::OwnedFile],
+    ) -> Status {
+        Status::all(files.iter().map(|file| {
+            self.file(
+                root,
+                &directory.join(&file.relative),
+                file.bytes,
+                &file.sha256,
+            )
+        }))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

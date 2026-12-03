@@ -48,6 +48,8 @@ export const legacyRoutes = {
   shortcuts: { tab: "dictation", stage: "input", item: "shortcuts" },
   vocabulary: { tab: "words" },
   appearance: { tab: "settings", stage: "look" },
+  disk: { tab: "settings", stage: "disk" },
+  updates: { tab: "settings", stage: "updates" },
   about: { tab: "settings", stage: "help" },
   report: { tab: "settings", stage: "help", sheet: "report" },
 } as const satisfies Record<string, Route>;

@@ -43,6 +43,7 @@ mod meeting_trash;
 pub mod meetings;
 mod model_manager;
 mod model_updates;
+mod remote_models;
 mod model_licenses;
 mod legal_links;
 mod model_verification;
@@ -148,6 +149,38 @@ fn tray_icon() -> Result<tauri::image::Image<'static>, tauri::Error> {
         include_bytes!("../../src/brand/marks/tray-white.png")
     };
     tauri::image::Image::from_bytes(bytes)
+}
+
+struct TrayUpdatesItem(MenuItem<tauri::Wry>);
+
+/// Reflect app and model update availability in the tray tooltip and menu item.
+pub(crate) fn refresh_tray_updates(app: &tauri::AppHandle, runtime: &Runtime) {
+    if flavor::SYNC_TEST {
+        return;
+    }
+    let app_state = runtime.updater.snapshot().ok().map(|u| u.status);
+    let model_count = model_updates::pending_user_count(&runtime.models_root);
+    let (label, tooltip) = match app_state {
+        Some(updater::UpdateStatus::Ready { .. }) => (
+            "Restart to update…",
+            "SonoJot · Update ready to install",
+        ),
+        Some(updater::UpdateStatus::Available { .. } | updater::UpdateStatus::Manual { .. }) => (
+            "App update available…",
+            "SonoJot · App update available",
+        ),
+        _ if model_count > 0 => (
+            "Model update available…",
+            "SonoJot · Model update available",
+        ),
+        _ => ("Updates", "SonoJot · local dictation"),
+    };
+    if let Some(item) = app.try_state::<TrayUpdatesItem>() {
+        let _ = item.0.set_text(label);
+    }
+    if let Some(tray) = app.tray_by_id("sonojot") {
+        let _ = tray.set_tooltip(Some(tooltip));
+    }
 }
 
 /// Quits the way the tray's Quit item does: stop capture and jobs, save an
@@ -498,10 +531,12 @@ pub fn run() {
                 true,
                 None::<&str>,
             )?;
+            let updates = MenuItem::with_id(app, "updates", "Updates", true, None::<&str>)?;
+            app.manage(TrayUpdatesItem(updates.clone()));
             let quit = MenuItem::with_id(app, "quit", format!("Quit {}", flavor::NAME), true, None::<&str>)?;
             let menu = Menu::with_items(
                 app,
-                &[&settings, &screen_tab, &dictation, &copy, &check, &separator, &quit],
+                &[&settings, &screen_tab, &dictation, &copy, &check, &updates, &separator, &quit],
             )?;
             // AppKit opens a status item's attached menu on the click itself.
             // The paper sheet needs that click, so the menu is shown only on right click.
@@ -536,6 +571,34 @@ pub fn run() {
                             tauri::async_runtime::spawn_blocking(move || {
                                 if let Err(error) = windows::show_settings(&app) {
                                     runtime.report(&app, error);
+                                }
+                            });
+                        }
+                        "updates" => {
+                            let app = app.clone();
+                            tauri::async_runtime::spawn_blocking(move || {
+                                use tauri::Emitter;
+                                let app_waiting = runtime.updater.snapshot().is_ok_and(|u| {
+                                    matches!(
+                                        u.status,
+                                        updater::UpdateStatus::Available { .. }
+                                            | updater::UpdateStatus::Ready { .. }
+                                            | updater::UpdateStatus::Manual { .. }
+                                    )
+                                });
+                                let page = if !app_waiting
+                                    && model_updates::pending_user_count(&runtime.models_root) > 0
+                                {
+                                    "disk"
+                                } else {
+                                    "updates"
+                                };
+                                if let Err(error) = windows::show_settings_page(&app, page) {
+                                    runtime.report(&app, error);
+                                    return;
+                                }
+                                if let Some(window) = app.get_webview_window("main") {
+                                    let _ = window.emit("navigate-page", page);
                                 }
                             });
                         }

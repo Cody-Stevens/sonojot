@@ -468,7 +468,7 @@ pub async fn copy_smart_original(state: AppStateHandle<'_>, result_session_id: u
 pub async fn show_page(app: AppHandle, page: String) -> Result<(), String> {
     if !matches!(
         page.as_str(),
-        "dictation" | "meetings" | "setup" | "appearance" | "microphone" | "shortcuts"
+        "dictation" | "meetings" | "setup" | "appearance" | "microphone" | "shortcuts" | "updates" | "disk"
     ) {
         return Err("Choose a settings page.".into());
     }

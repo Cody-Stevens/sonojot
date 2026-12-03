@@ -541,8 +541,6 @@
                           }}><Icon name="close" size={18} /></button
                         >
                       </div>{/if}
-                    {#if app.native && app.ready && route.stage !== "disk"}<ModelUpdateNotice
-                      />{/if}
                     {#if !app.native}<div class="preview-notice">
                         <strong>Browser preview</strong><span
                           data-text-surface="flat"
@@ -639,5 +637,8 @@
       <UpdateSheet onclose={() => void navigate(backRoute(route))} />
     {/if}
     {#if whatsNew.mode && !overlay && !helper}<WhatsNewSheet />{/if}
+    {#if app.native && app.ready && setupChecked && !onboardingMode && !termsRequired && !overlay && !cursor && !helper && route.stage !== "disk"}
+      <ModelUpdateNotice />
+    {/if}
   </div>
 {/if}

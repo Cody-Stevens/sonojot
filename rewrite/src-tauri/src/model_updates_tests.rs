@@ -93,7 +93,7 @@ fn run_speech(root: &Path, model: &'static OptionalModel, from: &'static Release
         fake.probe_error.map_or(Ok(()), |e| Err(e.to_string()))
     };
     let probe_cleanup = |_: Package| Ok(());
-    let fetch = |_: &str, dest: &Path, file: &PinnedFile, _: &AtomicBool, progress: &dyn Fn(u64, u64)| {
+    let fetch = |_: &str, dest: &Path, file: FilePin<'_>, _: &AtomicBool, progress: &dyn Fn(u64, u64)| {
         fake.fetches.set(fake.fetches.get() + 1);
         let body = fake.fetch_body.ok_or("The speech model download was interrupted: offline")?;
         fs::write(dest, body).map_err(|e| e.to_string())?;
@@ -143,7 +143,10 @@ fn an_older_release_is_detected_as_installed_and_offered_as_an_update() {
         _ => panic!("old files should read as the previous release"),
     }
     // Only the changed encoder is downloaded; tokens are reused.
-    let plan = Plan::Speech { model, from: release };
+    let plan = Plan::Speech {
+        target: SpeechTarget::from_model(model),
+        from: SpeechRelease::from_release(release),
+    };
     assert_eq!(plan.download_bytes(&root, Check::Blocking), NEW_ENC.len() as u64);
     assert_eq!(plan.id(), model.id, "the update keeps the model's id");
     assert!(!plan.automatic(), "speech models ask first");
@@ -282,7 +285,7 @@ fn a_removed_model_cancels_its_waiting_update() {
     let release_speech = |_: &str| true;
     let probe = |_: &str, _: &Path| Ok(());
     let probe_cleanup = |_: Package| Ok(());
-    let fetch = |_: &str, dest: &Path, _: &PinnedFile, _: &AtomicBool, _: &dyn Fn(u64, u64)| {
+    let fetch = |_: &str, dest: &Path, _: FilePin<'_>, _: &AtomicBool, _: &dyn Fn(u64, u64)| {
         fs::write(dest, NEW_ENC).map_err(|e| e.to_string())
     };
     let install_cleanup = |_: Package, _: &AtomicBool, _: &dyn Fn(u64, u64)| Ok(());
@@ -329,7 +332,7 @@ fn run_cleanup(root: &Path, from: &[Package], probe_error: Option<&'static str>,
         assert!(package.path(root).is_dir(), "the new package is in place before it is loaded");
         probe_error.map_or(Ok(()), |e| Err(e.to_string()))
     };
-    let fetch = |_: &str, _: &Path, _: &PinnedFile, _: &AtomicBool, _: &dyn Fn(u64, u64)| Ok(());
+    let fetch = |_: &str, _: &Path, _: FilePin<'_>, _: &AtomicBool, _: &dyn Fn(u64, u64)| Ok(());
     let install_cleanup = |package: Package, _: &AtomicBool, _: &dyn Fn(u64, u64)| {
         package_dir(root, package);
         Ok(())
@@ -425,7 +428,7 @@ fn live_sonojot_parakeet_updates_in_place_when_staged() {
     };
     let _gate = crate::resource_manager::tests::test_gate();
     let model = optional_asr::find(optional_asr::PARAKEET_FT2_ID).unwrap();
-    let Some(Plan::Speech { from, .. }) = plans(&root, Check::Blocking).into_iter().find(|p| p.id() == model.id)
+    let Some(Plan::Speech { target, from }) = plans(&root, Check::Blocking).into_iter().find(|p| p.id() == model.id)
     else {
         panic!("the staged root should hold the first release");
     };
@@ -435,7 +438,7 @@ fn live_sonojot_parakeet_updates_in_place_when_staged() {
     let probe_root = root.clone();
     let probe_speech = |id: &str, staged: &Path| probe_speech_in_worker(&probe_root, id, staged);
     let probe_cleanup = |_: Package| Ok(());
-    let fetch = |url: &str, dest: &Path, file: &PinnedFile, cancel: &AtomicBool, progress: &dyn Fn(u64, u64)| {
+    let fetch = |url: &str, dest: &Path, file: FilePin<'_>, cancel: &AtomicBool, progress: &dyn Fn(u64, u64)| {
         optional_asr::download_resumable(url, dest, file.bytes, file.sha256, "speech model", cancel, progress)
     };
     let install_cleanup = |_: Package, _: &AtomicBool, _: &dyn Fn(u64, u64)| Ok(());
@@ -453,10 +456,276 @@ fn live_sonojot_parakeet_updates_in_place_when_staged() {
         pause: &pause,
         phase: &phase,
     };
-    update_speech(&root, model, from, &AtomicBool::new(false), &|_, _| {}, &hooks).expect("update");
+    update_speech_target(&root, &target, &from, &AtomicBool::new(false), &|_, _| {}, &hooks).expect("update");
     assert!(matches!(optional_asr::installed_release(&root, model, Check::Blocking), InstalledRelease::Current));
     assert!(plans(&root, Check::Blocking).iter().all(|p| p.id() != model.id));
     let names = only_entries(&optional_asr::model_dir(&root, model.id));
     assert_eq!(names, ["decoder.int8.onnx", "encoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"]);
     println!("{}", serde_json::json!({"updated_s": started.elapsed().as_secs_f64()}));
+}
+
+#[test]
+fn nested_format_head_delta_update_reuses_unchanged_encoder() {
+    let root = temp_root("nested-format-head");
+    let old_head = b"old format head v1";
+    let new_head = b"new format head v2 with better punctuation";
+    let encoder = PinnedFile { relative: "encoder.onnx", bytes: OLD_ENC.len() as u64, sha256: leak(hex(OLD_ENC)) };
+    let head_old = PinnedFile {
+        relative: "format_head/format_head_desktop_int8.onnx",
+        bytes: old_head.len() as u64,
+        sha256: leak(hex(old_head)),
+    };
+    let head_new = PinnedFile {
+        relative: "format_head/format_head_desktop_int8.onnx",
+        bytes: new_head.len() as u64,
+        sha256: leak(hex(new_head)),
+    };
+    let release: &'static Release = Box::leak(Box::new(Release {
+        revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        files: Box::leak(vec![encoder, head_old].into_boxed_slice()),
+    }));
+    let model: &'static OptionalModel = Box::leak(Box::new(OptionalModel {
+        id: "fixture-desktop-live",
+        name: "Fixture Desktop Live",
+        description: "",
+        repo: "SonoJot/fixture-desktop",
+        revision: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        files: Box::leak(vec![encoder, head_new].into_boxed_slice()),
+        previous: std::slice::from_ref(release),
+        update_note: "Better punctuation.",
+    }));
+    let dir = optional_asr::model_dir(&root, model.id);
+    fs::create_dir_all(dir.join("format_head")).unwrap();
+    fs::write(dir.join("encoder.onnx"), OLD_ENC).unwrap();
+    fs::write(dir.join("format_head/format_head_desktop_int8.onnx"), old_head).unwrap();
+
+    let fetched = RefCell::new(Vec::new());
+    let idle = |_: &str| true;
+    let release_speech = |_: &str| true;
+    let probe_speech = |id: &str, staged: &Path| {
+        assert_eq!(fs::read(optional_asr::model_dir(staged, id).join("encoder.onnx")).unwrap(), OLD_ENC);
+        assert_eq!(
+            fs::read(optional_asr::model_dir(staged, id).join("format_head/format_head_desktop_int8.onnx")).unwrap(),
+            new_head
+        );
+        Ok(())
+    };
+    let probe_cleanup = |_: Package| Ok(());
+    let fetch = |_: &str, dest: &Path, file: FilePin<'_>, _: &AtomicBool, progress: &dyn Fn(u64, u64)| {
+        fetched.borrow_mut().push(file.relative.to_owned());
+        fs::write(dest, new_head).map_err(|e| e.to_string())?;
+        progress(new_head.len() as u64, file.bytes);
+        Ok(())
+    };
+    let install_cleanup = |_: Package, _: &AtomicBool, _: &dyn Fn(u64, u64)| Ok(());
+    let cleanup_ready = |_: Package| true;
+    let pauses = Cell::new(0u32);
+    let pause = |_: &AtomicBool| {
+        pauses.set(pauses.get() + 1);
+        std::thread::sleep(Duration::from_millis(2));
+        pauses.get() < 500
+    };
+    let phase = |_: &'static str| {};
+    let hooks = Hooks {
+        idle: &idle,
+        release_speech: &release_speech,
+        probe_speech: &probe_speech,
+        probe_cleanup: &probe_cleanup,
+        fetch: &fetch,
+        install_cleanup: &install_cleanup,
+        cleanup_ready: &cleanup_ready,
+        pause: &pause,
+        phase: &phase,
+    };
+    update_speech(&root, model, release, &AtomicBool::new(false), &|_, _| {}, &hooks).expect("nested delta update");
+    assert_eq!(*fetched.borrow(), vec!["format_head/format_head_desktop_int8.onnx"]);
+    assert_eq!(fs::read(dir.join("format_head/format_head_desktop_int8.onnx")).unwrap(), new_head);
+    assert_eq!(fs::read(dir.join("encoder.onnx")).unwrap(), OLD_ENC);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn model_update_notification_fires_once_per_release_key_and_skips_sync_test() {
+    let root = temp_root("notify");
+    let available = vec![(
+        "sonojot-desktop-en-v1@0123456789abcdef".to_string(),
+        "SonoJot Desktop Live".to_string(),
+        "Better punctuation.".to_string(),
+    )];
+    let mut sent = Vec::new();
+    assert!(!notify_available_model_updates_with(&root, &available, true, |t, b| {
+        sent.push((t.to_string(), b.to_string()));
+        Ok(())
+    }));
+    assert!(sent.is_empty());
+
+    assert!(notify_available_model_updates_with(&root, &available, false, |t, b| {
+        sent.push((t.to_string(), b.to_string()));
+        Ok(())
+    }));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, "Model update available");
+    assert!(sent[0].1.contains("SonoJot Desktop Live"));
+    assert!(sent[0].1.contains("Better punctuation."));
+
+    // Same release key does not notify twice.
+    assert!(!notify_available_model_updates_with(&root, &available, false, |t, b| {
+        sent.push((t.to_string(), b.to_string()));
+        Ok(())
+    }));
+    assert_eq!(sent.len(), 1);
+
+    // A newer release key notifies again.
+    let newer = vec![(
+        "sonojot-desktop-en-v1@fedcba9876543210".to_string(),
+        "SonoJot Desktop Live".to_string(),
+        "Even cleaner punctuation.".to_string(),
+    )];
+    assert!(notify_available_model_updates_with(&root, &newer, false, |t, b| {
+        sent.push((t.to_string(), b.to_string()));
+        Ok(())
+    }));
+    assert_eq!(sent.len(), 2);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn stage_probe_runtimes_links_mac_shared_onnx_runtime() {
+    let root = temp_root("mac-probe-runtime");
+    let staged = root.join(".probe");
+    // Seed Sherpa runtime files.
+    let sherpa_src = optional_asr::sherpa_runtime_dir(&root);
+    fs::create_dir_all(&sherpa_src).unwrap();
+    for file in optional_asr::RUNTIME_FILES {
+        fs::write(sherpa_src.join(file.relative), b"sherpa").unwrap();
+    }
+    // Seed macOS shared ONNX Runtime files (where load_granite_ctc looks on Mac)
+    // and diarization fallback folder.
+    let shared_src = optional_asr::runtime_dir(&root);
+    let diar_src = crate::diarization_model::path(&root);
+    fs::create_dir_all(&shared_src).unwrap();
+    fs::create_dir_all(&diar_src).unwrap();
+    for (_, pin) in &crate::diarization_model::MAC_RUNTIME_MEMBERS {
+        fs::write(shared_src.join(pin.relative), b"mac-ort-shared").unwrap();
+        fs::write(diar_src.join(pin.relative), b"mac-ort-diar").unwrap();
+    }
+
+    stage_probe_runtimes(&root, &staged, true).expect("stage mac runtimes");
+
+    for file in optional_asr::RUNTIME_FILES {
+        assert!(optional_asr::sherpa_runtime_dir(&staged).join(file.relative).is_file());
+    }
+    for (_, pin) in &crate::diarization_model::MAC_RUNTIME_MEMBERS {
+        assert_eq!(
+            fs::read(optional_asr::runtime_dir(&staged).join(pin.relative)).unwrap(),
+            b"mac-ort-shared"
+        );
+        assert_eq!(
+            fs::read(crate::diarization_model::path(&staged).join(pin.relative)).unwrap(),
+            b"mac-ort-diar"
+        );
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn remote_manifest_offers_delta_update_and_marks_installed_current() {
+    let root = temp_root("remote-delta");
+    let (model, old_release) = fixture_model("fixture-remote-delta");
+    // Seed the compiled-in release as installed on disk.
+    let dir = optional_asr::model_dir(&root, model.id);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("encoder.int8.onnx"), NEW_ENC).unwrap();
+    fs::write(dir.join("tokens.txt"), TOKENS).unwrap();
+    assert!(matches!(
+        optional_asr::installed_release(&root, model, Check::Blocking),
+        InstalledRelease::Current
+    ));
+
+    // A signed remote manifest advances encoder.int8.onnx while keeping tokens.txt identical.
+    let remote_enc = b"remote v3 encoder!!";
+    let remote_files = vec![
+        OwnedFile {
+            relative: "encoder.int8.onnx".into(),
+            bytes: remote_enc.len() as u64,
+            sha256: hex(remote_enc),
+        },
+        OwnedFile {
+            relative: "tokens.txt".into(),
+            bytes: TOKENS.len() as u64,
+            sha256: hex(TOKENS),
+        },
+    ];
+    let mut map = HashMap::new();
+    map.insert(
+        model.id.to_owned(),
+        crate::remote_models::RemoteSpeechRelease {
+            id: model.id,
+            repo: model.repo,
+            revision: "3333333333333333333333333333333333333333".into(),
+            note: "Sharper speech recognition.".into(),
+            files: remote_files,
+            previous: vec![],
+        },
+    );
+    crate::remote_models::install_test_override(&root, map);
+
+    // Compiled-in files now read as Previous, ready for delta update to the remote release.
+    let InstalledRelease::Previous(from) =
+        optional_asr::installed_release(&root, model, Check::Blocking)
+    else {
+        panic!("expected compiled-in files to read as Previous when remote release is active");
+    };
+    assert_eq!(from.revision, model.revision);
+    assert_ne!(from.revision, old_release.revision);
+
+    let target = optional_asr::effective_target(&root, model);
+    assert_eq!(target.revision, "3333333333333333333333333333333333333333");
+    let plan = Plan::Speech {
+        target: target.clone(),
+        from: from.clone(),
+    };
+    // Only the changed remote encoder counts toward download size.
+    assert_eq!(plan.download_bytes(&root, Check::Blocking), remote_enc.len() as u64);
+
+    let fetched = RefCell::new(Vec::<String>::new());
+    let idle = |_: &str| true;
+    let release_speech = |_: &str| true;
+    let probe_speech = |_: &str, _: &Path| Ok(());
+    let probe_cleanup = |_: Package| Ok(());
+    let fetch = |url: &str, dest: &Path, file: FilePin<'_>, _: &AtomicBool, progress: &dyn Fn(u64, u64)| {
+        assert!(url.contains("3333333333333333333333333333333333333333"));
+        fetched.borrow_mut().push(file.relative.to_owned());
+        fs::write(dest, remote_enc).map_err(|e| e.to_string())?;
+        progress(remote_enc.len() as u64, file.bytes);
+        Ok(())
+    };
+    let install_cleanup = |_: Package, _: &AtomicBool, _: &dyn Fn(u64, u64)| Ok(());
+    let cleanup_ready = |_: Package| true;
+    let pauses = Cell::new(0u32);
+    let pause = |_: &AtomicBool| {
+        pauses.set(pauses.get() + 1);
+        std::thread::sleep(Duration::from_millis(2));
+        pauses.get() < 500
+    };
+    let phase = |_: &'static str| {};
+    let hooks = Hooks {
+        idle: &idle,
+        release_speech: &release_speech,
+        probe_speech: &probe_speech,
+        probe_cleanup: &probe_cleanup,
+        fetch: &fetch,
+        install_cleanup: &install_cleanup,
+        cleanup_ready: &cleanup_ready,
+        pause: &pause,
+        phase: &phase,
+    };
+    update_speech_target(&root, &target, &from, &AtomicBool::new(false), &|_, _| {}, &hooks)
+        .expect("remote delta update");
+    assert_eq!(*fetched.borrow(), vec!["encoder.int8.onnx"]);
+    assert!(matches!(
+        optional_asr::installed_release(&root, model, Check::Blocking),
+        InstalledRelease::Current
+    ));
+    let _ = fs::remove_dir_all(&root);
 }

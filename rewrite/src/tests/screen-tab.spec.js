@@ -258,6 +258,7 @@ async function screenTab(page, presentation) {
       ],
       meetingRecording: false,
       activeMeetingId: null,
+      modelUpdates: [],
       capabilities: {
         autoPaste: true,
         systemAudio: true,
@@ -299,6 +300,13 @@ async function screenTab(page, presentation) {
     window.__tabPush = (patch) => {
       Object.assign(state, clone(patch));
       emit();
+    };
+    window.__tabEmitModelUpdates = () => {
+      callbacks.get(listeners.get("model-updates-changed"))?.({
+        event: "model-updates-changed",
+        id: 2,
+        payload: null,
+      });
     };
     window.__tabState = () => clone(state);
     window.__tabReleaseStart = () => releaseStart?.();
@@ -416,6 +424,8 @@ async function screenTab(page, presentation) {
             return clone(meeting);
           case "show_page":
             return null;
+          case "get_model_updates":
+            return clone(state.modelUpdates ?? []);
           default:
             throw new Error(`Unexpected command ${command}`);
         }
@@ -1243,4 +1253,82 @@ test("a microphone-only quick start without permission offers the fix, not both 
   expect(await page.evaluate(() => window.__tabState().meetingRecording)).toBe(
     false,
   );
+});
+
+test("screen tab shows a subtle dot and idle link when a model or app update is waiting", async ({
+  page,
+}) => {
+  await screenTab(page);
+  // First verify an app update shows the dot and opens Settings > Updates.
+  await page.evaluate(() =>
+    window.__tabPush({
+      update: {
+        currentVersion: "0.28.11",
+        status: {
+          state: "available",
+          version: "0.28.12-nightly.202612022100",
+          notes: "New nightly build.",
+          size: 40_000_000,
+        },
+        installing: false,
+        noticeDismissed: false,
+        restartBlockedReason: null,
+        installProblem: null,
+      },
+    }),
+  );
+  await expect(page.locator(".tab-lip .tab-update-dot")).toBeVisible();
+  const collapsed = await page.locator(".tab-lip").boundingBox();
+  expect(collapsed).toMatchObject({ x: 275, y: 0, width: 50, height: 26 });
+  await expect(page.locator(".tab-lip")).toHaveText("");
+
+  await page.locator(".tab-lip").hover();
+  const sheet = await page.locator(".tab-sheet").boundingBox();
+  expect(sheet.height).toBe(48);
+  const appLink = page.getByRole("button", { name: "App update", exact: true });
+  await expect(appLink).toBeVisible();
+  await appLink.click();
+
+  // Model updates take priority in the idle link and open Settings > On disk.
+  await page.evaluate(() => {
+    window.__tabPush({
+      modelUpdates: [
+        {
+          id: "sonojot-desktop-en-v1",
+          replaces: ["sonojot-desktop-en-v1"],
+          name: "SonoJot Desktop Live",
+          note: "Improved punctuation.",
+          downloadBytes: 6_200_000,
+          automatic: false,
+          state: "available",
+          downloadedBytes: 0,
+          error: null,
+        },
+      ],
+    });
+    window.__tabEmitModelUpdates();
+  });
+  const modelLink = page.getByRole("button", {
+    name: "Update model",
+    exact: true,
+  });
+  await expect(modelLink).toBeVisible();
+  await modelLink.click();
+
+  const calls = await page.evaluate(() => window.__tabCalls);
+  expect(calls).toContainEqual({
+    command: "show_page",
+    args: { page: "updates" },
+  });
+  expect(calls).toContainEqual({
+    command: "show_page",
+    args: { page: "disk" },
+  });
+
+  // Indicators disappear while recording.
+  await page.evaluate(() =>
+    window.__tabPush({ state: "listening", sessionId: 4 }),
+  );
+  await expect(page.locator(".tab-lip .tab-update-dot")).toHaveCount(0);
+  await expect(page.locator(".tab-update-link")).toHaveCount(0);
 });

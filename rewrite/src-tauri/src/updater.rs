@@ -542,24 +542,20 @@ trait Backend {
 fn endpoints(channel: UpdateChannel) -> Vec<&'static str> {
     match channel {
         UpdateChannel::Stable => vec!["https://releases.sonojot.com/latest.json"],
-        UpdateChannel::Nightly => vec![
-            "https://releases.sonojot.com/nightly/latest.json",
-            "https://releases.sonojot.com/latest.json",
-        ],
+        UpdateChannel::Nightly => vec!["https://releases.sonojot.com/nightly/latest.json"],
     }
 }
 
-/// Whether the channel publishes `version`. Nightly also carries stable
-/// releases, because its feed falls back to the stable one.
+/// Whether the channel publishes `version`. Stable owns plain semver releases;
+/// Nightly owns `-nightly.*` prereleases so Nightly installs never drop onto a
+/// Stable build that disables prerelease features such as sync.
 pub(crate) fn on_channel(version: &str, channel: UpdateChannel) -> bool {
     let Ok(version) = semver::Version::parse(version) else {
         return false;
     };
     match channel {
         UpdateChannel::Stable => version.pre.is_empty(),
-        UpdateChannel::Nightly => {
-            version.pre.is_empty() || version.pre.as_str().starts_with("nightly.")
-        }
+        UpdateChannel::Nightly => version.pre.as_str().starts_with("nightly."),
     }
 }
 
@@ -971,6 +967,82 @@ async fn download<B: Backend>(
     emit();
 }
 
+const UPDATE_NOTICES_FILE: &str = ".sonojot-update-notices.json";
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct NotifiedUpdates {
+    #[serde(default)]
+    app_version: Option<String>,
+}
+
+fn app_update_notification(status: &UpdateStatus) -> Option<(String, String, String)> {
+    match status {
+        UpdateStatus::Available {
+            version,
+            repair: false,
+            ..
+        }
+        | UpdateStatus::Manual { version, .. } => Some((
+            version.clone(),
+            format!("SonoJot {version} is available"),
+            "Open SonoJot to review changes and update.".into(),
+        )),
+        _ => None,
+    }
+}
+
+/// Deliver one native OS notification per newly discovered app version.
+/// Persisted on disk so relaunches and background checks never repeat the same
+/// toast. Sync Test never notifies.
+fn notify_available_app_update_with(
+    root: &std::path::Path,
+    status: &UpdateStatus,
+    sync_test: bool,
+    send: impl FnOnce(&str, &str) -> Result<(), String>,
+) -> bool {
+    if sync_test {
+        return false;
+    }
+    let Some((version, title, body)) = app_update_notification(status) else {
+        return false;
+    };
+    let path = root.join(UPDATE_NOTICES_FILE);
+    let mut state: NotifiedUpdates = std::fs::read(&path)
+        .ok()
+        .filter(|bytes| bytes.len() < 16 * 1024)
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    if state.app_version.as_deref() == Some(version.as_str()) {
+        return false;
+    }
+    if send(&title, &body).is_err() {
+        return false;
+    }
+    state.app_version = Some(version);
+    if let Ok(bytes) = serde_json::to_vec(&state) {
+        let _ = crate::store::atomic_write(&path, &bytes);
+    }
+    true
+}
+
+fn notify_available_app_update(app: &AppHandle, runtime: &Runtime) {
+    let Ok(snapshot) = runtime.updater.snapshot() else {
+        return;
+    };
+    let root = runtime.store.root().to_path_buf();
+    let status = snapshot.status;
+    let app = app.clone();
+    let _ = notify_available_app_update_with(&root, &status, crate::flavor::SYNC_TEST, |title, body| {
+        use tauri_plugin_notification::NotificationExt;
+        app.notification()
+            .builder()
+            .title(title)
+            .body(body)
+            .show()
+            .map_err(|_| "System notification is unavailable.".to_string())
+    });
+}
+
 /// `reinstall` also accepts the installed version, to repair the installation.
 /// A check that finds an incomplete installation does the same on its own.
 pub(crate) fn request_check(
@@ -984,6 +1056,7 @@ pub(crate) fn request_check(
     if !runtime.updater.begin_check()? {
         return Ok(());
     }
+    crate::model_updates::trigger_check();
     runtime.emit(app);
     let runtime = runtime.clone();
     let app = app.clone();
@@ -1013,6 +1086,8 @@ pub(crate) fn request_check(
             || runtime.emit(&app),
         )
         .await;
+        notify_available_app_update(&app, &runtime);
+        crate::refresh_tray_updates(&app, &runtime);
     });
     Ok(())
 }
@@ -1137,6 +1212,7 @@ pub(crate) fn download_update(
                 })
                 .await;
             }
+            crate::refresh_tray_updates(&app, &runtime);
         });
     }
     state.snapshot()
@@ -2166,8 +2242,10 @@ mod channel_tests {
             endpoints(UpdateChannel::Stable),
             vec!["https://releases.sonojot.com/latest.json"]
         );
-        assert_eq!(endpoints(UpdateChannel::Nightly).len(), 2);
-        assert!(endpoints(UpdateChannel::Nightly)[0].contains("/nightly/"));
+        assert_eq!(
+            endpoints(UpdateChannel::Nightly),
+            vec!["https://releases.sonojot.com/nightly/latest.json"]
+        );
     }
     #[test]
     fn semver_upgrade_only() {
@@ -2201,7 +2279,7 @@ mod channel_tests {
         assert!(on_channel("0.28.8", Stable));
         assert!(!on_channel("0.28.9-nightly.202611061739", Stable));
         assert!(!on_channel("0.28.9-redesign.2", Stable));
-        assert!(on_channel("0.28.8", Nightly));
+        assert!(!on_channel("0.28.8", Nightly));
         assert!(on_channel("0.28.9-nightly.202611061739", Nightly));
         assert!(!on_channel("0.28.9-redesign.2", Nightly));
         assert!(!on_channel("not a version", Nightly));
@@ -2222,15 +2300,28 @@ mod channel_tests {
         assert!(eligible("0.28.9", "0.28.8", UpdateChannel::Stable, false));
     }
     #[test]
-    fn switching_to_nightly_takes_the_newest_build_on_either_feed() {
-        // A stable install is already on nightly: it only moves forward.
+    fn nightly_never_drops_onto_stable_and_accepts_nightly_from_stable() {
+        // A Nightly build stays on Nightly even when the matching Stable ships.
+        assert!(!eligible(
+            "0.28.11",
+            "0.28.11-nightly.202612021824",
+            UpdateChannel::Nightly,
+            false
+        ));
+        assert!(!eligible(
+            "0.28.12",
+            "0.28.11-nightly.202612021824",
+            UpdateChannel::Nightly,
+            false
+        ));
+        // A Stable build switching to Nightly takes Nightly's newest build even if older.
         assert!(eligible(
             "0.28.9-nightly.202611061739",
             "0.28.8",
             UpdateChannel::Nightly,
             false
         ));
-        assert!(!eligible(
+        assert!(eligible(
             "0.28.8-nightly.202610010300",
             "0.28.8",
             UpdateChannel::Nightly,
@@ -2249,6 +2340,51 @@ mod channel_tests {
             UpdateChannel::Nightly,
             false
         ));
+    }
+    #[test]
+    fn app_update_notification_fires_once_per_version_and_skips_sync_test() {
+        let root = std::env::temp_dir().join(format!(
+            "sonojot-update-notify-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let avail = |v: &str| UpdateStatus::Available {
+            version: v.into(),
+            notes: None,
+            size: None,
+            repair: false,
+            older: false,
+            switch_channel: None,
+            package: None,
+        };
+        let mut sent = Vec::new();
+        assert!(!notify_available_app_update_with(&root, &avail("0.28.12"), true, |t, b| {
+            sent.push((t.to_string(), b.to_string()));
+            Ok(())
+        }));
+        assert!(sent.is_empty());
+
+        assert!(notify_available_app_update_with(&root, &avail("0.28.12"), false, |t, b| {
+            sent.push((t.to_string(), b.to_string()));
+            Ok(())
+        }));
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].0.contains("0.28.12"));
+
+        // Second check for the same version does not repeat.
+        assert!(!notify_available_app_update_with(&root, &avail("0.28.12"), false, |t, b| {
+            sent.push((t.to_string(), b.to_string()));
+            Ok(())
+        }));
+        assert_eq!(sent.len(), 1);
+
+        // A newer version notifies again.
+        assert!(notify_available_app_update_with(&root, &avail("0.28.13"), false, |t, b| {
+            sent.push((t.to_string(), b.to_string()));
+            Ok(())
+        }));
+        assert_eq!(sent.len(), 2);
+        std::fs::remove_dir_all(&root).unwrap();
     }
     #[test]
     fn cli_version_output_parses() {

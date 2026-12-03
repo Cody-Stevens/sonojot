@@ -69,6 +69,81 @@ pub struct Release {
     pub files: &'static [PinnedFile],
 }
 
+/// Owned version of `Release`, supporting both compiled-in and signed remote
+/// model releases.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SpeechRelease {
+    pub revision: String,
+    pub files: Vec<crate::remote_models::OwnedFile>,
+}
+
+impl SpeechRelease {
+    pub(crate) fn from_release(release: &Release) -> Self {
+        Self {
+            revision: release.revision.to_owned(),
+            files: release
+                .files
+                .iter()
+                .map(crate::remote_models::OwnedFile::from_pinned)
+                .collect(),
+        }
+    }
+
+    pub(crate) fn from_model(model: &OptionalModel) -> Self {
+        Self {
+            revision: model.revision.to_owned(),
+            files: model
+                .files
+                .iter()
+                .map(crate::remote_models::OwnedFile::from_pinned)
+                .collect(),
+        }
+    }
+}
+
+/// Effective target release for a speech model: either an active verified
+/// remote release or the compiled-in catalog entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SpeechTarget {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub repo: &'static str,
+    pub revision: String,
+    pub update_note: String,
+    pub files: Vec<crate::remote_models::OwnedFile>,
+}
+
+impl SpeechTarget {
+    pub(crate) fn from_model(model: &'static OptionalModel) -> Self {
+        Self {
+            id: model.id,
+            name: model.name,
+            repo: model.repo,
+            revision: model.revision.to_owned(),
+            update_note: model.update_note.to_owned(),
+            files: model
+                .files
+                .iter()
+                .map(crate::remote_models::OwnedFile::from_pinned)
+                .collect(),
+        }
+    }
+}
+
+pub(crate) fn effective_target(root: &Path, model: &'static OptionalModel) -> SpeechTarget {
+    if let Some(remote) = crate::remote_models::active_release(root, model.id) {
+        return SpeechTarget {
+            id: model.id,
+            name: model.name,
+            repo: model.repo,
+            revision: remote.revision,
+            update_note: remote.note,
+            files: remote.files,
+        };
+    }
+    SpeechTarget::from_model(model)
+}
+
 const PARAKEET: OptionalModel = OptionalModel {
     id: "parakeet-tdt-0.6b-v2",
     name: "Parakeet TDT 0.6B v2",
@@ -191,23 +266,48 @@ fn dev_model_dir() -> Option<PathBuf> {
 /// Where a pinned file comes from: its Hugging Face revision when published,
 /// otherwise a `file:` URL in the developer folder, otherwise nowhere.
 pub(crate) fn download_url(model: &OptionalModel, file: &PinnedFile) -> Option<String> {
-    download_url_from(model, file, dev_model_dir().as_deref())
+    download_url_for(model.repo, model.revision, model.id, file.relative)
+}
+
+pub(crate) fn download_url_for(
+    repo: &str,
+    revision: &str,
+    id: &str,
+    relative: &str,
+) -> Option<String> {
+    download_url_parts(repo, revision, id, relative, dev_model_dir().as_deref())
 }
 
 fn download_url_from(model: &OptionalModel, file: &PinnedFile, dev_dir: Option<&Path>) -> Option<String> {
-    if published(model) {
+    download_url_parts(model.repo, model.revision, model.id, file.relative, dev_dir)
+}
+
+fn download_url_parts(
+    repo: &str,
+    revision: &str,
+    id: &str,
+    relative: &str,
+    dev_dir: Option<&Path>,
+) -> Option<String> {
+    if !revision.is_empty() {
         return Some(format!(
-            "https://huggingface.co/{}/resolve/{}/{}",
-            model.repo, model.revision, file.relative
+            "https://huggingface.co/{repo}/resolve/{revision}/{relative}"
         ));
     }
-    let path = dev_dir?.join(model.id).join(file.relative);
+    let path = dev_dir?.join(id).join(relative);
     reqwest::Url::from_file_path(path).ok().map(String::from)
 }
 
 /// Can this model be installed here (published, or a developer folder set)?
 pub fn obtainable(model: &OptionalModel) -> bool {
     model.files.iter().all(|file| download_url(model, file).is_some())
+}
+
+pub(crate) fn target_obtainable(target: &SpeechTarget) -> bool {
+    target
+        .files
+        .iter()
+        .all(|file| download_url_for(target.repo, &target.revision, target.id, &file.relative).is_some())
 }
 
 pub(crate) const COMPATIBILITY: &str = if cfg!(target_os = "macos") {
@@ -681,10 +781,10 @@ pub(crate) fn model_status(root: &Path, id: &str, check: crate::model_verificati
 }
 
 /// Which release of `model` the files in its folder are.
-#[derive(Clone, Copy)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum InstalledRelease {
     Current,
-    Previous(&'static Release),
+    Previous(SpeechRelease),
     Checking,
     Missing,
 }
@@ -696,16 +796,49 @@ pub(crate) fn installed_release(
 ) -> InstalledRelease {
     use crate::model_verification::Status;
     let dir = model_dir(root, model.id);
-    let mut pending = match check.files(root, &dir, model.files) {
-        Status::Ready => return InstalledRelease::Current,
-        Status::Checking => true,
-        Status::Missing => false,
+    let remote = crate::remote_models::active_release(root, model.id);
+    let mut pending = match &remote {
+        Some(active) => match check.owned_files(root, &dir, &active.files) {
+            Status::Ready => return InstalledRelease::Current,
+            Status::Checking => true,
+            Status::Missing => false,
+        },
+        None => match check.files(root, &dir, model.files) {
+            Status::Ready => return InstalledRelease::Current,
+            Status::Checking => true,
+            Status::Missing => false,
+        },
     };
+    if let Some(active) = remote {
+        // When a signed remote update is active, both the compiled-in release
+        // and any prior verified remote releases stay ready until updated.
+        match check.files(root, &dir, model.files) {
+            Status::Ready if !pending => {
+                return InstalledRelease::Previous(SpeechRelease::from_model(model))
+            }
+            Status::Ready | Status::Checking => pending = true,
+            Status::Missing => {}
+        }
+        for prev in active.previous {
+            match check.owned_files(root, &dir, &prev.files) {
+                Status::Ready if !pending => {
+                    return InstalledRelease::Previous(SpeechRelease {
+                        revision: prev.revision,
+                        files: prev.files,
+                    })
+                }
+                Status::Ready | Status::Checking => pending = true,
+                Status::Missing => {}
+            }
+        }
+    }
     for release in model.previous {
         match check.files(root, &dir, release.files) {
             // An older release only counts once the current one is ruled out,
             // so a half-verified new install never reads as outdated.
-            Status::Ready if !pending => return InstalledRelease::Previous(release),
+            Status::Ready if !pending => {
+                return InstalledRelease::Previous(SpeechRelease::from_release(release))
+            }
             Status::Ready | Status::Checking => pending = true,
             Status::Missing => {}
         }
@@ -714,6 +847,10 @@ pub(crate) fn installed_release(
 }
 
 pub(crate) fn file_matches(path: &Path, file: &PinnedFile) -> Result<bool, String> {
+    crate::model_verification::uncached(path, file.bytes, file.sha256)
+}
+
+pub(crate) fn pin_matches(path: &Path, file: crate::remote_models::FilePin<'_>) -> Result<bool, String> {
     crate::model_verification::uncached(path, file.bytes, file.sha256)
 }
 

@@ -1,7 +1,15 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import Icon from "./Icon.svelte";
   import { app } from "../lib/app.svelte";
   import { call } from "../lib/api";
+  import { modelUpdates } from "../lib/model-updates.svelte";
+  import {
+    noticeUpdates,
+    updatePercent,
+    updateRunning,
+    updateStatus,
+  } from "../lib/model-updates";
   import { duration, type MeetingDetail } from "../lib/protocol";
   import {
     railTab,
@@ -76,6 +84,42 @@
       update.installProblem ||
       "",
   );
+
+  onMount(() => (preview ? undefined : modelUpdates.acquire()));
+  const pendingModels = $derived(
+    preview ? [] : noticeUpdates(modelUpdates.list),
+  );
+  const runningModel = $derived(pendingModels.find(updateRunning) ?? null);
+  const failedModel = $derived(
+    pendingModels.find((item) => item.state === "failed") ?? null,
+  );
+  const modelTicketLabel = $derived(
+    runningModel
+      ? runningModel.state === "downloading"
+        ? `Updating model… ${updatePercent(runningModel)}%`
+        : "Updating model…"
+      : failedModel
+        ? "Model update failed"
+        : pendingModels.length > 1
+          ? "Model updates"
+          : pendingModels.length === 1
+            ? "Update model"
+            : "",
+  );
+  const modelTicketTooltip = $derived(
+    pendingModels.map(updateStatus).join(" "),
+  );
+  function openModelUpdates(): void {
+    const hiddenWaiting = pendingModels.some(
+      (item) =>
+        !updateRunning(item) && modelUpdates.dismissed.includes(item.id),
+    );
+    if (hiddenWaiting && route.stage !== "disk") {
+      modelUpdates.reopen();
+      return;
+    }
+    onnavigate({ tab: "settings", stage: "disk" });
+  }
 
   let navEl = $state<HTMLElement | null>(null);
   let thumbY = $state(0);
@@ -227,6 +271,33 @@
           >
         {:else}
           <span>{updateLabel}</span>
+        {/if}
+      </button>
+    {/if}
+    {#if modelTicketLabel && !preview}
+      <button
+        type="button"
+        class="stock rail-ticket model-update-ticket"
+        aria-label={modelTicketLabel}
+        title={modelTicketTooltip}
+        onclick={openModelUpdates}
+      >
+        <span
+          class="update-mark"
+          class:failed-mark={!!failedModel && !runningModel}
+          aria-hidden="true">{failedModel && !runningModel ? "!" : "↓"}</span
+        >
+        {#if runningModel && runningModel.state === "downloading"}
+          <strong aria-hidden="true">{updatePercent(runningModel)}%</strong>
+          <span class="ticket-progress" aria-hidden="true"
+            ><span style:width={`${updatePercent(runningModel)}%`}></span></span
+          >
+        {:else if runningModel}
+          <span aria-hidden="true">Updating</span>
+        {:else if failedModel}
+          <span>Model failed</span>
+        {:else}
+          <span>{modelTicketLabel}</span>
         {/if}
       </button>
     {/if}
@@ -411,6 +482,9 @@
     color: var(--dye);
     font-size: 1.1rem;
     font-weight: 650;
+  }
+  .update-mark.failed-mark {
+    color: var(--danger);
   }
   @media (max-width: 640px) {
     .quiet-rail {

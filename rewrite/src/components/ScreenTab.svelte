@@ -1,8 +1,11 @@
 <script lang="ts">
   import { recognitionProgressLabel } from "../lib/recognition-progress";
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import { app } from "../lib/app.svelte";
   import { call } from "../lib/api";
+  import { modelUpdates } from "../lib/model-updates.svelte";
+  import { noticeUpdates } from "../lib/model-updates";
+  import { updateOffered } from "../lib/updates";
   import { errorMessage } from "../lib/protocol";
   import { smartRecoverySession } from "../lib/smart-cleanup";
   import { presentError } from "../lib/errors";
@@ -168,6 +171,19 @@
         : recording && app.snapshot.settings.hotkeyMode === "hold"
           ? `Release ${app.snapshot.settings.hotkey}`
           : app.snapshot.settings.hotkey,
+  );
+  onMount(() => modelUpdates.acquire());
+  const hasModelUpdate = $derived(noticeUpdates(modelUpdates.list).length > 0);
+  const hasAppUpdate = $derived(updateOffered(app.snapshot.update.status));
+  const hasAnyUpdate = $derived(hasModelUpdate || hasAppUpdate);
+  const tabUpdateLabel = $derived(
+    hasModelUpdate ? "Update model" : hasAppUpdate ? "App update" : "",
+  );
+  const tabUpdatePage = $derived(hasModelUpdate ? "disk" : "updates");
+  const tabUpdateTitle = $derived(
+    hasModelUpdate
+      ? "Open Settings > On disk to update your speech model"
+      : "Open Settings > Updates",
   );
   const requests = new ScreenTabRequests(
     async (intent) => {
@@ -575,7 +591,10 @@
       ><BrandMark
         variant="symbol"
         ink={app.snapshot.settings.theme === "slate" ? "dark" : "light"}
-      /></button
+      />{#if hasAnyUpdate && !recording}<span
+          class="tab-update-dot"
+          aria-hidden="true"
+        ></span>{/if}</button
     >{/if}
   <section
     id="screen-tab-controls"
@@ -657,7 +676,16 @@
               </div>
             {:else}
               <strong role="status" title={status}>{status}</strong>
-              {#if shortcut}<span
+              {#if !recording && tabUpdateLabel}<button
+                  type="button"
+                  class="tab-update-link"
+                  title={tabUpdateTitle}
+                  disabled={!app.native}
+                  onclick={() =>
+                    app.perform("screen-tab-page", () =>
+                      call("show_page", { page: tabUpdatePage }),
+                    )}>{tabUpdateLabel}</button
+                >{:else if shortcut}<span
                   class="tab-shortcut"
                   data-text-surface="flat"
                   title={capture === "cleaning"
@@ -905,6 +933,17 @@
     width: 26px;
     height: 24px;
   }
+  .tab-update-dot {
+    position: absolute;
+    top: 5px;
+    right: 6px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--dye-ink);
+    box-shadow: 0 0 0 1.5px var(--dye);
+    pointer-events: none;
+  }
   .tab-sheet {
     position: absolute;
     inset: 0 0 auto;
@@ -970,6 +1009,21 @@
     font-size: 11px;
     line-height: 15px;
     color: var(--soft-ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tab-update-link {
+    flex: 0 1 auto;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--dye);
+    font-size: 11px;
+    font-weight: 620;
+    line-height: 15px;
+    text-decoration: underline;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

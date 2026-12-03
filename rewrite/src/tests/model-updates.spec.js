@@ -64,13 +64,21 @@ for (const theme of ["fog", "slate"]) {
     await installDesktopFixture(page, fixture([update()]));
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto(`/?theme=${theme}`);
-    const notice = page.locator(".model-update");
+    const notice = page.locator(".model-update.model-update-popup");
     await expect(notice).toContainText(
       "SonoJot Parakeet has an update. Makes fewer mistakes in meetings, at the same size and speed.",
     );
     await expect(
       notice.getByRole("button", { name: "Update · 653 MB" }),
     ).toBeVisible();
+    const ticket = page.locator(".model-update-ticket");
+    await expect(ticket).toBeVisible();
+    await expect(ticket).toHaveAccessibleName("Update model");
+    expect(
+      await page
+        .locator(".quiet-rail")
+        .evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBe(0);
     await shot(page, `${theme}-01-main-window.png`);
 
     await onDisk(page);
@@ -118,6 +126,11 @@ test("several updates offer Update all, and Later hides the notice", async ({
   await shot(page, "fog-03-update-all.png");
   await notice.getByRole("button", { name: "Later" }).click();
   await expect(notice).toHaveCount(0);
+  const ticket = page.locator(".model-update-ticket");
+  await expect(ticket).toBeVisible();
+  await expect(ticket).toHaveAccessibleName("Model updates");
+  await ticket.click();
+  await expect(notice).toBeVisible();
 });
 
 test("a downloading update shows progress and a failure says the old version stays", async ({
@@ -131,6 +144,9 @@ test("a downloading update shows progress and a failure says the old version sta
   await page.goto("/?theme=fog");
   await expect(page.locator(".model-update")).toContainText(
     "Updating SonoJot Parakeet · 41%",
+  );
+  await expect(page.locator(".model-update-ticket")).toHaveAccessibleName(
+    "Updating model… 41%",
   );
   await shot(page, "fog-04-downloading.png");
 });

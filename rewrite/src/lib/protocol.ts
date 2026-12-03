@@ -797,6 +797,8 @@ export interface CommandArguments {
       | "meetings"
       | "setup"
       | "appearance"
+      | "disk"
+      | "updates"
       | "microphone"
       | "shortcuts";
   };

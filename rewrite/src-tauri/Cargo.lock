@@ -5403,7 +5403,7 @@ dependencies = [
 
 [[package]]
 name = "sonojot"
-version = "0.28.11"
+version = "0.28.12"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -5424,6 +5424,7 @@ dependencies = [
  "image 0.23.14",
  "libc",
  "libloading 0.8.9",
+ "minisign-verify",
  "nnnoiseless",
  "objc2",
  "objc2-foundation",
