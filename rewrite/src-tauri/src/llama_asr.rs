@@ -317,8 +317,13 @@ pub fn install_model(
         return Err(model.runtime.platform_requirement().into());
     }
     {
-        // Refuse before downloading anything if the app's required runtime is absent.
-        if !crate::model_manager::linux_runtime::AVAILABLE && !model.runtime.runtime_ready(root) {
+        // Refuse before downloading anything if a non-provisionable runtime (such as CUDA) is absent.
+        let can_provision_win_cpu =
+            cfg!(all(windows, target_arch = "x86_64")) && matches!(model.runtime, Runtime::Cpu);
+        if !crate::model_manager::linux_runtime::AVAILABLE
+            && !can_provision_win_cpu
+            && !model.runtime.runtime_ready(root)
+        {
             let runtime = match model.runtime {
                 Runtime::Cuda => "CUDA 13.3",
                 Runtime::Cpu => "CPU",
@@ -327,7 +332,12 @@ pub fn install_model(
             return Err(format!("The bundled llama.cpp {runtime} runtime is missing. Restore the app's speech runtime before installing this model."));
         }
         let total = download_bytes_with_check(root, id, crate::model_verification::Check::Blocking)
-            .ok_or("Unknown speech model.")?;
+            .ok_or("Unknown speech model.")?
+            + if can_provision_win_cpu {
+                crate::model_manager::windows_llama_download_bytes(root)
+            } else {
+                0
+            };
         let runtime_bytes = model.runtime.runtime_download_bytes(root);
         if model_ready(root, id) {
             progress(total, total);
@@ -350,6 +360,11 @@ pub fn install_model(
         if crate::model_manager::linux_runtime::AVAILABLE {
             stage("llama.cpp runtime");
             crate::model_manager::linux_runtime::ensure_llama(root, cancel, &|done, _| progress(done, total))?;
+        }
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        if matches!(model.runtime, Runtime::Cpu) {
+            stage("llama.cpp runtime");
+            crate::model_manager::install_windows_llama_runtime(root, id, total, cancel)?;
         }
         // Name the shared add-on: when only it is missing, its size is the
         // whole download and would otherwise read as the model's.

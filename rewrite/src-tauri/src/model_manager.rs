@@ -530,7 +530,8 @@ fn optional_asr_entries(models_root: &Path, settings: &Settings) -> Vec<ModelEnt
         {
             continue;
         }
-        let package = crate::optional_asr::package_bytes(model);
+        let target = crate::optional_asr::effective_target(models_root, model);
+        let package: u64 = target.files.iter().map(|f| f.bytes).sum();
         let disk = if ready {
             folder_size(&crate::optional_asr::model_dir(models_root, model.id))
         } else {
@@ -538,7 +539,7 @@ fn optional_asr_entries(models_root: &Path, settings: &Settings) -> Vec<ModelEnt
         };
         // Unpublished weights (no pinned revision) are listed but cannot be
         // downloaded; a verified copy that is already installed still works.
-        let obtainable = crate::optional_asr::obtainable(model);
+        let obtainable = crate::optional_asr::target_obtainable(&target);
         let (state, dl, total, mut error) = status_entry_state(model.id, status, obtainable || ready);
         if !obtainable && !ready && error.is_none() {
             error = Some(crate::optional_asr::UNPUBLISHED.into());
@@ -580,7 +581,7 @@ fn optional_asr_entries(models_root: &Path, settings: &Settings) -> Vec<ModelEnt
             memory_basis: format!(
                 "{} Pinned download is {package} bytes across {} files; runtime is sherpa-onnx CPU.",
                 resource_manager::estimate_basis(model.id),
-                model.files.len()
+                target.files.len()
             ),
             guidance: if let Some(note) = runtime_note {
                 note
@@ -608,7 +609,7 @@ fn optional_asr_entries(models_root: &Path, settings: &Settings) -> Vec<ModelEnt
             // The release on disk: an older one stays until its update swaps in.
             revision: match crate::optional_asr::installed_release(models_root, model, Check::Background) {
                 crate::optional_asr::InstalledRelease::Previous(release) => release.revision,
-                _ => crate::optional_asr::effective_target(models_root, model).revision,
+                _ => target.revision,
             },
             quantization: "int8".into(),
             context_tokens: None, supported: true, stage: None,
@@ -795,14 +796,14 @@ fn punctuation_entry_with_status(models_root: &Path, model: crate::punctuation_m
     let package = if ready {
         model.package_bytes(models_root)
     } else {
-        model.pinned_bytes()
+        model.effective_pinned_bytes(models_root)
     };
     let (mut state, downloaded, total, error) = status_entry_state(id, status, available);
     if !diarization_model::AVAILABLE { state = "unavailable".into(); }
     let (downloaded, total) = if ready && downloaded == 0 && total == 0 {
         (package, package)
     } else if total == 0 {
-        (downloaded, model.download_bytes(models_root, Check::Background))
+        (downloaded, model.effective_download_bytes(models_root, Check::Background))
     } else {
         (downloaded, total)
     };
@@ -823,7 +824,7 @@ fn punctuation_entry_with_status(models_root: &Path, model: crate::punctuation_m
         memory_basis: format!(
             "CPU only. Estimated resident memory: about {} MB; model download about {} MB, plus the shared runtime when missing.",
             model.ram_estimate_bytes() / 1_000_000,
-            match model.pinned_bytes() { 0 => 303, bytes => (bytes + 500_000) / 1_000_000 },
+            match model.effective_pinned_bytes(models_root) { 0 => 303, bytes => (bytes + 500_000) / 1_000_000 },
         ),
         guidance: if model.is_format_head() {
             "Punctuation, capitals, written numbers and filler removal for speech models that do not bring their own; English only. SonoJot's own speech models include it already."
@@ -859,7 +860,7 @@ fn punctuation_entry_with_status(models_root: &Path, model: crate::punctuation_m
         installable: available,
         removable: model.path(models_root).exists(),
         used_by: Vec::new(),
-        revision: model.revision().unwrap_or_default().into(),
+        revision: model.effective_revision(models_root).unwrap_or_default(),
         quantization: "embedding-only int8".into(),
         context_tokens: None, supported: true, stage: None,
     }
@@ -1170,6 +1171,7 @@ fn mac_supported(id: &str) -> bool {
                 | crate::punctuation_model::V3_ID
                 | crate::punctuation_model::V4_ID
                 | crate::punctuation_model::P4_ID
+                | crate::punctuation_model::FORMAT_HEAD_ID
         )
 }
 
@@ -1258,6 +1260,12 @@ pub fn build_library(models_root: &Path, settings: &Settings) -> ModelLibrary {
             } else if model.id.starts_with("moonshine-") {
                 model.guidance = "English streaming speech on CPU. Installs the pinned Moonshine runtime and verified model weights.".into();
             }
+        } else if cfg!(all(windows, target_arch = "x86_64")) && model.state == "not-installed" {
+            if crate::optional_asr::is_optional(&model.id) || crate::whisper_catalog::is_whisper(&model.id) {
+                model.total_bytes += crate::optional_asr::runtime_download_bytes(models_root);
+            } else if crate::optional_llm::find(&model.id).is_some() && !crate::optional_llm::is_bonsai(&model.id) {
+                model.total_bytes += windows_llama_download_bytes(models_root);
+            }
         }
         model.deprecated = deprecated_model(&model.id);
         if crate::gpu_asr::is_gpu_model(&model.id)
@@ -1271,7 +1279,15 @@ pub fn build_library(models_root: &Path, settings: &Settings) -> ModelLibrary {
         models.splice(0..0, mac_entries(models_root, settings));
         for model in &mut models {
             if crate::optional_asr::is_parakeet(&model.id) || crate::sonojot_models::is_sonojot(&model.id) {
-                if model.state == "not-installed" { model.total_bytes += crate::optional_asr::runtime_download_bytes(models_root); }
+                if model.state == "not-installed" {
+                    model.total_bytes += crate::optional_asr::runtime_download_bytes(models_root);
+                    if crate::sonojot_models::is_sonojot(&model.id) {
+                        model.total_bytes += crate::punctuation_model::runtime_download_bytes(
+                            models_root,
+                            Check::Background,
+                        );
+                    }
+                }
             } else if !mac_supported(&model.id) {
                 // Files may exist (removable), but this Mac cannot run them.
                 model.supported = false;
@@ -1345,9 +1361,9 @@ pub fn build_library(models_root: &Path, settings: &Settings) -> ModelLibrary {
 // ---------------------------------------------------------------------------
 
 struct PinnedDownload {
-    relative: &'static str,
+    relative: String,
     bytes: u64,
-    sha256: &'static str,
+    sha256: String,
     url: String,
 }
 
@@ -1380,11 +1396,20 @@ fn describe_target(models_root: &Path, id: &str) -> Result<InstallTarget, String
             id: id.into(),
             dest_dir: package.path(models_root),
             optional_root: models_root.join("punctuation"),
-            files: package.pins().iter().map(|file| Ok(PinnedDownload {
-                relative: file.relative, bytes: file.bytes, sha256: file.sha256,
-                url: package.download_url(file)?,
-            })).collect::<Result<Vec<_>, String>>()?,
-            total_bytes: package.download_bytes(models_root, Check::Background),
+            files: package
+                .effective_pins(models_root)
+                .into_iter()
+                .map(|file| {
+                    let url = package.effective_download_url(models_root, &file.relative)?;
+                    Ok(PinnedDownload {
+                        relative: file.relative,
+                        bytes: file.bytes,
+                        sha256: file.sha256,
+                        url,
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?,
+            total_bytes: package.effective_download_bytes(models_root, Check::Background),
             needs_runtime: true,
         });
     }
@@ -1396,9 +1421,9 @@ fn describe_target(models_root: &Path, id: &str) -> Result<InstallTarget, String
             .ok_or("The app's Moonshine identity list could not be read. Repair SonoJot.")?
             .iter()
             .map(|file| PinnedDownload {
-                relative: file.name,
+                relative: file.name.into(),
                 bytes: file.bytes,
-                sha256: file.sha256,
+                sha256: file.sha256.into(),
                 url: format!("{base}/{}", file.name),
             })
             .collect();
@@ -1437,9 +1462,9 @@ fn describe_target(models_root: &Path, id: &str) -> Result<InstallTarget, String
             dest_dir: crate::mac_speech::model_dir(models_root, id),
             optional_root: crate::optional_asr::optional_root(models_root),
             files: vec![PinnedDownload {
-                relative: model.file,
+                relative: model.file.into(),
                 bytes: model.bytes,
-                sha256: model.sha256,
+                sha256: model.sha256.into(),
                 url: format!(
                     "https://huggingface.co/{}/resolve/{}/{}",
                     crate::mac_speech::REPO, model.revision, model.file
@@ -1462,9 +1487,9 @@ fn describe_target(models_root: &Path, id: &str) -> Result<InstallTarget, String
             files: diarization_model::FILES
                 .iter()
                 .map(|file| PinnedDownload {
-                    relative: file.relative,
+                    relative: file.relative.into(),
                     bytes: file.bytes,
-                    sha256: file.sha256,
+                    sha256: file.sha256.into(),
                     url: format!(
                         "https://huggingface.co/{}/resolve/{}/{}",
                         diarization_model::REPO, diarization_model::REVISION, file.relative
@@ -1480,9 +1505,9 @@ fn describe_target(models_root: &Path, id: &str) -> Result<InstallTarget, String
             return Err("Ternary Bonsai 2 requires the compatible PrismML llama.cpp runtime. The current Windows runtime package does not include its server binary yet.".into());
         }
         let files = vec![PinnedDownload {
-            relative: model.file.relative,
+            relative: model.file.relative.into(),
             bytes: model.file.bytes,
-            sha256: model.file.sha256,
+            sha256: model.file.sha256.into(),
             url: format!(
                 "https://huggingface.co/{}/resolve/{}/{}",
                 model.repo, model.revision, model.file.relative
@@ -1493,26 +1518,42 @@ fn describe_target(models_root: &Path, id: &str) -> Result<InstallTarget, String
             dest_dir: crate::optional_llm::model_dir(models_root, model.id),
             optional_root: crate::optional_asr::optional_root(models_root),
             files,
-            total_bytes: model.file.bytes + mac_runtime_download_bytes(models_root) + linux_runtime::llama_download_bytes(models_root),
+            total_bytes: model.file.bytes
+                + mac_runtime_download_bytes(models_root)
+                + linux_runtime::llama_download_bytes(models_root)
+                + windows_llama_download_bytes(models_root),
             needs_runtime: false,
         });
     }
     if let Some(model) = crate::optional_asr::find(id) {
-        let files = model
+        let target = crate::optional_asr::effective_target(models_root, model);
+        let files = target
             .files
-            .iter()
+            .into_iter()
             .map(|f| {
+                let url = crate::optional_asr::download_url_for(
+                    target.repo,
+                    &target.revision,
+                    target.id,
+                    &f.relative,
+                )
+                .ok_or(crate::optional_asr::UNPUBLISHED)?;
                 Ok(PinnedDownload {
                     relative: f.relative,
                     bytes: f.bytes,
                     sha256: f.sha256,
-                    url: crate::optional_asr::download_url(model, f)
-                        .ok_or(crate::optional_asr::UNPUBLISHED)?,
+                    url,
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
+        let mac_ort_bytes = if MAC_SHERPA && crate::sonojot_models::is_sonojot(model.id) {
+            crate::punctuation_model::runtime_download_bytes(models_root, Check::Blocking)
+        } else {
+            0
+        };
         let total = files.iter().map(|f| f.bytes).sum::<u64>()
-            + if linux_runtime::AVAILABLE || MAC_SHERPA { crate::optional_asr::runtime_download_bytes(models_root) } else { 0 };
+            + crate::optional_asr::runtime_download_bytes(models_root)
+            + mac_ort_bytes;
         return Ok(InstallTarget {
             id: id.to_owned(),
             dest_dir: crate::optional_asr::model_dir(models_root, model.id),
@@ -1528,7 +1569,7 @@ fn describe_target(models_root: &Path, id: &str) -> Result<InstallTarget, String
     // mapped into the job registry. Total is the pinned package size.
     if let Some(checkpoint) = crate::whisper_catalog::find(id) {
         let total = crate::whisper_catalog::package_bytes(checkpoint)
-            + if linux_runtime::AVAILABLE { crate::optional_asr::runtime_download_bytes(models_root) } else { 0 };
+            + crate::optional_asr::runtime_download_bytes(models_root);
         return Ok(InstallTarget {
             id: id.to_owned(),
             dest_dir: crate::whisper_catalog::model_dir(models_root, checkpoint.id),
@@ -1804,7 +1845,7 @@ fn install_inner(models_root: &Path, id: &str, cancel: &AtomicBool) -> Result<()
         let total = crate::whisper_catalog::find(id)
             .map(crate::whisper_catalog::package_bytes)
             .unwrap_or(0)
-            + if linux_runtime::AVAILABLE { crate::optional_asr::runtime_download_bytes(models_root) } else { 0 };
+            + crate::optional_asr::runtime_download_bytes(models_root);
         set_job_progress(id, 0, total);
         let result =
             crate::whisper_catalog::install_model(models_root, id, cancel, &|done, total| {
@@ -1882,14 +1923,35 @@ fn install_inner(models_root: &Path, id: &str, cancel: &AtomicBool) -> Result<()
         require_moonshine_runtime(models_root)?;
     }
     let is_diarization = id == diarization_model::ID;
-    if (linux_runtime::AVAILABLE || MAC_SHERPA) && target.needs_runtime && !is_diarization {
+    if target.needs_runtime && !is_diarization {
+        let sherpa_bytes = crate::optional_asr::runtime_download_bytes(models_root);
+        if sherpa_bytes > 0 {
+            set_job_stage(id, Some("speech runtime"));
+        }
         crate::optional_asr::ensure_runtime_with_cancel(models_root, cancel, &|done, _| {
             set_download_progress(id, done, target.total_bytes);
         })?;
+        // On Apple Silicon, SonoJot speech models run Granite CTC and/or bundled
+        // formatting against the shared ONNX Runtime dylib in optional/sherpa-runtime.
+        if MAC_SHERPA && crate::sonojot_models::is_sonojot(id) {
+            let ort_bytes =
+                crate::punctuation_model::runtime_download_bytes(models_root, Check::Blocking);
+            if ort_bytes > 0 {
+                set_job_stage(id, Some("ONNX Runtime"));
+            }
+            crate::optional_asr::ensure_punctuation_runtime(models_root, cancel, &|done, _| {
+                set_download_progress(
+                    id,
+                    sherpa_bytes.saturating_add(done),
+                    target.total_bytes,
+                );
+            })?;
+        }
+        set_job_stage(id, Some("model files"));
     }
     if target.needs_runtime && !is_diarization && !crate::optional_asr::runtime_ready(models_root) {
         return Err(
-            "The speech runtime is not installed. Install one speech model via Setup once to fetch the runtime, then retry this install."
+            "The speech runtime is not installed. Retry this install to download it automatically."
                 .into(),
         );
     }
@@ -1920,6 +1982,13 @@ fn install_inner(models_root: &Path, id: &str, cancel: &AtomicBool) -> Result<()
             return Ok(());
         }
     }
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    if crate::optional_llm::find(id).is_some() {
+        install_windows_llama_runtime(models_root, id, target.total_bytes, cancel)?;
+        if crate::cleanup::model_ready(models_root, id) {
+            return Ok(());
+        }
+    }
     crate::optional_asr::ensure_within(models_root, &target.dest_dir)?;
     if is_moonshine {
         crate::optional_asr::ensure_within(&target.optional_root, &target.dest_dir)?;
@@ -1945,7 +2014,10 @@ fn install_inner(models_root: &Path, id: &str, cancel: &AtomicBool) -> Result<()
     // A diarization folder that is present but unverified (installed returned
     // above) is repaired the same way.
     let repair_existing = target.dest_dir.exists()
-        && (cfg!(target_os = "macos") || linux_runtime::AVAILABLE || is_diarization || is_moonshine);
+        && (cfg!(any(windows, target_os = "macos"))
+            || linux_runtime::AVAILABLE
+            || is_diarization
+            || is_moonshine);
     if target.dest_dir.exists() && !repair_existing { return Err("This model is already installed.".into()); }
     // Staging under the optional root keeps activation atomic.
     let staging =
@@ -1981,7 +2053,7 @@ fn install_inner(models_root: &Path, id: &str, cancel: &AtomicBool) -> Result<()
         for file in &target.files {
             check_cancel(cancel)?;
             set_job_phase(id, Phase::Downloading, None);
-            let path = staging.join(file.relative);
+            let path = staging.join(&file.relative);
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent)
                     .map_err(|e| format!("Cannot prepare {}: {e}", file.relative))?;
@@ -1990,7 +2062,7 @@ fn install_inner(models_root: &Path, id: &str, cancel: &AtomicBool) -> Result<()
                 &file.url,
                 &path,
                 file.bytes,
-                file.sha256,
+                &file.sha256,
                 false,
                 "model",
                 done,
@@ -2005,12 +2077,12 @@ fn install_inner(models_root: &Path, id: &str, cancel: &AtomicBool) -> Result<()
         set_job_phase(id, Phase::Verifying, None);
         for file in &target.files {
             check_cancel(cancel)?;
-            if !crate::optional_asr::file_matches(
-                &staging.join(file.relative),
-                &crate::optional_asr::PinnedFile {
-                    relative: file.relative,
+            if !crate::optional_asr::pin_matches(
+                &staging.join(&file.relative),
+                crate::remote_models::FilePin {
+                    relative: &file.relative,
                     bytes: file.bytes,
-                    sha256: file.sha256,
+                    sha256: &file.sha256,
                 },
             )? {
                 return Err(format!(
@@ -2035,6 +2107,17 @@ fn install_inner(models_root: &Path, id: &str, cancel: &AtomicBool) -> Result<()
         if let Err(error) = fs::rename(&staging, &target.dest_dir) {
             if previous.exists() { let _ = fs::rename(&previous, &target.dest_dir); }
             return Err(format!("Cannot activate the downloaded model: {error}"));
+        }
+        // Write final-path verification receipts immediately so the very first
+        // dictation (including Setup's Ready practice box) sees Ready instead
+        // of Checking and never skips the bundled formatter.
+        for file in &target.files {
+            Check::Blocking.file(
+                models_root,
+                &target.dest_dir.join(&file.relative),
+                file.bytes,
+                &file.sha256,
+            );
         }
         // Keep the old damaged package for manual recovery. It is never loaded.
 
@@ -2113,6 +2196,114 @@ fn install_granite(models_root: &Path, cancel: &AtomicBool) -> Result<(), String
 pub(crate) fn install_linux_text(root: &Path, id: &str) -> Result<(), String> {
     crate::optional_llm::find(id).ok_or("Choose a downloadable text model.")?;
     install_inner(root, id, &AtomicBool::new(false))
+}
+
+pub(crate) fn windows_llama_download_bytes(root: &Path) -> u64 {
+    if cfg!(all(windows, target_arch = "x86_64"))
+        && !crate::cleanup::server_path(root).is_file()
+        && !crate::cleanup::cuda_server_path(root).is_file()
+    {
+        18_423_427
+    } else {
+        0
+    }
+}
+
+// Pinned official llama.cpp Windows x64 CPU release, shared by local notes and CPU Qwen3-ASR.
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub(crate) fn install_windows_llama_runtime(
+    root: &Path,
+    id: &str,
+    total: u64,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    if crate::cleanup::server_path(root).is_file() || crate::cleanup::cuda_server_path(root).is_file() {
+        return Ok(());
+    }
+    const BYTES: u64 = 18_423_427;
+    const SHA: &str = "47f6fe584bc8a6510c00f40ed103ec43db66a52f4eee23126b8379c9028fd107";
+    let parent = root.join("llama.cpp/runtime");
+    fs::create_dir_all(&parent).map_err(|e| format!("Cannot create llama.cpp runtime folder: {e}"))?;
+    crate::optional_asr::ensure_within(root, &parent)?;
+    let staging = parent.join(format!(".install-win-cpu-{}", crate::store::new_id()));
+    fs::create_dir(&staging).map_err(|e| e.to_string())?;
+    set_job_stage(id, Some("llama.cpp runtime"));
+    let result = (|| {
+        let archive_path = staging.join("runtime.zip");
+        set_job_phase(id, Phase::Downloading, None);
+        download_cancellable(
+            "https://github.com/ggml-org/llama.cpp/releases/download/b10900/llama-b10900-bin-win-cpu-x64.zip",
+            &archive_path,
+            BYTES,
+            SHA,
+            true,
+            "llama.cpp runtime",
+            0,
+            total,
+            id,
+            cancel,
+        )?;
+        set_job_phase(id, Phase::Verifying, None);
+        let unpacked = staging.join("files");
+        fs::create_dir(&unpacked).map_err(|e| format!("Cannot prepare llama.cpp runtime: {e}"))?;
+        let file = fs::File::open(&archive_path).map_err(|e| e.to_string())?;
+        let mut archive = zip::ZipArchive::new(file)
+            .map_err(|e| format!("Cannot read llama.cpp runtime archive: {e}"))?;
+        for index in 0..archive.len() {
+            check_cancel(cancel)?;
+            let mut entry = archive
+                .by_index(index)
+                .map_err(|e| format!("Cannot read llama.cpp runtime entry: {e}"))?;
+            if entry.is_dir() {
+                continue;
+            }
+            let name = entry
+                .name()
+                .map_err(|e| format!("Cannot read llama.cpp runtime entry: {e}"))?
+                .replace('\\', "/");
+            let relative = std::path::Path::new(&name);
+            if relative
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+            {
+                return Err("The llama.cpp runtime archive contains an unsafe path.".into());
+            }
+            let destination = unpacked.join(relative);
+            if let Some(dir) = destination.parent() {
+                fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
+            let mut output = fs::File::create(&destination).map_err(|e| e.to_string())?;
+            std::io::copy(&mut entry, &mut output).map_err(|e| e.to_string())?;
+        }
+        // Locate the directory holding llama-server.exe (archive root or single top folder).
+        let source = if unpacked.join("llama-server.exe").is_file() {
+            unpacked
+        } else {
+            fs::read_dir(&unpacked)
+                .map_err(|e| e.to_string())?
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .find(|p| p.is_dir() && p.join("llama-server.exe").is_file())
+                .ok_or_else(|| "The downloaded llama.cpp runtime is missing llama-server.exe.".to_string())?
+        };
+        check_cancel(cancel)?;
+        let dest = parent.join("win-x64-cpu");
+        let previous = parent.join(format!(".replaced-win-cpu-{}", crate::store::new_id()));
+        if dest.exists() {
+            crate::optional_asr::ensure_within(root, &dest)?;
+            fs::rename(&dest, &previous)
+                .map_err(|e| format!("Cannot prepare runtime repair: {e}"))?;
+        }
+        if let Err(error) = fs::rename(&source, &dest) {
+            if previous.exists() {
+                let _ = fs::rename(&previous, &dest);
+            }
+            return Err(format!("Cannot activate llama.cpp runtime: {error}"));
+        }
+        Ok(())
+    })();
+    let _ = fs::remove_dir_all(staging);
+    set_job_stage(id, Some("model files"));
+    result
 }
 
 pub(crate) fn mac_runtime_download_bytes(root: &Path) -> u64 {
@@ -2362,6 +2553,14 @@ fn install_bonsai(_models_root: &Path, _id: &str, _cancel: &AtomicBool) -> Resul
 
 /// Start returns promptly; poll `get_model_library` for progress.
 pub fn start_install(models_root: PathBuf, id: String) -> Result<(), String> {
+    start_install_with_finish(models_root, id, None)
+}
+
+fn start_install_with_finish(
+    models_root: PathBuf,
+    id: String,
+    on_finish: Option<Box<dyn FnOnce() + Send + 'static>>,
+) -> Result<(), String> {
     crate::download_consent::require_sherpa_runtime(&models_root, &id)?;
     let activity = resource_manager::begin_update_activity(resource_manager::UpdateActivity::Models)?;
     if cfg!(target_os = "macos") && (!cfg!(target_arch = "aarch64") || !mac_supported(&id)) {
@@ -2430,8 +2629,6 @@ pub fn start_install(models_root: PathBuf, id: String) -> Result<(), String> {
                 crate::optional_asr::model_ready(&models_root, &id)
             } else {
                 crate::cleanup::model_ready(&models_root, &id)
-                    || (!cfg!(target_os = "macos") && !linux_runtime::AVAILABLE
-                        && crate::optional_llm::optional_copy_ready(&models_root, &id))
             };
             if ready {
                 return Err("This model is already installed.".into());
@@ -2473,7 +2670,10 @@ pub fn start_install(models_root: PathBuf, id: String) -> Result<(), String> {
         .name(format!("model-install-{id}"))
         .spawn(move || {
             let _activity = activity;
-            install_blocking(models_root, worker_id, cancel)
+            install_blocking(models_root, worker_id, cancel);
+            if let Some(callback) = on_finish {
+                callback();
+            }
         })
     {
         let message = format!("Cannot start the install worker: {error}");
@@ -2839,6 +3039,7 @@ pub async fn get_model_library(
 
 #[tauri::command]
 pub async fn start_model_install(
+    app: tauri::AppHandle,
     state: tauri::State<'_, Arc<crate::app::Runtime>>,
     id: String,
 ) -> Result<ModelLibrary, String> {
@@ -2847,7 +3048,16 @@ pub async fn start_model_install(
         require_idle_snapshot(&runtime.snapshot()?)?;
         let (root, settings) = runtime_snapshot(&runtime)?;
         crate::download_consent::require_components(&runtime, &[&id])?;
-        start_install(root.clone(), id)?;
+        let finish_runtime = runtime.clone();
+        let finish_app = app.clone();
+        start_install_with_finish(
+            root.clone(),
+            id,
+            Some(Box::new(move || {
+                let _ = crate::optional_asr::refresh_snapshot(&finish_app, &finish_runtime);
+                finish_runtime.meetings.automatic_titles.wake();
+            })),
+        )?;
         let mut library = build_library(&root, &settings);
         crate::onboarding::show_queue(&runtime, &mut library);
         Ok(library)
@@ -3149,7 +3359,7 @@ mod tests {
                 assert_eq!(target.total_bytes, entry.total_bytes);
                 assert_eq!(target.files.len(), 3);
                 for (file, pin) in target.files.iter().zip(Package::V3.pins()) {
-                    assert_eq!((file.relative, file.bytes, file.sha256), (pin.relative, pin.bytes, pin.sha256));
+                    assert_eq!((file.relative.as_str(), file.bytes, file.sha256.as_str()), (pin.relative, pin.bytes, pin.sha256));
                     assert_eq!(file.url, Package::V3.download_url(pin).unwrap());
                     let revision = Package::V3.revision().unwrap();
                     assert!(file.url.starts_with(&format!("https://huggingface.co/SonoJot/sonojot-punct-v3/resolve/{revision}/")));

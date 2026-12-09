@@ -105,7 +105,7 @@ pub fn show_settings_page(app: &AppHandle, page: &str) -> Result<(), String> {
 /// The persistent tab reuses the original overlay. Capture lifetime never owns it.
 /// `temporary` marks an edge reveal: its grace clock starts once, then the edge
 /// watcher conceals it again. Every hidden tab stays discoverable at the edge.
-#[cfg_attr(target_os = "macos", allow(unreachable_code, unused_variables))]
+#[cfg_attr(any(target_os = "macos", target_os = "linux"), allow(unreachable_code, unused_variables))]
 pub fn set_screen_tab(
     app: &AppHandle,
     visible: bool,
@@ -114,7 +114,7 @@ pub fn set_screen_tab(
     capture: bool,
     temporary: bool,
 ) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         return crate::menu_panel::set_visible(app, visible, capture);
     }

@@ -2724,6 +2724,8 @@ impl Server {
         ));
         std::fs::create_dir_all(&slot_dir)
             .map_err(|e| format!("Cannot create the slot-erase directory: {e}"))?;
+        let ctx_size = local_context_tokens(model).to_string();
+        let threads = local_server_threads().to_string();
         command
             .args(["--model"])
             .arg(weights)
@@ -2735,11 +2737,11 @@ impl Server {
                 "--api-key",
                 &key,
                 "--ctx-size",
-                "4096",
+                &ctx_size,
                 "--threads",
-                "4",
+                &threads,
                 "--threads-batch",
-                "4",
+                &threads,
                 "--parallel",
                 "1",
                 "--n-gpu-layers",
@@ -3350,6 +3352,27 @@ pub fn stop_loaded_model(id: &str) {
     }
 }
 
+/// Context window for `llama-server`: 8192 for notes-capable models on hosts
+/// with at least 12 GiB RAM (or Bonsai), 4096 for small cleanup models or tight RAM.
+pub(crate) fn local_context_tokens(model: &str) -> u32 {
+    if crate::optional_llm::is_bonsai(model) {
+        return 8192;
+    }
+    if model == smart::MODEL_ID || !crate::optional_llm::roles_of(model).contains(&"notes") {
+        return 4096;
+    }
+    let ram_ok = crate::resource_manager::probe_hardware()
+        .total_ram_bytes
+        .is_some_and(|bytes| bytes >= 12u64 << 30);
+    if ram_ok { 8192 } else { 4096 }
+}
+
+fn local_server_threads() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get().clamp(2, 8))
+        .unwrap_or(4)
+}
+
 /// Optional local generation shares the dictation server. This entire call,
 /// including lock acquisition and cold loading, has a 60-second budget.
 /// The caller owns validation of generated content and any publication.
@@ -3364,7 +3387,16 @@ pub fn generate_local(
     if model == smart::MODEL_ID {
         return Err("Smart cleanup is available only through Clean dictation.".into());
     }
-    let budget = Budget::new(Duration::from_secs(if model == crate::optional_llm::PROOFREADER_ID { 180 } else { 60 }), &SystemClock);
+    let budget = Budget::new(
+        Duration::from_secs(if model == crate::optional_llm::PROOFREADER_ID
+            || crate::optional_llm::roles_of(model).contains(&"notes")
+        {
+            180
+        } else {
+            60
+        }),
+        &SystemClock,
+    );
     if cancel.load(Ordering::Acquire) {
         return Err("Local generation cancelled.".into());
     }

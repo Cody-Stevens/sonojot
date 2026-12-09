@@ -1,7 +1,7 @@
 const modifier =
   /^(ctrl|control|alt|option|super|meta|cmd|command|cmdorctrl|cmdorcontrol|commandorctrl|commandorcontrol|shift)$/i;
 export const shortcutHelp =
-  "Use Ctrl, Alt or Super with a key, or F1–F24. Esc keeps your shortcut.";
+  "Use Ctrl, Alt/Option, or Command/Super with a key, or F1–F24. Esc keeps your shortcut.";
 
 /** Shift alone must not turn an ordinary typing key into a global shortcut. */
 export function safeShortcut(value: string): boolean {

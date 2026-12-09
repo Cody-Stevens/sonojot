@@ -662,6 +662,8 @@ export const commandSchemas = {
   cancel_meeting: nothing,
   save_meeting: meetingDetailSchema,
   set_meeting_speaker_labels: meetingDetailSchema,
+  rediarize_meeting: meetingDetailSchema,
+  generate_meeting_title: meetingDetailSchema,
   clean_meeting: meetingDetailSchema,
   delete_meeting: nothing,
   generate_notes: meetingDetailSchema,
@@ -837,6 +839,13 @@ export interface CommandArguments {
     id: string;
     enabled: boolean;
     confirmed: boolean;
+  };
+  rediarize_meeting: {
+    id: string;
+    confirmed: boolean;
+  };
+  generate_meeting_title: {
+    id: string;
   };
   delete_meeting: { id: string };
   generate_notes: { id: string; preset: NotesPreset; instructions: string };

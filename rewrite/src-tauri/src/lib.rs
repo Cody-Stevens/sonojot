@@ -357,6 +357,8 @@ pub fn run() {
             commands::save_meeting,
             commands::clean_meeting,
             commands::set_meeting_speaker_labels,
+            commands::rediarize_meeting,
+            commands::generate_meeting_title,
             commands::delete_meeting,
             commands::join_meetings,
             commands::meeting_speakers,
@@ -523,7 +525,7 @@ pub fn run() {
             let screen_tab = MenuItem::with_id(
                 app,
                 "screen-tab",
-                if cfg!(target_os = "macos") {
+                if cfg!(any(target_os = "macos", target_os = "linux")) {
                     "Dictation controls"
                 } else {
                     "Show screen tab"
@@ -555,12 +557,20 @@ pub fn run() {
                         "screen-tab" => {
                             let app = app.clone();
                             tauri::async_runtime::spawn_blocking(move || {
-                                // On Linux, Hyprland opens overlays with no_initial_focus;
-                                // pinning passively avoids stuck keyboard-focus state so the
-                                // drawer still collapses cleanly back to its lip afterwards.
-                                let focus = cfg!(not(target_os = "linux"));
+                                if cfg!(target_os = "linux") {
+                                    let open = runtime
+                                        .snapshot()
+                                        .map(|snapshot| snapshot.tab_visible)
+                                        .unwrap_or(false);
+                                    if let Err(error) =
+                                        runtime.apply_tab(&app, !open, Some(!open), false, !open)
+                                    {
+                                        runtime.report(&app, error);
+                                    }
+                                    return;
+                                }
                                 if let Err(error) =
-                                    runtime.apply_tab(&app, true, Some(true), focus, true)
+                                    runtime.apply_tab(&app, true, Some(true), true, true)
                                 {
                                     runtime.report(&app, error);
                                 }

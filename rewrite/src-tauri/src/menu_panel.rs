@@ -769,3 +769,188 @@ mod native {
 pub use native::{menu_host, observe_tray, pointer_on_sheet, set_visible, sync_capture, toggle_allowed};
 #[cfg(target_os = "macos")]
 pub(crate) use native::to_window_space_y;
+
+#[cfg(target_os = "linux")]
+mod linux_native {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    };
+    use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+    const LABEL: &str = "overlay";
+    const TITLE: &str = "SonoJot screen tab";
+    const MENU_WIDTH: i32 = 600;
+    const IDLE_HEIGHT: i32 = 48;
+    const RECORDING_HEIGHT: i32 = 78;
+
+    static SHOWN: AtomicBool = AtomicBool::new(false);
+    static LAST_CAPTURE: AtomicBool = AtomicBool::new(false);
+    // Cached Hyprland layout frame (x, y, w, h) for hover detection without IPC jitter.
+    static LAST_FRAME: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
+
+    fn panel_height(capture: bool) -> i32 {
+        if capture { RECORDING_HEIGHT } else { IDLE_HEIGHT }
+    }
+
+    fn create_panel(app: &AppHandle, capture: bool) -> Result<WebviewWindow, String> {
+        let height = panel_height(capture);
+        let window = WebviewWindowBuilder::new(
+            app,
+            LABEL,
+            WebviewUrl::App("index.html?view=overlay&presentation=menubar".into()),
+        )
+        .title(TITLE)
+        .inner_size(f64::from(MENU_WIDTH), f64::from(height))
+        .min_inner_size(1.0, 1.0)
+        .resizable(true)
+        .decorations(false)
+        .transparent(true)
+        .background_color(tauri::window::Color(0, 0, 0, 0))
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .focusable(false)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+        resize_gtk(&window, MENU_WIDTH, height);
+        Ok(window)
+    }
+
+    fn resize_gtk(window: &WebviewWindow, width: i32, height: i32) {
+        let handle = window.clone();
+        let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
+        let scheduled = window.run_on_main_thread(move || {
+            use gtk::prelude::{ContainerExt, GtkWindowExt, WidgetExt};
+            if let Ok(gtk_window) = handle.gtk_window() {
+                gtk_window.set_accept_focus(false);
+                gtk_window.set_size_request(1, 1);
+                if let Some(child) = gtk_window.children().into_iter().next() {
+                    child.set_size_request(1, 1);
+                }
+                gtk_window.resize(width, height);
+            }
+            let _ = tx.send(());
+        });
+        if scheduled.is_ok() {
+            let _ = rx.recv_timeout(std::time::Duration::from_millis(250));
+        }
+    }
+
+    fn place_panel(app: &AppHandle, window: &WebviewWindow, height: i32) {
+        if crate::hyprland::active() {
+            if let Some((x, y, w, h)) = crate::hyprland::panel_anchor_layout(MENU_WIDTH, height) {
+                if let Ok(mut frame) = LAST_FRAME.lock() {
+                    *frame = Some((x, y, w, h));
+                }
+                let _ = crate::hyprland::place_window(TITLE, x, y, w, h);
+            }
+            return;
+        }
+        if crate::linux_desktop::can_place_windows() {
+            let monitor = app
+                .primary_monitor()
+                .ok()
+                .flatten()
+                .or_else(|| app.available_monitors().ok().and_then(|m| m.into_iter().next()));
+            if let Some(monitor) = monitor {
+                let scale = monitor.scale_factor();
+                let pw = (f64::from(MENU_WIDTH) * scale).round() as u32;
+                let ph = (f64::from(height) * scale).round() as u32;
+                let mx = monitor.position().x;
+                let my = monitor.position().y;
+                let mw = monitor.size().width as i32;
+                let inset = monitor.work_area().position.y - my;
+                let top_inset = if inset > 0 && inset < monitor.size().height as i32 / 4 {
+                    inset
+                } else {
+                    0
+                };
+                let px = mx + ((mw - pw as i32) / 2).max(0);
+                let py = my + top_inset;
+                let _ = window.set_size(tauri::PhysicalSize::new(pw, ph));
+                let _ = window.set_position(tauri::PhysicalPosition::new(px, py));
+                if let Ok(mut frame) = LAST_FRAME.lock() {
+                    *frame = Some((px, py, pw as i32, ph as i32));
+                }
+            }
+        }
+    }
+
+    pub fn set_visible(app: &AppHandle, visible: bool, capture: bool) -> Result<(), String> {
+        if !visible {
+            SHOWN.store(false, Ordering::Release);
+            LAST_CAPTURE.store(false, Ordering::Release);
+            if let Some(window) = app.get_webview_window(LABEL) {
+                window.hide().map_err(|e| e.to_string())?;
+            }
+            return Ok(());
+        }
+        let was_shown = SHOWN.load(Ordering::Acquire);
+        let prev_capture = LAST_CAPTURE.load(Ordering::Acquire);
+        let window = match app.get_webview_window(LABEL) {
+            Some(window) => window,
+            None => create_panel(app, capture)?,
+        };
+        let height = panel_height(capture);
+        if !was_shown || prev_capture != capture {
+            resize_gtk(&window, MENU_WIDTH, height);
+        }
+        if !was_shown {
+            window.show().map_err(|e| e.to_string())?;
+        }
+        if !was_shown || prev_capture != capture {
+            place_panel(app, &window, height);
+        }
+        SHOWN.store(true, Ordering::Release);
+        LAST_CAPTURE.store(capture, Ordering::Release);
+        Ok(())
+    }
+
+    pub fn sync_capture(app: &AppHandle, capture: bool) {
+        if !SHOWN.load(Ordering::Acquire) {
+            return;
+        }
+        if LAST_CAPTURE.swap(capture, Ordering::AcqRel) == capture {
+            return;
+        }
+        let Some(window) = app.get_webview_window(LABEL) else {
+            return;
+        };
+        let height = panel_height(capture);
+        resize_gtk(&window, MENU_WIDTH, height);
+        place_panel(app, &window, height);
+    }
+
+    pub fn pointer_on_sheet(app: &AppHandle) -> bool {
+        if !SHOWN.load(Ordering::Acquire) {
+            return false;
+        }
+        if crate::hyprland::active() {
+            let Some((cx, cy)) = crate::hyprland::cursor_position() else {
+                return false;
+            };
+            let Some((x, y, w, h)) = LAST_FRAME.lock().ok().and_then(|f| *f) else {
+                return false;
+            };
+            return cx >= x && cy >= y && cx < x + w && cy < y + h;
+        }
+        let Some(window) = app.get_webview_window(LABEL) else {
+            return false;
+        };
+        let (Ok(cursor), Ok(pos), Ok(size)) = (
+            window.cursor_position(),
+            window.outer_position(),
+            window.outer_size(),
+        ) else {
+            return false;
+        };
+        let (cx, cy) = (cursor.x as i32, cursor.y as i32);
+        cx >= pos.x && cy >= pos.y && cx < pos.x + size.width as i32 && cy < pos.y + size.height as i32
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub use linux_native::{pointer_on_sheet, set_visible, sync_capture};

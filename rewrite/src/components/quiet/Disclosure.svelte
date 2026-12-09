@@ -46,18 +46,23 @@
     display: flex;
     align-items: center;
     gap: 14px;
-    padding: 15px 0;
+    width: 100%;
+    padding: 15px 10px;
     cursor: pointer;
     list-style: none;
     user-select: none;
     border-radius: var(--r-inner);
+    transition: background-color var(--motion-control) linear;
+  }
+  .disclosure-summary:hover {
+    background-color: var(--well);
   }
   .disclosure-summary::-webkit-details-marker {
     display: none;
   }
   .disclosure-summary:focus-visible {
     outline: 2px solid var(--focus);
-    outline-offset: 2px;
+    outline-offset: -2px;
   }
   .disclosure-title {
     font-size: 16px;

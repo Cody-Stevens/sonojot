@@ -326,7 +326,9 @@
     >
       <span class="choice-dot" aria-hidden="true"></span>
       <span class="option-copy"
-        >{model.name}{#if model.trainingRequired}<small class="quiet-tag amber"
+        >{model.name}{#if role === "notes" && recommended[0]?.id === model.id}<small
+            class="quiet-tag">Recommended</small
+          >{/if}{#if model.trainingRequired}<small class="quiet-tag amber"
             >MAY TRAIN ON TEXT</small
           >{/if}</span
       >

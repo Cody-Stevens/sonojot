@@ -776,6 +776,57 @@ export function createMeetingSession() {
     });
     if (detail && selected?.id === id) accept(detail);
   }
+  async function rediarize(): Promise<boolean> {
+    const id = selected?.id;
+    if (!id || processingBlocked || app.busy("meeting-speakers")) return false;
+    const detail = await app.perform(
+      "meeting-speakers",
+      async () => {
+        try {
+          return await call("rediarize_meeting", {
+            id,
+            confirmed: false,
+          });
+        } catch (failure: unknown) {
+          if (errorMessage(failure) !== speakerLabelsReplaceEdits)
+            throw failure;
+          const replace = await app.confirm(
+            "Replace your transcript edits?",
+            "Detecting speakers rebuilds the transcript from the recording's recognized speech. Any cleaned copy is also replaced.",
+            "Replace edits",
+            true,
+          );
+          return replace
+            ? await call("rediarize_meeting", {
+                id,
+                confirmed: true,
+              })
+            : undefined;
+        }
+      },
+      "Speakers detected.",
+    );
+    if (detail && selected?.id === id) {
+      accept(detail);
+      return true;
+    }
+    return false;
+  }
+  async function generateTitle(): Promise<boolean> {
+    const id = selected?.id;
+    if (!id || processingBlocked) return false;
+    const detail = await app.perform(
+      "meeting-notes",
+      () => call("generate_meeting_title", { id }),
+      "Title updated.",
+    );
+    if (detail && selected?.id === id) {
+      accept(detail);
+      await refresh();
+      return true;
+    }
+    return false;
+  }
   async function cancel(): Promise<void> {
     const id = selected?.id;
     if (!id) return;
@@ -1240,7 +1291,9 @@ export function createMeetingSession() {
     sourceName,
     transcribe,
     generateNotes,
+    generateTitle,
     setSpeakerLabels,
+    rediarize,
     cancel,
     remove,
     exportFile,

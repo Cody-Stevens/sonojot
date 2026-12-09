@@ -1749,6 +1749,20 @@ fn text_request_body(
     body
 }
 
+fn cap_effort(effort: Option<&str>, max_effort: Option<&str>) -> Option<String> {
+    let effort = effort?;
+    let Some(cap) = max_effort else {
+        return Some(effort.to_owned());
+    };
+    let rank = |name: &str| REASONING_EFFORTS.iter().position(|e| *e == name);
+    // REASONING_EFFORTS is ordered highest-first (max=0 .. none=6), so a
+    // larger index means lower reasoning effort.
+    match (rank(effort), rank(cap)) {
+        (Some(e), Some(c)) if e < c => Some(cap.to_owned()),
+        _ => Some(effort.to_owned()),
+    }
+}
+
 fn text_request(
     store: &Store,
     model: &str,
@@ -1757,9 +1771,22 @@ fn text_request(
     max_tokens: u32,
     cancel: &AtomicBool,
 ) -> serde_json::Value {
+    text_request_with_effort_cap(store, model, system, prompt, max_tokens, None, cancel)
+}
+
+fn text_request_with_effort_cap(
+    store: &Store,
+    model: &str,
+    system: &str,
+    prompt: &str,
+    max_tokens: u32,
+    max_effort: Option<&str>,
+    cancel: &AtomicBool,
+) -> serde_json::Value {
     let reasoning = model_reasoning_fresh(store, model, cancel);
     let curated = curated_effort(store, model);
-    let (budget, effort) = request_reasoning(curated.as_deref(), reasoning.as_ref(), max_tokens);
+    let capped = cap_effort(curated.as_deref(), max_effort);
+    let (budget, effort) = request_reasoning(capped.as_deref(), reasoning.as_ref(), max_tokens);
     text_request_body(model, system, prompt, budget, effort)
 }
 
@@ -2088,6 +2115,18 @@ pub fn generate_local_held(
     generate_local_with_snapshot(root, snapshot, system, prompt, max_tokens, cancel)
 }
 
+/// Returns the active OpenRouter text model if OpenRouter is selected for
+/// notes, connected with a saved key, and has a valid model configured.
+pub fn openrouter_notes_ready(store: &Store) -> Option<String> {
+    let _guard = store.lock().ok()?;
+    let ai = load_unlocked(store).ok()?;
+    if ai.backend != AiBackend::OpenRouter || ai.model.is_empty() || !valid_model(&ai.model) {
+        return None;
+    }
+    load_key_unlocked(store).ok()?;
+    Some(ai.model)
+}
+
 /// Cloud generation when the caller already holds no lease (cloud needs none).
 /// Uses only the snapshotted model/consent; identical validation to the
 /// per-request path.
@@ -2097,6 +2136,18 @@ pub fn generate_cloud_held(
     system: &str,
     prompt: &str,
     max_tokens: u32,
+    cancel: &AtomicBool,
+) -> Result<String, String> {
+    generate_cloud_held_with_effort_cap(store, snapshot, system, prompt, max_tokens, None, cancel)
+}
+
+pub fn generate_cloud_held_with_effort_cap(
+    store: &Store,
+    snapshot: &NotesSnapshot,
+    system: &str,
+    prompt: &str,
+    max_tokens: u32,
+    max_effort: Option<&str>,
     cancel: &AtomicBool,
 ) -> Result<String, String> {
     check_cancel(cancel)?;
@@ -2113,7 +2164,15 @@ pub fn generate_cloud_held(
         let _guard = store.lock()?;
         load_key_unlocked(store)?
     };
-    let body = text_request(store, &snapshot.cloud_model, system, prompt, max_tokens, cancel);
+    let body = text_request_with_effort_cap(
+        store,
+        &snapshot.cloud_model,
+        system,
+        prompt,
+        max_tokens,
+        max_effort,
+        cancel,
+    );
     let value = network(cancel, async {
         request_json(
             attribution(client(Duration::from_secs(120))?.post(COMPLETIONS_URL))

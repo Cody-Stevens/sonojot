@@ -25,6 +25,13 @@
 }
 .ui-card.row-card {
   padding: 0 18px;
+  overflow: hidden;
+}
+.ui-card.row-card > .ui-disclosure > .disclosure-summary {
+  width: calc(100% + 36px);
+  margin-inline: -18px;
+  padding: 15px 18px;
+  border-radius: 0;
 }
 .ui-card.flush {
   padding: 0;
@@ -44,24 +51,29 @@
   content: "";
   position: absolute;
   top: 0;
-  inset-inline: 10px;
+  inset-inline: 18px;
   border-top: 1px solid var(--line);
   pointer-events: none;
+  transition: opacity var(--motion-control) linear;
+}
+.settings-link:is(:hover, :focus-visible)::before,
+.settings-link:is(:hover, :focus-visible) + .settings-link::before {
+  opacity: 0;
 }
 
 /* Settings and navigation doors inside a row-card. */
 .settings-link {
   display: grid;
   grid-template-columns: 200px minmax(0, 1fr) 16px;
-  width: calc(100% + 20px);
-  margin-inline: -10px;
+  width: calc(100% + 36px);
+  margin-inline: -18px;
   align-items: center;
   gap: 16px;
-  padding: 16px 10px;
+  padding: 16px 18px;
   position: relative;
   background: transparent;
   border: 0;
-  border-radius: var(--r-inner);
+  border-radius: 0;
   text-align: left;
   transition: background-color var(--motion-control) linear;
 }
@@ -70,7 +82,7 @@
 }
 .settings-link:focus-visible {
   outline: 2px solid var(--focus);
-  outline-offset: 1px;
+  outline-offset: -2px;
 }
 .settings-link strong {
   font-weight: 600;
@@ -173,7 +185,9 @@
 .option-row:hover + .option-row::before {
   opacity: 0;
 }
-.option-row:hover:not(.chosen) {
+.option-row:hover:not(.chosen):not(:has(.card-choose:disabled)):not(
+    :has(.option-choose:disabled)
+  ) {
   background-color: var(--card);
   background-image: var(--paper-image);
   background-size: var(--paper-tile-size);
@@ -238,7 +252,9 @@
     background-color var(--motion-control) linear,
     box-shadow var(--motion-control) var(--ease-settle);
 }
-.quiet-option + .quiet-option::before {
+.quiet-option + .quiet-option::before,
+.local-row + .local-row > .quiet-option::before,
+.online-model + .online-model > .quiet-option::before {
   content: "";
   position: absolute;
   top: 0;
@@ -251,7 +267,13 @@
 .quiet-option.chosen + .quiet-option::before,
 .quiet-option[aria-pressed="true"] + .quiet-option::before,
 .quiet-option:hover::before,
-.quiet-option:hover + .quiet-option::before {
+.quiet-option:hover + .quiet-option::before,
+.local-row:has(> .quiet-option:is(:hover, .chosen, [aria-pressed="true"]))
+  + .local-row
+  > .quiet-option::before,
+.online-model:has(> .quiet-option:is(:hover, .chosen, [aria-pressed="true"]))
+  + .online-model
+  > .quiet-option::before {
   opacity: 0;
 }
 .quiet-option.chosen,
@@ -266,6 +288,16 @@
   background-position: top left;
   background-blend-mode: multiply;
   box-shadow: var(--raise-sm);
+}
+.studio[data-material="off"]
+  .option-row:hover:not(.chosen):not(:has(.card-choose:disabled)):not(
+    :has(.option-choose:disabled)
+  ),
+.studio[data-material="off"]
+  .quiet-option:hover:not(:disabled):not(.chosen):not([aria-pressed="true"]) {
+  background-color: var(--well);
+  background-image: none;
+  box-shadow: none;
 }
 .quiet-option:focus-visible {
   outline: 2px solid var(--focus);
@@ -392,6 +424,11 @@
   inset-inline: 18px;
   border-top: 1px solid var(--line);
   pointer-events: none;
+  transition: opacity var(--motion-control) linear;
+}
+.day-rule:is(:hover, :focus-within)::before,
+.day-rule:is(:hover, :focus-within) + .day-rule::before {
+  opacity: 0;
 }
 
 /* Concentric inline expansion pocket (Dictation, Words, On disk). */

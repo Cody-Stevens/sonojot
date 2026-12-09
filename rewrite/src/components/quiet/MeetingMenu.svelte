@@ -14,6 +14,8 @@
   import type { MeetingSyncStatus } from "../../lib/meeting-sync-status.svelte";
   import RemoteModelBadge from "../RemoteModelBadge.svelte";
   import { app } from "../../lib/app.svelte";
+  import { openRouter } from "../../lib/openrouter.svelte";
+  import { installed } from "../../lib/model-library";
   import { meetingBusy } from "../../lib/meeting-display";
   import type { MeetingSession } from "../../lib/meeting-session.svelte";
   let {
@@ -97,11 +99,37 @@
           disabled={session.processingBlocked}
           onclick={() => change("notes")}>Rewrite notes…</button
         >{/if}
+      {#if detail.hasTranscript}<button
+          class="quiet-option"
+          disabled={session.processingBlocked}
+          onclick={async () => {
+            close();
+            await session.generateTitle();
+          }}>Generate title</button
+        >{/if}
       <button
         class="quiet-option"
         disabled={session.transcribeBlocked}
         onclick={() => change("transcribe")}>Transcribe again…</button
       >
+      {#if detail.hasAudio && detail.hasTranscript && session.speakerModel && installed(session.speakerModel)}<button
+          class="quiet-option"
+          disabled={session.processingBlocked}
+          onclick={async () => {
+            close();
+            await session.rediarize();
+          }}>Detect speakers</button
+        >{:else if detail.hasAudio && detail.hasTranscript && session.speakerLabelsAvailable && session.speakerModel && !installed(session.speakerModel)}<button
+          class="quiet-option"
+          disabled={session.speakerInstallDisabled}
+          onclick={async () => {
+            close();
+            await session.installSpeakerLabels();
+          }}
+          >{session.speakerInstallPending
+            ? "Installing speaker labels…"
+            : "Install speaker labels…"}</button
+        >{/if}
       {#if detail.speakerCount >= 2}<div class="speaker-toggle">
           <span>Speaker names</span><Toggle
             label="Speaker names"
@@ -232,13 +260,26 @@
             {notesInstructionsError(session.notePreset, session.instructions)}
           </p>{/if}
       {/if}
-      <p class="field-help">
-        {session.aiSettings?.backend === "openrouter"
-          ? session.aiSettings.model
-          : session.modelName(app.snapshot.settings.notesModel)}
-        {#if session.aiSettings?.backend === "openrouter"}<RemoteModelBadge
-          />{/if}
-      </p>
+      <div class="notes-model-row">
+        <p class="field-help">
+          {session.aiSettings?.backend === "openrouter"
+            ? session.aiSettings.model
+            : session.modelName(app.snapshot.settings.notesModel)}
+          {#if session.aiSettings?.backend === "openrouter"}<RemoteModelBadge
+            />{/if}
+        </p>
+        <button
+          class="text-action"
+          disabled={session.processingBlocked}
+          onclick={() => {
+            close();
+            openRouter.open("notes");
+          }}
+          >{session.aiSettings?.backend === "openrouter"
+            ? "Change online model…"
+            : "Use OpenRouter…"}</button
+        >
+      </div>
       <button
         class="button primary"
         disabled={session.processingBlocked ||
@@ -338,8 +379,19 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 14px 8px;
+    padding: 14px;
     border-bottom: 1px solid var(--line);
+  }
+  .notes-model-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin: 8px 0 10px;
+  }
+  .notes-model-row p {
+    margin: 0;
   }
   select,
   textarea {

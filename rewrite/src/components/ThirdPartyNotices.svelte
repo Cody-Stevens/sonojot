@@ -31,13 +31,13 @@
     if (event.currentTarget.open) void loadNotices();
   }}
 >
-  <summary data-text-surface="emboss">Credits and licenses</summary>
+  <summary data-native-type>Credits and licenses</summary>
   {#if expanded}
     <p class="body-copy spaced" data-text-surface="flat">
       Licenses and credits for the app and its optional downloads.
     </p>
     <details class="license" data-text-surface="flat">
-      <summary>Read the Source Serif font license</summary>
+      <summary data-native-type>Read the Source Serif font license</summary>
       <pre>{fontLicense}</pre>
     </details>
     {#if loading}

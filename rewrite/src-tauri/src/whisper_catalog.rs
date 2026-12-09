@@ -601,14 +601,12 @@ pub fn install_model(
     }
     #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
     {
-        let runtime_bytes = if cfg!(target_os = "linux") { crate::optional_asr::runtime_download_bytes(models_root) } else { 0 };
-        if cfg!(target_os = "linux") {
-            crate::optional_asr::ensure_runtime_with_cancel(models_root, cancel, &|done, _| {
-                progress(done, runtime_bytes + package_bytes(m));
-            })?;
-        }
+        let runtime_bytes = crate::optional_asr::runtime_download_bytes(models_root);
+        crate::optional_asr::ensure_runtime_with_cancel(models_root, cancel, &|done, _| {
+            progress(done, runtime_bytes + package_bytes(m));
+        })?;
         if !crate::optional_asr::runtime_ready(models_root) {
-            return Err("Install an existing optional speech model first so the verified CPU runtime is present; Whisper reuses that runtime.".into());
+            return Err("Could not prepare the verified CPU speech runtime; retry this install.".into());
         }
         if model_ready(models_root, m.id) {
             return Ok(());

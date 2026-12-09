@@ -531,10 +531,10 @@ fn menu_tuck(snapshot: &Snapshot, pointer_on_sheet: bool) -> MenuTuck {
 }
 
 /// How long a delivered dictation stays readable before the sheet tucks up.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 const MENU_TUCK_GRACE: std::time::Duration = std::time::Duration::from_millis(1200);
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn schedule_menu_tuck(app: &AppHandle) {
     let app = app.clone();
     let _ = std::thread::Builder::new().name("menu-sheet-tuck".into()).spawn(move || {
@@ -701,9 +701,9 @@ impl Runtime {
         let last_published = String::new();
         let snapshot = Snapshot {
             local_proofreader_available: false,
-            // The menu bar icon is the idle control. The sheet stays closed until
-            // a click or a new recording.
-            tab_visible: !cfg!(target_os = "macos") && !settings.start_tab_hidden,
+            // On macOS and Linux the top-bar icon is the idle control. The
+            // sheet stays closed until a click or a new recording.
+            tab_visible: !cfg!(any(target_os = "macos", target_os = "linux")) && !settings.start_tab_hidden,
             can_copy_last: !last_published.is_empty(),
             settings,
             // CoreAudio can block while inspecting an unavailable device.
@@ -866,7 +866,7 @@ impl Runtime {
 
     pub fn emit(&self, app: &AppHandle) {
         if let Ok(value) = self.snapshot() {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             crate::menu_panel::sync_capture(app, tab_capture(&value));
             let _ = app.emit("app-state", value);
             self.update_tray(app);
@@ -922,7 +922,7 @@ impl Runtime {
         if focus && !windows::screen_tab_has_focus(app) {
             *lock(&self.tab_target)? = platform::capture_paste_target();
         }
-        let expanded = if cfg!(target_os = "macos") {
+        let expanded = if cfg!(any(target_os = "macos", target_os = "linux")) {
             visible
         } else {
             visible && expanded.unwrap_or(self.snapshot()?.tab_expanded)
@@ -955,11 +955,11 @@ impl Runtime {
 
     /// The top-edge poll found the hidden tab: show it expanded without
     /// focus. The edge watcher conceals it once it sits empty past its grace.
-    #[cfg_attr(target_os = "macos", allow(unreachable_code, unused_variables))]
+    #[cfg_attr(any(target_os = "macos", target_os = "linux"), allow(unreachable_code, unused_variables))]
     pub fn reveal_temporary_tab(&self, app: &AppHandle, generation: u64) -> Result<(), String> {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
-            // The menu bar icon is always discoverable. There is no top-edge dwell.
+            // The top-bar icon is always discoverable. There is no top-edge dwell.
             return Ok(());
         }
         let _gate = lock(&self.tab_gate)?;
@@ -1058,14 +1058,14 @@ impl Runtime {
     /// visible tab collapses back to its lip without waiting on a reveal grace.
     pub fn on_capture_finished(&self, app: &AppHandle) {
         windows::on_tab_capture_finished();
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         schedule_menu_tuck(app);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let _ = app;
     }
 
-    /// macOS: tuck the menu-bar sheet a recording dropped down back up.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    /// macOS and Linux: tuck the menu-bar sheet a recording dropped down back up.
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
     fn tuck_menu_sheet(&self, app: &AppHandle, pointer_on_sheet: bool) -> Result<MenuTuck, String> {
         let _gate = lock(&self.tab_gate)?;
         let snapshot = self.snapshot()?;
@@ -1089,7 +1089,9 @@ impl Runtime {
         let _gate = lock(&self.tab_gate)?;
         let snapshot = self.snapshot()?;
         let capture = tab_capture(&snapshot);
-        let focus = snapshot.tab_expanded && windows::screen_tab_has_focus(app);
+        let focus = !cfg!(any(target_os = "macos", target_os = "linux"))
+            && snapshot.tab_expanded
+            && windows::screen_tab_has_focus(app);
         windows::set_screen_tab(
             app,
             snapshot.tab_visible,
@@ -1661,6 +1663,8 @@ pub fn model_catalog(root: &std::path::Path) -> Vec<Model> {
         for model in &mut models {
             if crate::mac_speech::find(&model.id).is_none()
                 && !crate::llama_asr::is_metal(&model.id)
+                && !crate::optional_asr::is_parakeet(&model.id)
+                && !crate::sonojot_models::is_sonojot(&model.id)
                 && !matches!(model.id.as_str(), "lfm2.5-1.2b" | "lfm2.5-2.6b" | "qwen3-4b-instruct-2507" | "local-rules" | crate::optional_llm::SMART_CLEANUP_ID) {
                 model.installable = false;
             }

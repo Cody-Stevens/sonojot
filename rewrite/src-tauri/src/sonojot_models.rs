@@ -175,7 +175,19 @@ pub(crate) fn route(models_root: &Path, speech_model: &str) -> Route {
     match find(speech_model).map(|model| model.formatting) {
         Some(Formatting::BundledHead { tier, file }) => {
             let model_dir = crate::optional_asr::model_dir(models_root, speech_model);
-            let directory = Path::new(file).parent().map_or(model_dir.clone(), |parent| model_dir.join(parent));
+            let directory = Path::new(file)
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .map_or(model_dir.clone(), |parent| model_dir.join(parent));
+            // Allow future remote model updates (models/latest.json) to upgrade
+            // a BundledHead model to FHv2-T without requiring an app update.
+            for candidate in [&directory, &model_dir] {
+                if candidate.join(crate::punctuation::format_head::FHV2_GRAPH_FILE).is_file()
+                    && candidate.join(crate::punctuation::format_head::FHV2_RECIPE_FILE).is_file()
+                {
+                    return Route::BundledFhv2 { directory: candidate.clone() };
+                }
+            }
             Route::Bundled { directory, tier }
         }
         Some(Formatting::BundledFhv2 { file }) => {

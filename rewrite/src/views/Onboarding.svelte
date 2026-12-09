@@ -764,7 +764,7 @@
                   disabled={micBusy}
                   onclick={startMicrophone}>Try microphone again</button
                 >{/if}
-              {#if micError}<button
+              {#if micError && (mac || app.snapshot.capabilities.platform === "windows")}<button
                   class="button quiet"
                   onclick={() => permission("microphone")}
                   >{mac
@@ -799,10 +799,14 @@
         <div class="tab-explanation">
           <BrandMark />
           <p data-text-surface="flat">
-            The screen tab opens recording controls at the top of your display.
-            You can also open SonoJot from the {mac
-              ? "menu bar"
-              : "system tray"}.
+            {#if mac || app.snapshot.capabilities.platform === "linux"}
+              Recording controls drop down from the top bar while you dictate
+              and tuck back away when you finish. You can also open SonoJot from
+              the {mac ? "menu bar" : "top bar"}.
+            {:else}
+              The screen tab opens recording controls at the top of your display.
+              You can also open SonoJot from the system tray.
+            {/if}
           </p>
         </div>
         <Card class="tour-card ui-card startup-card">
@@ -919,7 +923,7 @@
         <div class="downloads-head">
           <p data-text-surface="flat">
             {firstRun
-              ? "Uncheck anything to add it later in Settings → On disk."
+              ? "Uncheck anything to add it later in Settings → Advanced → On disk."
               : "Check anything you want to download now."}
           </p>
         </div>
@@ -1011,16 +1015,17 @@
                   ? "Listening…"
                   : "Preparing your words…"}
               </p>
-            {:else if !practiceReady}<p
-                class="field-help"
-                data-text-surface="flat"
-              >
+            {:else if !practiceReady}{@const anyDownloading = models.some(
+                (m) => downloadIds.includes(m.id) && installing(m),
+              )}<p class="field-help" data-text-surface="flat">
                 {!speechReady && !punctuationReady
-                  ? "Speech and punctuation are not ready yet."
+                  ? "Speech and formatting are not ready yet."
                   : !speechReady
                     ? "Speech is not ready yet."
-                    : "Punctuation is not ready yet."} Wait for the downloads, or
-                try dictation later.
+                    : "Formatting is not ready yet."}
+                {anyDownloading
+                  ? " Wait for the downloads, or try dictation later."
+                  : " Install it below or later in Settings → Advanced → On disk."}
               </p>{/if}
           </Card>
           <section class="ready-downloads" aria-label="Downloads">
@@ -1056,7 +1061,7 @@
                     : "Installing…"}
               </p>{/if}
             <p class="field-help" data-text-surface="flat">
-              Follow and retry downloads in Settings → On disk.
+              Follow and retry downloads in Settings → Advanced → On disk.
             </p>
           </section>
         </div>

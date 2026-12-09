@@ -64,6 +64,11 @@
     margin: 0;
     padding: 0;
     background: transparent;
+    transition: background-color var(--motion-control) linear;
+  }
+  .meeting-slip:hover,
+  .meeting-slip:focus-within {
+    background-color: var(--well);
   }
   .slip-open {
     display: flex;
@@ -77,11 +82,6 @@
     background: transparent;
     border: 0;
     box-shadow: none;
-    transition: background-color var(--motion-control) linear;
-  }
-  .slip-open:hover,
-  .meeting-slip:focus-within .slip-open {
-    background-color: var(--well);
   }
   .slip-open:focus-visible {
     outline: 2px solid var(--focus);

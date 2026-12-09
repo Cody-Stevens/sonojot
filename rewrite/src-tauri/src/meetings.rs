@@ -764,13 +764,212 @@ fn ensure_segments(result: &mut crate::asr::RecognitionResult) {
     }
 }
 
-/// Assign whole ASR segments; token timestamps are intentionally not inferred.
+/// Find the speaker covering timestamp `t` (exclusive winner if turns overlap,
+/// or nearest turn within 1.0s).
+fn turn_speaker_at(turns: &[crate::diarization::Turn], t: f64) -> Option<usize> {
+    let mut covering: Vec<usize> = turns
+        .iter()
+        .filter(|turn| t >= turn.start && t <= turn.end)
+        .map(|turn| turn.speaker)
+        .collect();
+    covering.sort_unstable();
+    covering.dedup();
+    if covering.len() == 1 {
+        return Some(covering[0]);
+    }
+    if covering.len() > 1 {
+        // Simultaneous overlap: prefer the turn that starts earliest/is longest covering t.
+        return turns
+            .iter()
+            .filter(|turn| t >= turn.start && t <= turn.end)
+            .max_by(|a, b| (a.end - a.start).total_cmp(&(b.end - b.start)))
+            .map(|turn| turn.speaker);
+    }
+    let mut best = None;
+    let mut nearest = f64::INFINITY;
+    for turn in turns {
+        let distance = (t - turn.end).max(turn.start - t).max(0.0);
+        if distance <= 1.0
+            && (distance < nearest || (distance == nearest && best.is_none_or(|s| turn.speaker < s)))
+        {
+            best = Some(turn.speaker);
+            nearest = distance;
+        }
+    }
+    best
+}
+
+/// Split long multi-speaker ASR segments along Nemotron turn boundaries so
+/// back-to-back speakers inside one recognition chunk stay separated.
+fn split_segments_by_turns(
+    raw: &mut crate::asr::RecognitionResult,
+    turns: &[crate::diarization::Turn],
+) {
+    if turns.len() < 2 || raw.segments.is_empty() {
+        return;
+    }
+    let mut next_id = raw.segments.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+    let mut expanded = Vec::with_capacity(raw.segments.len());
+    for segment in raw.segments.drain(..) {
+        let words: Vec<&str> = segment.text.split_whitespace().collect();
+        let (seg_start_f32, seg_end_f32) = segment_bounds(&segment);
+        let seg_start = f64::from(seg_start_f32);
+        let seg_end = f64::from(seg_end_f32);
+        let duration = seg_end - seg_start;
+        if words.len() < 4 || duration < 3.0 {
+            expanded.push(segment);
+            continue;
+        }
+        // Check if at least two distinct speakers have >= 0.75s of exclusive
+        // (non-overlapping) speech inside this segment.
+        let sample_steps = ((duration * 10.0).ceil() as usize).clamp(10, 600);
+        let step = duration / sample_steps as f64;
+        let mut exclusive = [0.0f64; 8];
+        for i in 0..sample_steps {
+            let t = seg_start + (i as f64 + 0.5) * step;
+            let mut active = [false; 8];
+            let mut count = 0usize;
+            let mut who = 0usize;
+            for turn in turns {
+                if turn.speaker < 8 && t >= turn.start && t <= turn.end && !active[turn.speaker] {
+                    active[turn.speaker] = true;
+                    count += 1;
+                    who = turn.speaker;
+                }
+            }
+            if count == 1 {
+                exclusive[who] += step;
+            }
+        }
+        let distinct_exclusive = exclusive.iter().filter(|&&sec| sec >= 0.75).count();
+        if distinct_exclusive < 2 {
+            expanded.push(segment);
+            continue;
+        }
+        // Collect timed raw_words falling inside this segment when available.
+        let timed: Vec<(f64, f64)> = raw
+            .raw_words
+            .iter()
+            .filter_map(|w| {
+                let (a, b) = w.time?;
+                let mid = (f64::from(a) + f64::from(b)) * 0.5;
+                (mid >= seg_start - 0.2 && mid <= seg_end + 0.2)
+                    .then_some((f64::from(a), f64::from(b)))
+            })
+            .collect();
+        let use_timed = timed.len() >= words.len() / 2 && timed.len() <= words.len().saturating_mul(2).max(1);
+        if !use_timed && (words.len() < 6 || duration < 5.0) {
+            expanded.push(segment);
+            continue;
+        }
+        let mut word_times: Vec<(f64, f64)> = Vec::with_capacity(words.len());
+        let mut word_speakers: Vec<Option<usize>> = Vec::with_capacity(words.len());
+        for i in 0..words.len() {
+            let (ws, we) = if use_timed {
+                let idx = (i * timed.len()) / words.len();
+                timed[idx.min(timed.len() - 1)]
+            } else {
+                let ws = seg_start + (i as f64 / words.len() as f64) * duration;
+                let we = seg_start + ((i + 1) as f64 / words.len() as f64) * duration;
+                (ws, we)
+            };
+            word_times.push((ws, we));
+            word_speakers.push(turn_speaker_at(turns, (ws + we) * 0.5));
+        }
+        // Fill gaps from previous/next assigned word speaker.
+        let mut last = None;
+        for spk in &mut word_speakers {
+            if spk.is_some() {
+                last = *spk;
+            } else {
+                *spk = last;
+            }
+        }
+        let mut next_spk = None;
+        for spk in word_speakers.iter_mut().rev() {
+            if spk.is_some() {
+                next_spk = *spk;
+            } else {
+                *spk = next_spk;
+            }
+        }
+        // Smooth single-word speaker islands surrounded by the same speaker.
+        for i in 1..word_speakers.len().saturating_sub(1) {
+            if word_speakers[i - 1] == word_speakers[i + 1] && word_speakers[i] != word_speakers[i - 1] {
+                word_speakers[i] = word_speakers[i - 1];
+            }
+        }
+        // Find split points and snap within +/-2 words to sentence punctuation.
+        let mut splits: Vec<usize> = Vec::new();
+        for i in 1..word_speakers.len() {
+            if word_speakers[i] != word_speakers[i - 1] {
+                splits.push(i);
+            }
+        }
+        if splits.is_empty() {
+            expanded.push(segment);
+            continue;
+        }
+        let sentence_end = |w: &str| {
+            let trimmed = w.trim_end_matches(['"', '\'', ')', ']']);
+            trimmed.ends_with('.') || trimmed.ends_with('?') || trimmed.ends_with('!')
+        };
+        let mut snapped = Vec::with_capacity(splits.len());
+        for split in splits {
+            let mut chosen = split;
+            for delta in [0isize, -1, 1, -2, 2] {
+                let cand = split as isize + delta;
+                if cand > 0 && (cand as usize) < words.len() && sentence_end(words[cand as usize - 1]) {
+                    chosen = cand as usize;
+                    break;
+                }
+            }
+            if snapped.last().is_none_or(|&prev| chosen > prev + 1) && chosen < words.len() {
+                snapped.push(chosen);
+            }
+        }
+        if snapped.is_empty() {
+            expanded.push(segment);
+            continue;
+        }
+        let mut start_idx = 0usize;
+        snapped.push(words.len());
+        for end_idx in snapped {
+            if end_idx <= start_idx {
+                continue;
+            }
+            let chunk_start = word_times[start_idx].0 as f32;
+            let chunk_end = word_times[end_idx - 1].1.max(word_times[start_idx].0) as f32;
+            let id = if start_idx == 0 {
+                segment.id
+            } else {
+                let allocated = next_id;
+                next_id += 1;
+                allocated
+            };
+            expanded.push(crate::asr::Segment {
+                id,
+                start_seconds: chunk_start,
+                end_seconds: Some(chunk_end),
+                speaker: None,
+                text: words[start_idx..end_idx].join(" "),
+                complete: segment.complete,
+            });
+            start_idx = end_idx;
+        }
+    }
+    raw.segments = expanded;
+}
+
+/// Assign ASR segments to detected voices, splitting long multi-speaker segments
+/// along Nemotron turn boundaries first.
 fn assign_speakers(
     raw: &mut crate::asr::RecognitionResult, turns: &[crate::diarization::Turn], mixed: bool,
 ) -> bool {
     let Some(first) = turns.first() else { return false; };
     ensure_segments(raw);
     raw.segments.sort_by(|a, b| a.start_seconds.total_cmp(&b.start_seconds));
+    split_segments_by_turns(raw, turns);
     let mut previous = None;
     let mut names = Vec::new();
     let mut labeled = false;
@@ -1528,6 +1727,201 @@ impl Meetings {
     }
     /// Rebuilds the transcript from the recognition that produced it, with or
     /// without numbered voices. Edits since then are replaced only when confirmed.
+    /// Re-run local Nemotron 3 speaker diarization on an already-transcribed
+    /// meeting without re-running speech recognition.
+    pub fn rediarize(&self, id: &str, confirmed: bool) -> Result<MeetingDetail, String> {
+        let _activity = crate::resource_manager::begin_update_activity(
+            crate::resource_manager::UpdateActivity::Meeting,
+        )?;
+        let models = self.store.models_dir();
+        if !crate::diarization_model::AVAILABLE {
+            return Err("Speaker labels are not available on this platform.".into());
+        }
+        if !crate::diarization_model::installed(&models) {
+            return Err("Install Speaker labels first to separate individual voices.".into());
+        }
+        let (audio, mixed, saved_json, segments, raw_text, guarded_text, saved_model, known_speaker) = {
+            let _guard = self.store.lock()?;
+            let record = self.read(id)?;
+            if busy(&record.detail.status) {
+                return Err("Finish or cancel the current meeting operation first.".into());
+            }
+            if record.detail.transcript.trim().is_empty() {
+                return Err("Transcribe this meeting before detecting speakers.".into());
+            }
+            let file = record
+                .recognition_file
+                .clone()
+                .ok_or("This meeting has no saved timing data. Transcribe it again first.")?;
+            let path = self.store.meetings_dir().join(format!("{id}.asr")).join(file);
+            let saved: Value = self.store.read(&path)?;
+            let text = saved
+                .get("guarded")
+                .unwrap_or(&saved["raw"])
+                .as_str()
+                .ok_or("Cannot read saved recognition text.")?
+                .to_owned();
+            let raw_text = saved["raw"]
+                .as_str()
+                .unwrap_or(&text)
+                .to_owned();
+            let segments: Vec<crate::asr::Segment> = serde_json::from_value(saved["segments"].clone())
+                .map_err(|e| format!("Cannot read saved transcript segments: {e}"))?;
+            let raw_preview = crate::asr::RecognitionResult {
+                raw_words: Vec::new(),
+                word_confidence: Vec::new(),
+                original_text: None,
+                text: text.clone(),
+                segments: segments.clone(),
+                completeness: crate::domain::RecognitionCompleteness::Complete,
+                warnings: Vec::new(),
+            };
+            let current = join::apply_speaker_names(
+                &publish(&raw_preview, record.detail.speaker_labels),
+                &record.speaker_names,
+            );
+            if !confirmed
+                && (record.detail.cleaned_transcript.is_some()
+                    || tidy_spaces(&record.detail.transcript) != tidy_spaces(&current))
+            {
+                return Err(SPEAKER_LABELS_REPLACE_EDITS.into());
+            }
+            let has_you = segments.iter().any(|s| s.speaker.as_deref() == Some("You"));
+            let system_audio = if has_you
+                && matches!(record.detail.source.as_str(), "both" | "legacy")
+                && record.source_media.is_none()
+            {
+                self.audio_for(&record, "system")?.filter(|p| p.is_file())
+            } else {
+                None
+            };
+            let (audio, mixed) = if let Some(system) = system_audio {
+                (system, false)
+            } else {
+                let mixed_path = self
+                    .audio_for(&record, "mixed")?
+                    .filter(|p| p.is_file())
+                    .ok_or("This meeting has no saved audio to analyze.")?;
+                (mixed_path, true)
+            };
+            let saved_model = saved["model"]
+                .as_str()
+                .unwrap_or(record.detail.transcription_model.as_deref().unwrap_or(""))
+                .to_owned();
+            let known_speaker = saved["knownSpeaker"].as_str().map(str::to_owned);
+            (audio, mixed, saved, segments, raw_text, text, saved_model, known_speaker)
+        };
+        let (_, token) = self.begin(id, "processing")?;
+        let turns_result = crate::diarization_process::run(&models, &audio, &self.store, &token);
+        let _guard = self.store.lock()?;
+        let mut operations = self
+            .operations
+            .lock()
+            .map_err(|_| "Meeting operation lock failed.")?;
+        if !operations
+            .get(id)
+            .is_some_and(|current| Arc::ptr_eq(current, &token))
+        {
+            return Err("The meeting operation is no longer current.".into());
+        }
+        operations.remove(id);
+        let mut record = self.read(id)?;
+        if token.load(Ordering::Acquire) || record.detail.status == "cancelled" {
+            return Err("Speaker detection cancelled.".into());
+        }
+        let turns = match turns_result {
+            Ok(turns) => turns,
+            Err(error) => {
+                record.detail.summary.status = completed_status(&record.detail).into();
+                record.detail.error = Some(error.clone());
+                self.write(&record)?;
+                return Err(error);
+            }
+        };
+        let mut you_segments = Vec::new();
+        let mut target_segments = Vec::new();
+        for mut seg in segments {
+            if !mixed && seg.speaker.as_deref() == Some("You") {
+                you_segments.push(seg);
+            } else {
+                seg.speaker = None;
+                target_segments.push(seg);
+            }
+        }
+        let mut target_raw = crate::asr::RecognitionResult {
+            raw_words: Vec::new(),
+            word_confidence: Vec::new(),
+            original_text: None,
+            text: guarded_text.clone(),
+            segments: target_segments,
+            completeness: crate::domain::RecognitionCompleteness::Complete,
+            warnings: Vec::new(),
+        };
+        assign_speakers(&mut target_raw, &turns, mixed);
+        let mut merged_segments = you_segments;
+        for seg in &mut target_raw.segments {
+            if !mixed {
+                seg.speaker.get_or_insert_with(|| "Other speakers".into());
+            }
+        }
+        merged_segments.extend(target_raw.segments);
+        merged_segments.sort_by(|a, b| a.start_seconds.total_cmp(&b.start_seconds));
+        let voices = detected_voices(&merged_segments);
+        if voices < 2 {
+            record.detail.summary.status = completed_status(&record.detail).into();
+            record.detail.error = None;
+            self.write(&record)?;
+            return Err(if mixed {
+                "Only one distinct voice was detected in this recording.".into()
+            } else {
+                "Only one distinct voice was detected on the remote audio channel.".into()
+            });
+        }
+        let updated = crate::asr::RecognitionResult {
+            raw_words: Vec::new(),
+            word_confidence: Vec::new(),
+            original_text: (raw_text != guarded_text).then_some(raw_text.clone()),
+            text: guarded_text.clone(),
+            segments: merged_segments,
+            completeness: crate::domain::RecognitionCompleteness::Complete,
+            warnings: Vec::new(),
+        };
+        let directory = self.store.meetings_dir().join(format!("{id}.asr"));
+        self.store.check_owned(&directory)?;
+        fs::create_dir_all(&directory)
+            .map_err(|e| format!("Cannot save updated speaker labels: {e}"))?;
+        let history = format!("{}.json", new_id());
+        let mut next_saved = serde_json::json!({
+            "createdAt": now(),
+            "raw": raw_text,
+            "segments": updated.segments,
+            "completeness": updated.completeness,
+            "warnings": saved_json.get("warnings").cloned().unwrap_or_else(|| serde_json::json!([])),
+            "model": saved_model,
+            "knownSpeaker": known_speaker,
+        });
+        if raw_text != guarded_text {
+            next_saved["guarded"] = serde_json::json!(&guarded_text);
+        }
+        self.store.write(&directory.join(&history), &next_saved)?;
+        let you_name = record.speaker_names.get("You").cloned();
+        record.speaker_names.clear();
+        if let Some(name) = you_name {
+            record.speaker_names.insert("You".into(), name);
+        }
+        record.recognition_file = Some(history);
+        record.detail.speaker_count = voices as u32;
+        record.detail.speaker_labels = true;
+        record.detail.transcript =
+            join::apply_speaker_names(&publish(&updated, true), &record.speaker_names);
+        record.detail.cleaned_transcript = None;
+        record.detail.summary.has_transcript = !record.detail.transcript.trim().is_empty();
+        record.detail.summary.status = completed_status(&record.detail).into();
+        record.detail.error = None;
+        self.write(&record)?;
+        Ok(record.detail)
+    }
+
     pub fn set_speaker_labels(
         &self,
         id: &str,
@@ -1854,6 +2248,60 @@ impl Meetings {
         let result = infer(&record.detail.transcript, instructions, &token);
         self.finish_operation(id, &token, result, true, None)
     }
+    /// Manual title generation triggered by the user from a meeting page.
+    /// Always runs (even when automatic naming is managed or the meeting
+    /// already has a title) and updates the title when generation succeeds.
+    pub fn generate_title_manual<F>(&self, id: &str, infer: F) -> Result<MeetingDetail, String>
+    where
+        F: FnOnce(&str, &AtomicBool) -> Result<String, String>,
+    {
+        let _activity = crate::resource_manager::begin_update_activity(
+            crate::resource_manager::UpdateActivity::Ai,
+        )?;
+        if self.get(id)?.transcript.trim().is_empty() {
+            return Err("Transcribe this meeting before generating a title.".into());
+        }
+        let (record, token) = self.begin(id, "generatingTitle")?;
+        if let Ok(settings) = self.store.load_settings() {
+            crate::resource_manager::configure(&settings);
+        }
+        let result = infer(&record.detail.transcript, &token);
+        let _guard = self.store.lock()?;
+        let mut operations = self
+            .operations
+            .lock()
+            .map_err(|_| "Meeting operation lock failed.")?;
+        if !operations
+            .get(id)
+            .is_some_and(|current| Arc::ptr_eq(current, &token))
+        {
+            return Err("The meeting operation is no longer current.".into());
+        }
+        operations.remove(id);
+        let mut current = self.read(id)?;
+        if token.load(Ordering::SeqCst) || current.detail.status == "cancelled" {
+            return Err("Meeting title generation cancelled.".into());
+        }
+        current.detail.summary.status = completed_status(&current.detail).into();
+        match result.and_then(|title| {
+            validate_title(&title)?;
+            Ok(title)
+        }) {
+            Ok(title) => {
+                current.detail.summary.title = title.trim().into();
+                current.automatic_title_pending = false;
+                current.detail.error = None;
+                self.write(&current)?;
+                Ok(current.detail)
+            }
+            Err(error) => {
+                current.detail.error = Some(error.clone());
+                self.write(&current)?;
+                Err(error)
+            }
+        }
+    }
+
     /// Title generation never replaces a user-supplied title or changes saved text.
     pub fn generate_title<F>(&self, id: &str, infer: F) -> Result<MeetingDetail, String>
     where
@@ -2796,6 +3244,22 @@ mod meeting_tests {
         point.segments.push(recognition("Lower index.", 5.5, 6.0).segments.remove(0));
         assign_speakers(&mut point, &[turn(4.0, 4.5, 5), turn(5.5, 6.0, 1)], false);
         assert_eq!(point.segments[0].speaker, point.segments[1].speaker);
+    }
+
+    #[test]
+    fn assign_speakers_splits_long_multi_speaker_segments_at_turn_boundaries() {
+        let mut raw = recognition(
+            "We should ship the desktop release on Friday morning. Sounds good, I will finish the installer checks tonight.",
+            0.0,
+            12.0,
+        );
+        let turns = [turn(0.0, 5.8, 0), turn(6.1, 12.0, 1)];
+        assert!(assign_speakers(&mut raw, &turns, true));
+        assert_eq!(raw.segments.len(), 2);
+        assert_eq!(raw.segments[0].speaker.as_deref(), Some("Speaker 1"));
+        assert_eq!(raw.segments[1].speaker.as_deref(), Some("Speaker 2"));
+        assert_eq!(raw.segments[0].text, "We should ship the desktop release on Friday morning.");
+        assert_eq!(raw.segments[1].text, "Sounds good, I will finish the installer checks tonight.");
     }
 
     #[test]

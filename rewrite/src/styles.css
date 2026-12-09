@@ -2145,7 +2145,19 @@ select option:focus-visible {
   .studio[data-theme="slate"][data-material="on"]
     .quiet-option:hover:not(:disabled):not([aria-pressed="true"]):not(.chosen),
   .studio[data-theme="slate"][data-material="on"]
-    .option-row:hover:not(.chosen) {
+    .option-row:hover:not(.chosen):not(:has(.card-choose:disabled)):not(
+      :has(.option-choose:disabled)
+    ),
+  .studio[data-theme="slate"][data-material="on"]
+    .picker-options
+    button:is(:hover, :focus-visible),
+  .studio[data-theme="slate"][data-material="on"]
+    select
+    option:is(:hover, :focus-visible):not(:checked),
+  .studio[data-theme="slate"][data-material="on"]
+    .speaker-label:is(:hover, :focus-visible):not(:disabled),
+  .studio[data-theme="slate"][data-material="on"]
+    .search-clear:hover:not(:disabled) {
     background-color: #1c2420;
     background-image: var(--paper-image);
     background-size: var(--paper-tile-size);
@@ -2358,8 +2370,23 @@ select {
     .search-bar,
     .row-pocket,
     .option-row,
-    .quiet-option
+    .quiet-option,
+    .picker-options button,
+    select option,
+    .speaker-label,
+    .search-clear
   ) {
+  background-image: none;
+  box-shadow: none;
+}
+.studio[data-material="off"]
+  :is(
+    .picker-options button:is(:hover, :focus-visible),
+    select option:is(:hover, :focus-visible):not(:checked),
+    .speaker-label:is(:hover, :focus-visible):not(:disabled),
+    .search-clear:hover:not(:disabled)
+  ) {
+  background-color: var(--well);
   background-image: none;
   box-shadow: none;
 }

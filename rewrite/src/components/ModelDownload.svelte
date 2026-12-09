@@ -94,7 +94,10 @@
       <button
         class="button"
         disabled={retryDisabled}
-        onclick={() => model && onretry(model)}>Retry</button
+        onclick={() => model && onretry(model)}
+        >{["not-installed", "available"].includes(model.state)
+          ? "Install"
+          : "Retry"}</button
       >
     {/if}
     {#if model.error && !errorShownElsewhere}<p

@@ -79,7 +79,7 @@ impl Plan {
     }
 
     /// What a failure is remembered against: the target files.
-    fn key(&self) -> String {
+    fn key(&self, root: &Path) -> String {
         match self {
             Plan::Speech { target, .. } => {
                 let tag = if !target.revision.is_empty() {
@@ -89,14 +89,30 @@ impl Plan {
                 };
                 format!("{}@{tag}", target.id)
             }
-            Plan::Cleanup { to, .. } => to.id().into(),
+            Plan::Cleanup { to, .. } => {
+                if let Some(remote) = (*to == Package::FormatHead)
+                    .then(|| crate::remote_models::active_release(root, crate::punctuation_model::FORMAT_HEAD_ID))
+                    .flatten()
+                {
+                    let tag = &remote.revision[..remote.revision.len().min(16)];
+                    format!("{}@{tag}", to.id())
+                } else {
+                    to.id().into()
+                }
+            }
         }
     }
 
     fn replaces(&self) -> Vec<String> {
         match self {
             Plan::Speech { target, .. } => vec![target.id.into()],
-            Plan::Cleanup { from, .. } => from.iter().map(|package| package.id().into()).collect(),
+            Plan::Cleanup { to, from } => {
+                if from.is_empty() {
+                    vec![to.id().into()]
+                } else {
+                    from.iter().map(|package| package.id().into()).collect()
+                }
+            }
         }
     }
 
@@ -107,6 +123,7 @@ impl Plan {
         }
     }
 
+    #[cfg(test)]
     fn note(&self) -> &str {
         match self {
             Plan::Speech { target, .. } => &target.update_note,
@@ -114,11 +131,22 @@ impl Plan {
         }
     }
 
+    fn note_for(&self, root: &Path) -> String {
+        match self {
+            Plan::Speech { target, .. } => target.update_note.clone(),
+            Plan::Cleanup { to, .. } => to.effective_update_note(root),
+        }
+    }
+
     fn download_bytes(&self, root: &Path, check: Check) -> u64 {
         match self {
             Plan::Speech { target, from } => changed_target_files(target, from).map(|file| file.bytes).sum(),
             Plan::Cleanup { to, .. } => {
-                if to.model_status(root, check).ready() { 0 } else { to.download_bytes(root, check) }
+                if to.model_status(root, check).ready() && !to.needs_remote_update(root, check) {
+                    0
+                } else {
+                    to.effective_download_bytes(root, check)
+                }
             }
         }
     }
@@ -173,7 +201,14 @@ fn cleanup_plan(root: &Path, check: Check) -> Option<Plan> {
     if !crate::diarization_model::AVAILABLE {
         return None;
     }
-    cleanup_plan_with(&|package| package.model_status(root, check).ready())
+    if let Some(plan) = cleanup_plan_with(&|package| package.model_status(root, check).ready()) {
+        return Some(plan);
+    }
+    let to = Package::offered();
+    if to.needs_remote_update(root, check) {
+        return Some(Plan::Cleanup { to, from: Vec::new() });
+    }
+    None
 }
 
 fn cleanup_plan_with(ready: &dyn Fn(Package) -> bool) -> Option<Plan> {
@@ -385,6 +420,67 @@ pub(crate) fn update_cleanup(
     progress: &dyn Fn(u64, u64),
     hooks: &Hooks<'_>,
 ) -> Result<(), Failure> {
+    let in_place = to.needs_remote_update(root, Check::Blocking);
+    if in_place {
+        // Wait for idle before replacing an installed standalone format head,
+        // backing up the working copy so a failed download or probe restores it.
+        loop {
+            (hooks.phase)("waiting");
+            if (hooks.idle)(to.id()) {
+                if let Ok(_gate) = optional_asr::try_install_gate() {
+                    if (hooks.idle)(to.id()) {
+                        let _activity = crate::resource_manager::begin_update_activity(
+                            crate::resource_manager::UpdateActivity::Models,
+                        )
+                        .map_err(Failure::Retry)?;
+                        crate::punctuation::release_cached();
+                        let dest = to.path(root);
+                        let parent = dest.parent().ok_or_else(|| Failure::Retry("Invalid punctuation folder.".into()))?;
+                        let backup = parent.join(format!(".backup-{}-{}", to.id(), crate::store::new_id()));
+                        let had_existing = dest.is_dir();
+                        if had_existing {
+                            fs::rename(&dest, &backup)
+                                .map_err(|e| Failure::Retry(format!("Cannot back up formatting package: {e}")))?;
+                        }
+                        (hooks.phase)("downloading");
+                        if let Err(e) = (hooks.install_cleanup)(to, cancel, progress) {
+                            remove_package(root, to);
+                            if had_existing {
+                                let _ = fs::rename(&backup, &dest);
+                            }
+                            return Err(if cancel.load(Ordering::Acquire) {
+                                Failure::Cancelled
+                            } else if e.contains("checksum") {
+                                Failure::Rejected(e)
+                            } else {
+                                Failure::Retry(e)
+                            });
+                        }
+                        (hooks.phase)("installing");
+                        if let Err(error) = (hooks.probe_cleanup)(to) {
+                            crate::punctuation::release_cached();
+                            remove_package(root, to);
+                            if had_existing {
+                                let _ = fs::rename(&backup, &dest);
+                            }
+                            return Err(Failure::Rejected(format!("{NOT_LOADED} ({error})")));
+                        }
+                        if had_existing && backup.is_dir() {
+                            let _ = fs::remove_dir_all(&backup);
+                        }
+                        for package in from {
+                            remove_package(root, *package);
+                        }
+                        crate::model_manager::invalidate_sizes();
+                        return Ok(());
+                    }
+                }
+            }
+            if !(hooks.pause)(cancel) {
+                return Err(Failure::Cancelled);
+            }
+        }
+    }
     let fresh = !(hooks.cleanup_ready)(to);
     if fresh {
         (hooks.phase)("downloading");
@@ -405,6 +501,7 @@ pub(crate) fn update_cleanup(
             if let Err(error) = (hooks.probe_cleanup)(to) {
                 // A package this update brought in goes; the old one keeps working.
                 if fresh {
+                    crate::punctuation::release_cached();
                     remove_package(root, to);
                 }
                 return Err(Failure::Rejected(format!("{NOT_LOADED} ({error})")));
@@ -415,6 +512,7 @@ pub(crate) fn update_cleanup(
                         crate::resource_manager::UpdateActivity::Models,
                     )
                     .map_err(|e| Failure::Retry(e))?;
+                    crate::punctuation::release_cached();
                     for package in from {
                         remove_package(root, *package);
                     }
@@ -454,8 +552,8 @@ struct Remembered {
     notified: Vec<String>,
 }
 
-fn remembered_key(plan: &Plan) -> String {
-    format!("{}@{}", plan.key(), env!("CARGO_PKG_VERSION"))
+fn remembered_key(root: &Path, plan: &Plan) -> String {
+    format!("{}@{}", plan.key(root), env!("CARGO_PKG_VERSION"))
 }
 
 fn load_remembered(root: &Path) -> Remembered {
@@ -474,7 +572,7 @@ fn save_remembered(root: &Path, state: &Remembered) {
 
 fn remember_rejection(root: &Path, plan: &Plan) {
     let mut state = load_remembered(root);
-    let key = remembered_key(plan);
+    let key = remembered_key(root, plan);
     if !state.rejected.contains(&key) {
         state.rejected.push(key);
         state.rejected.retain(|item| item.ends_with(env!("CARGO_PKG_VERSION")));
@@ -483,7 +581,7 @@ fn remember_rejection(root: &Path, plan: &Plan) {
 }
 
 fn rejected(root: &Path, plan: &Plan) -> bool {
-    load_remembered(root).rejected.contains(&remembered_key(plan))
+    load_remembered(root).rejected.contains(&remembered_key(root, plan))
 }
 
 /// Deliver one native OS notification per newly discovered non-automatic speech
@@ -540,7 +638,7 @@ fn notify_available_model_updates(app: &tauri::AppHandle, root: &Path, all: &[Pl
     let available: Vec<(String, String, String)> = all
         .iter()
         .filter(|plan| !plan.automatic() && plan.download_bytes(root, Check::Background) > 0)
-        .map(|plan| (plan.key(), plan.name().to_string(), plan.note().to_string()))
+        .map(|plan| (plan.key(root), plan.name().to_string(), plan.note_for(root)))
         .collect();
     let _ = notify_available_model_updates_with(root, &available, crate::flavor::SYNC_TEST, |title, body| {
         use tauri_plugin_notification::NotificationExt;
@@ -648,7 +746,7 @@ pub(crate) fn list(root: &Path) -> Vec<ModelUpdate> {
                 id: plan.id().into(),
                 replaces: plan.replaces(),
                 name: plan.name().into(),
-                note: plan.note().into(),
+                note: plan.note_for(root),
                 download_bytes: bytes,
                 automatic: plan.automatic(),
                 state: state.into(),
@@ -758,6 +856,9 @@ fn tick(runtime: &Arc<crate::app::Runtime>, app: &tauri::AppHandle) {
             if active {
                 return false;
             }
+            // Release any warm punctuation worker so open handles to a bundled
+            // format head do not block transactional folder swaps on Windows.
+            crate::punctuation::release_cached();
             if !loaded || !crate::resource_manager::request_asr_release() {
                 return true;
             }
@@ -847,6 +948,11 @@ fn tick(runtime: &Arc<crate::app::Runtime>, app: &tauri::AppHandle) {
         emit_updates_changed(app);
         crate::refresh_tray_updates(app, runtime);
     }
+    // If another model was approved while an update was running (and its WAKE
+    // signal was consumed by IDLE_POLL), schedule an immediate follow-up pass.
+    if approved().lock().is_ok_and(|set| !set.is_empty()) {
+        signal();
+    }
 }
 
 fn link_or_copy(source: &Path, target: &Path) -> Result<(), String> {
@@ -888,12 +994,22 @@ pub(crate) fn stage_probe_runtimes(root: &Path, staged: &Path, macos: bool) -> R
             }
         }
     }
+    // Carry the verified remote model manifest into the probe root so the child
+    // recognition and punctuation workers recognize staged remote pins.
+    for manifest_file in [crate::remote_models::CACHE_FILE, crate::remote_models::CACHE_SIG_FILE] {
+        let src = root.join(manifest_file);
+        if src.is_file() {
+            link_or_copy(&src, &staged.join(manifest_file))?;
+        }
+    }
     Ok(())
 }
 
 /// Load the staged speech model in the real recognition worker (its own
-/// process, as for dictation) and transcribe a second of quiet audio. The
-/// staged root borrows the installed speech runtime by link or copy.
+/// process, as for dictation) and transcribe a second of quiet audio. For
+/// SonoJot models, also verify their bundled formatting head loads cleanly in
+/// the punctuation helper. The staged root borrows the installed speech
+/// runtime by link or copy.
 pub(crate) fn probe_speech_in_worker(root: &Path, id: &str, staged: &Path) -> Result<(), String> {
     stage_probe_runtimes(root, staged, crate::diarization_model::MAC)?;
     let wav = staged.join("probe.wav");
@@ -912,7 +1028,19 @@ pub(crate) fn probe_speech_in_worker(root: &Path, id: &str, staged: &Path) -> Re
     let mut recognizer = crate::asr::Recognizer::load_interruptible(staged, id, &cancel)?;
     let result = crate::asr::transcribe_file_with(&mut recognizer, &wav, &cancel).map(drop);
     drop(recognizer);
-    result
+    result?;
+    if crate::sonojot_models::is_sonojot(id) {
+        // Record verification receipts in the throwaway root so Selection::for_speech
+        // sees the staged model as ready and actually probes its bundled formatter.
+        let _ = optional_asr::model_status(staged, id, Check::Blocking);
+        let selection = crate::punctuation::Selection::for_speech(staged, None, id);
+        if selection.has_head() {
+            crate::punctuation_worker::wait_ready(&selection, &cancel)
+                .map(drop)
+                .map_err(|failure| format!("bundled formatting failed probe: {failure:?}"))?;
+        }
+    }
+    Ok(())
 }
 
 /// Load the newly installed cleanup package in the real helper process.

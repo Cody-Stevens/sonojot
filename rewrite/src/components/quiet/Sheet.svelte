@@ -162,7 +162,10 @@
   .sheet-scroll {
     min-height: 0;
     overflow: auto;
-    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 8px;
   }
   @media (prefers-reduced-motion: reduce) {
     .quiet-sheet-dialog {

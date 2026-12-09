@@ -183,9 +183,9 @@ pub(crate) fn trust_target(target: &PasteTarget) -> crate::trust::locator::Targe
     }
 }
 
-/// For a click on the macOS menu bar sheet. The click can activate SonoJot
-/// before the command runs, so fall back to the app that was active just
-/// before SonoJot. Elsewhere this is `capture_paste_target`.
+/// For a click on the macOS or Linux menu-bar sheet. The click can activate
+/// SonoJot before the command runs, so fall back to the app that was active
+/// just before SonoJot. Elsewhere this is `capture_paste_target`.
 pub fn capture_paste_target_or_previous() -> Option<PasteTarget> {
     #[cfg(target_os = "macos")]
     {
@@ -193,7 +193,23 @@ pub fn capture_paste_target_or_previous() -> Option<PasteTarget> {
             crate::mac_paste::previous_external_pid().map(|pid| PasteTarget { pid })
         })
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        native::capture_target().or_else(|| {
+            if crate::linux_desktop::session() == crate::linux_desktop::Session::Hyprland {
+                crate::hyprland::previous_external_window().map(|window| PasteTarget {
+                    keys: window.paste_keys(),
+                    address: window.address,
+                    pid: window.pid,
+                    class: window.class,
+                    backend: LinuxBackend::Hyprland,
+                })
+            } else {
+                None
+            }
+        })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         native::capture_target()
     }

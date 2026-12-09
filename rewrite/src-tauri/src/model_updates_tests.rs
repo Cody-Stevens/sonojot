@@ -729,3 +729,24 @@ fn remote_manifest_offers_delta_update_and_marks_installed_current() {
     ));
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn stage_probe_runtimes_carries_signed_remote_manifest_into_probe_root() {
+    let root = temp_root("probe-manifest");
+    let staged = root.join("staged");
+    let runtime_dir = optional_asr::sherpa_runtime_dir(&root);
+    fs::create_dir_all(&runtime_dir).unwrap();
+    for file in optional_asr::RUNTIME_FILES {
+        let path = runtime_dir.join(file.relative);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(&path, b"runtime").unwrap();
+    }
+    fs::write(root.join(crate::remote_models::CACHE_FILE), b"{\"schema\":1,\"models\":{}}").unwrap();
+    fs::write(root.join(crate::remote_models::CACHE_SIG_FILE), b"sig").unwrap();
+    stage_probe_runtimes(&root, &staged, false).unwrap();
+    assert!(staged.join(crate::remote_models::CACHE_FILE).is_file());
+    assert!(staged.join(crate::remote_models::CACHE_SIG_FILE).is_file());
+    let _ = fs::remove_dir_all(&root);
+}

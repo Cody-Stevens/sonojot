@@ -5,7 +5,10 @@
   import { app } from "../lib/app.svelte";
   import { call } from "../lib/api";
   const settings = $derived(app.snapshot.settings);
-  const menuBar = $derived(app.snapshot.capabilities.platform === "macos");
+  const menuBar = $derived(
+    app.snapshot.capabilities.platform === "macos" ||
+      app.snapshot.capabilities.platform === "linux",
+  );
   const locked = $derived(!app.native || app.busy("settings"));
   const themeOptions = [
     { value: "fog" as const, label: "Fog" },

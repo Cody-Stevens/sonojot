@@ -839,11 +839,23 @@ impl Selection {
                 Route::Standalone { multilingual } => {
                     let package = crate::punctuation_model::selected_package(root, Check::Background);
                     let directory = package.map_or_else(|| crate::punctuation_model::path(root), |package| package.path(root));
-                    let head = (package == Some(crate::punctuation_model::Package::FormatHead)).then_some(format_head::HeadSelection {
-                        tier: HeadTier::Desktop,
-                        mode: if multilingual { format_head::HeadMode::SurfacePreserving } else { format_head::HeadMode::Auto },
-                        speech_model: None,
-                        variant: format_head::HeadVariant::Phase10,
+                    let head = (package == Some(crate::punctuation_model::Package::FormatHead)).then(|| {
+                        let fhv2 = directory.join(format_head::FHV2_GRAPH_FILE).is_file()
+                            && directory.join(format_head::FHV2_RECIPE_FILE).is_file();
+                        format_head::HeadSelection {
+                            tier: if fhv2 { HeadTier::Micro } else { HeadTier::Desktop },
+                            mode: if multilingual || fhv2 {
+                                format_head::HeadMode::SurfacePreserving
+                            } else {
+                                format_head::HeadMode::Auto
+                            },
+                            speech_model: None,
+                            variant: if fhv2 {
+                                format_head::HeadVariant::Fhv2
+                            } else {
+                                format_head::HeadVariant::Phase10
+                            },
+                        }
                     });
                     (directory, head)
                 }
@@ -864,8 +876,15 @@ impl Selection {
         let mut stamps: Vec<_> = match head {
             Some(head) if head.variant == format_head::HeadVariant::Fhv2 => [format_head::FHV2_GRAPH_FILE, format_head::FHV2_RECIPE_FILE]
                 .iter().map(|file| stamp(&directory.join(file))).collect(),
-            Some(head) => [format_head::graph_file(head.tier), format_head::VOCAB_FILE.into(), format_head::PROFILES_FILE.into()]
-                .iter().map(|file| stamp(&directory.join(file))).collect(),
+            Some(head) => {
+                let mut list: Vec<_> = [format_head::graph_file(head.tier), format_head::VOCAB_FILE.into(), format_head::PROFILES_FILE.into()]
+                    .iter().map(|file| stamp(&directory.join(file))).collect();
+                let thresholds = directory.join("format_head_thresholds.json");
+                if thresholds.exists() {
+                    list.push(stamp(&thresholds));
+                }
+                list
+            }
             None => crate::punctuation_model::FILES.iter().map(|file| stamp(&directory.join(file))).collect(),
         };
         if head.is_none() && (!overridden || directory.join("manifest.json").exists()) {
@@ -885,6 +904,10 @@ impl Selection {
 
     pub(crate) fn available(&self) -> bool {
         self.stamps.iter().all(Option::is_some)
+    }
+
+    pub(crate) fn has_head(&self) -> bool {
+        self.head.is_some()
     }
 
     /// The installed package folder this selection loads; None for the development override.

@@ -294,7 +294,15 @@ pub async fn queue_onboarding_download(
     crate::download_consent::require_components(&runtime, &[&id])?;
     let queued = {
         let _gate = lock(&MARKER_GATE)?;
-        queue_at(runtime.store.root(), &id)?
+        let persisted = queue_at(runtime.store.root(), &id)?;
+        if !persisted {
+            if let Ok(mut pending) = tour_queue().lock() {
+                if !pending.iter().any(|item| item == &id) {
+                    pending.push(id.clone());
+                }
+            }
+        }
+        true
     };
     if queued {
         resume_downloads(&app, &runtime);
@@ -469,8 +477,16 @@ fn acknowledge_recommendation(settings: &mut Settings, package: crate::punctuati
     }
 }
 
+fn tour_queue() -> &'static std::sync::Mutex<Vec<String>> {
+    static QUEUE: std::sync::OnceLock<std::sync::Mutex<Vec<String>>> = std::sync::OnceLock::new();
+    QUEUE.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
 pub(crate) fn cancel_queued(runtime: &Runtime, id: &str) -> Result<(), String> {
     let _gate = lock(&MARKER_GATE)?;
+    if let Ok(mut pending) = tour_queue().lock() {
+        pending.retain(|queued| queued != id);
+    }
     cancel_at(runtime.store.root(), id)
 }
 /// Append to an existing setup queue once. Never creates a setup marker, which
@@ -514,7 +530,9 @@ pub(crate) fn resume_downloads(app: &AppHandle, runtime: &Arc<Runtime>) {
                 }
                 let id = {
                     let _gate = lock(&MARKER_GATE)?;
-                    let id = read(r.store.root())?.and_then(|p| p.downloads.first().cloned());
+                    let id = read(r.store.root())?
+                        .and_then(|p| p.downloads.first().cloned())
+                        .or_else(|| tour_queue().lock().ok().and_then(|q| q.first().cloned()));
                     // Release ownership under the same gate used by queue writers.
                     if id.is_none() {
                         DOWNLOADING.store(false, Ordering::Release);
@@ -550,7 +568,10 @@ pub(crate) fn resume_downloads(app: &AppHandle, runtime: &Arc<Runtime>) {
                 }
                 let attempt = {
                     let _gate = lock(&MARKER_GATE)?;
-                    if !read(r.store.root())?.is_some_and(|p| p.downloads.contains(&id)) {
+                    let still_queued = read(r.store.root())?
+                        .is_some_and(|p| p.downloads.contains(&id))
+                        || tour_queue().lock().ok().is_some_and(|q| q.contains(&id));
+                    if !still_queued {
                         continue;
                     }
                     started.insert(id.clone());

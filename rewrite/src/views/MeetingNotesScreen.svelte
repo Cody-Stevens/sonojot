@@ -70,6 +70,12 @@
     models.find((model) => model.id === app.snapshot.settings.notesModel) ??
       models.find((model) => model.id === "qwen3-4b-instruct-2507"),
   );
+  const featuredLocalIds = new Set(["qwen3-4b-instruct-2507", "lfm2.5-1.2b"]);
+  const localNotesTag = (id: string): string => {
+    if (id === "qwen3-4b-instruct-2507") return "Higher quality";
+    if (id === "lfm2.5-1.2b") return "Fast & lightweight";
+    return "";
+  };
   const remote = $derived(ai.data?.backend === "openrouter");
   const online = $derived(catalog.find((model) => model.id === ai.data?.model));
   const locked = $derived(
@@ -210,7 +216,9 @@
   {/if}
   <SettingRow label="Name meetings automatically" layout="action">
     {#snippet info()}
-      <p>Uses a model on this computer after transcription.</p>
+      <p>
+        Uses your notes model (local or OpenRouter) after transcription.
+      </p>
     {/snippet}
     <Toggle
       label="Name meetings automatically"
@@ -274,7 +282,11 @@
           >{online?.name || ai.data?.model || "OpenRouter"}</strong
         >{#if ai.data?.connected}<span class="quiet-tag">Connected</span
           >{/if}</span
-      ><small>Online · OpenRouter</small></span
+      ><small
+        >{ai.data?.connected
+          ? "Online · OpenRouter"
+          : "Online · OpenRouter · great when local models are too large"}</small
+      ></span
     ><span class="option-meta">{onlineCostText}</span><span
       class="option-chevron"
       aria-hidden="true"><Icon name="chevron-right" size={15} /></span
@@ -289,16 +301,21 @@
     }}
   >
     {#if app.error}<p role="alert">{app.error}</p>{/if}
-    {#each models.filter((model) => allLocal || model.id === local?.id || installed(model)) as model (model.id)}<button
+    {#each models.filter((model) => allLocal || featuredLocalIds.has(model.id) || model.id === local?.id || installed(model)) as model (model.id)}<button
         class="quiet-option"
         aria-pressed={!remote && model.id === app.snapshot.settings.notesModel}
         disabled={locked || !model.supported || installing(model)}
         onclick={() => choose(model)}
         ><span class="choice-dot" aria-hidden="true"></span><span
           class="option-copy"
-          ><strong data-text-surface="emboss">{model.name}</strong><small
+          ><span class="option-title"
+            ><strong data-text-surface="emboss">{model.name}</strong
+            >{#if localNotesTag(model.id)}<span class="quiet-tag"
+                >{localNotesTag(model.id)}</span
+              >{/if}</span
+          ><small
             >{installed(model)
-              ? "Installed"
+              ? `Installed · ${formatBytes(model.diskBytes)}`
               : `${formatBytes(model.diskBytes)} download`}</small
           ></span
         ><MemoryBar

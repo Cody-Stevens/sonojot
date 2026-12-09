@@ -108,11 +108,12 @@ impl Meetings {
         } else {
             "import"
         };
+        let user_titled = title.is_some_and(|t| !t.trim().is_empty());
         let title = match title {
-            Some(title) => title.trim().to_owned(),
-            None => format!("{} (joined)", first.title.chars().take(1000).collect::<String>()),
+            Some(title) if !title.trim().is_empty() => title.trim().to_owned(),
+            _ => format!("{} (joined)", first.title.chars().take(1000).collect::<String>()),
         };
-        let created = self.create(&title, source, "importing", None, true)?;
+        let created = self.create(&title, source, "importing", None, user_titled)?;
         let id = created.summary.id.clone();
         let result = self.write_joined(&id, &parts, with_stems);
         let _guard = self.store.lock()?;

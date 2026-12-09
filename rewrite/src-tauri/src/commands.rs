@@ -396,10 +396,10 @@ pub async fn screen_tab_record(
     } else {
         None
     };
-    // macOS: the menu bar sheet is not captured at reveal, and clicking it can
+    // macOS and Linux: the menu-bar sheet is passive, and clicking it can
     // activate SonoJot first. Unless SonoJot's own window was in use, paste
     // into the app that was active before the click.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let target = if app
         .get_webview_window("main")
         .is_some_and(|window| window.is_focused().unwrap_or(false))
@@ -408,7 +408,7 @@ pub async fn screen_tab_record(
     } else {
         platform::capture_paste_target_or_previous()
     };
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let target = if windows::screen_tab_has_focus(&app) {
         lock(&runtime.tab_target)?.clone()
     } else {
@@ -1145,6 +1145,48 @@ pub fn set_meeting_speaker_labels(
     let result = state.meetings.set_speaker_labels(&id, enabled, confirmed)?;
     state.emit(&app);
     Ok(result)
+}
+#[tauri::command]
+pub async fn rediarize_meeting(
+    app: AppHandle,
+    state: AppStateHandle<'_>,
+    id: String,
+    confirmed: bool,
+) -> Result<MeetingDetail, String> {
+    let runtime = state.inner().clone();
+    crate::meeting_sync::ensure_audio(&app, &runtime.meetings, &id).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = runtime.meetings.rediarize(&id, confirmed);
+        runtime.emit(&app);
+        result
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn generate_meeting_title(
+    app: AppHandle,
+    state: AppStateHandle<'_>,
+    id: String,
+) -> Result<MeetingDetail, String> {
+    let runtime = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let snapshot = crate::ai::snapshot_notes_config(&runtime.store)?;
+        let result = runtime.meetings.generate_title_manual(&id, |transcript, cancel| {
+            runtime.emit(&app);
+            crate::meeting_ai::generate_title_with_snapshot(
+                &runtime.models_root,
+                &runtime.store,
+                &snapshot,
+                transcript,
+                cancel,
+            )
+        });
+        runtime.emit(&app);
+        result
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub fn delete_meeting(app: AppHandle, state: AppStateHandle<'_>, id: String) -> Result<(), String> {

@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
-#[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
+#[cfg(any(all(any(windows, target_os = "linux"), target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))]
 use std::{
     process::Command,
     thread,
@@ -93,7 +93,7 @@ fn validate_output(output: Output, seconds: f64) -> Result<Vec<Turn>, String> {
     Ok(output.turns)
 }
 
-#[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
+#[cfg(any(all(any(windows, target_os = "linux"), target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))]
 fn wait_for_worker(
     child: &mut crate::recognition::OwnedChild,
     cancel: &AtomicBool,
@@ -122,12 +122,12 @@ pub(crate) fn run(
     cancel: &AtomicBool,
 ) -> Result<Vec<Turn>, String> {
     crate::ai::check_cancel(cancel)?;
-    #[cfg(not(any(windows, all(target_os = "macos", target_arch = "aarch64"))))]
+    #[cfg(not(any(all(any(windows, target_os = "linux"), target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64"))))]
     {
         let _ = (models, audio, store);
         Err("Speaker labeling is not available on this platform.".into())
     }
-    #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
+    #[cfg(any(all(any(windows, target_os = "linux"), target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))]
     {
         let seconds = crate::recording::wav_duration(audio)?;
         if !seconds.is_finite() || seconds < 0.0 {

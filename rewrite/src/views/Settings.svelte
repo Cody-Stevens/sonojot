@@ -407,7 +407,7 @@
     font-size: 13px;
   }
   .advanced-doors {
-    margin-top: -14px;
+    margin: -14px 0 -4px;
   }
   :global(.advanced > .disclosure-summary) {
     display: grid;

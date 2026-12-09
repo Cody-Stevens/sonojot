@@ -185,6 +185,8 @@ struct Monitor {
     /// Left, top, right and bottom space held by bars, in layout pixels.
     #[serde(default)]
     reserved: [i32; 4],
+    #[serde(default)]
+    focused: bool,
 }
 
 fn one() -> f64 {
@@ -315,6 +317,38 @@ pub fn top_reserved_physical(x: i32, y: i32) -> i32 {
     (f64::from(inset) * monitor.scale).round() as i32
 }
 
+/// Compute the menu-bar sheet's layout frame `(x, y, width, height)` directly
+/// below the top bar on the monitor under the pointer (or the focused monitor),
+/// in Hyprland layout pixels.
+pub fn panel_anchor_layout(width: i32, height: i32) -> Option<(i32, i32, i32, i32)> {
+    let monitors = monitors();
+    if monitors.is_empty() {
+        return None;
+    }
+    let revealed = revealed_bar_monitors(&monitors);
+    let monitor = cursor_position()
+        .and_then(|(cx, cy)| monitor_at(&monitors, f64::from(cx), f64::from(cy)))
+        .or_else(|| monitors.iter().find(|m| m.focused))
+        .unwrap_or(&monitors[0]);
+    Some(panel_frame_on_monitor(monitor, &monitors, &revealed, width, height))
+}
+
+fn panel_frame_on_monitor(
+    monitor: &Monitor,
+    monitors: &[Monitor],
+    revealed: &[String],
+    width: i32,
+    height: i32,
+) -> (i32, i32, i32, i32) {
+    let mon_w = (f64::from(monitor.width) / monitor.scale).round() as i32;
+    let mon_h = (f64::from(monitor.height) / monitor.scale).round() as i32;
+    let inset = top_inset(monitor, monitors, revealed);
+    let x = monitor.x + ((mon_w - width) / 2).max(0);
+    let max_y = monitor.y + (mon_h - height).max(0);
+    let y = (monitor.y + inset).clamp(monitor.y, max_y);
+    (x, y, width, height)
+}
+
 #[derive(Deserialize)]
 struct Client {
     address: String,
@@ -385,9 +419,30 @@ fn opened_address(line: &str) -> Option<String> {
     address_ok(&address).then_some(address)
 }
 
+static LAST_EXTERNAL_WINDOW: std::sync::Mutex<Option<Window>> = std::sync::Mutex::new(None);
+
+/// The last non-SonoJot window focused in Hyprland, recorded from `activewindowv2>>`.
+/// Used when clicking Record inside the menu-bar sheet so delivery pastes back
+/// into the app the user was working in.
+pub fn previous_external_window() -> Option<Window> {
+    LAST_EXTERNAL_WINDOW.lock().ok().and_then(|slot| slot.clone())
+}
+
+fn record_active_external() {
+    let own = i64::from(std::process::id());
+    if let Some(window) = active_window() {
+        if window.pid != own {
+            if let Ok(mut slot) = LAST_EXTERNAL_WINDOW.lock() {
+                *slot = Some(window);
+            }
+        }
+    }
+}
+
 /// Follow Hyprland's event socket for the life of the app and give each of
-/// SonoJot's windows [`OWN_WINDOW_PROPS`] as it maps. Starts once; returns at
-/// once outside a Lua Hyprland session.
+/// SonoJot's windows [`OWN_WINDOW_PROPS`] as it maps. Also tracks the last
+/// external focused window for menu-bar paste-target recovery. Starts once;
+/// returns at once outside a Lua Hyprland session.
 pub fn watch_own_windows() {
     static STARTED: std::sync::Once = std::sync::Once::new();
     if !active() || !lua() {
@@ -401,6 +456,7 @@ pub fn watch_own_windows() {
             if let Some(stream) = events {
                 // Windows mapped before the listener connected.
                 own_addresses().iter().for_each(|address| apply_own_window_props(address));
+                record_active_external();
                 use std::io::BufRead;
                 for line in std::io::BufReader::new(stream).lines() {
                     let Ok(line) = line else { break };
@@ -408,6 +464,8 @@ pub fn watch_own_windows() {
                     // switch) re-applies rules and drops runtime props.
                     if bar_layer_event(&line) {
                         BAR_EPOCH.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    } else if line.starts_with("activewindowv2>>") {
+                        record_active_external();
                     } else if line.starts_with("configreloaded>>") {
                         own_addresses().iter().for_each(|address| apply_own_window_props(address));
                     } else if let Some(address) = opened_address(&line) {
@@ -549,10 +607,23 @@ fn place_address(
         });
         pos_ok && size_ok
     };
-    let Some(client) = placed(address) else { return Ok(()) };
-    if landed(&client) {
-        return Ok(());
+    // Give GTK a short window to handle xdg_toplevel.configure and commit the
+    // resized surface before treating the move as ignored.
+    let mut client = None;
+    for attempt in 0..6 {
+        client = placed(address);
+        if let Some(ref c) = client {
+            if landed(c) {
+                return Ok(());
+            }
+        } else {
+            return Ok(());
+        }
+        if attempt < 5 {
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
+    let Some(client) = client else { return Ok(()) };
     let pid = std::process::id();
     crate::recognition_diagnostics::event("hyprland-move-ignored", "hyprland", pid, 0, 0, u64::from(client.pinned));
     if client.pinned {
@@ -614,7 +685,9 @@ fn dispatch_resize(address: &str, width: i32, height: i32) -> Result<(), String>
 
 fn dispatch_move(address: &str, x: i32, y: i32) -> Result<(), String> {
     let command = if lua() {
-        format!("dispatch hl.dsp.window.move({{x={x}, y={y}, window=\"address:{address}\"}})")
+        format!(
+            "dispatch hl.dsp.window.move({{x={x}, y={y}, relative=false, window=\"address:{address}\"}})"
+        )
     } else {
         format!("dispatch movewindowpixel exact {x} {y},address:{address}")
     };
@@ -772,29 +845,31 @@ hl.window_rule({ match = { class = "^SonoJot$" }, border_size = 0, no_shadow = t
 pcall(hl.window_rule, { match = { class = "^SonoJot$" }, ["hyprbars:no_bar"] = true })
 local function sonojot_overlay(rule)
   if type(o) == "table" and type(o.window) == "function" then
+    local class_name = rule.match.class
     local title = rule.match.title
     rule.match = nil
-    o.window({ title = title }, rule)
+    o.window({ class = class_name, title = title }, rule)
   else
     hl.window_rule(rule)
   end
 end
-sonojot_overlay({ match = { class = "^SonoJot$", title = "^SonoJot (screen tab|cursor status)$" },
-  tag = "-default-opacity", float = true, pin = true, no_initial_focus = true,
+sonojot_overlay({ match = { class = "^SonoJot$", title = "^SonoJot screen tab$" },
+  tag = "-default-opacity", float = true, pin = true, no_initial_focus = true, no_follow_mouse = true,
+  border_size = 0, no_shadow = true, no_blur = true, no_anim = true, no_dim = true, opacity = "1 1" })
+sonojot_overlay({ match = { class = "^SonoJot$", title = "^SonoJot cursor status$" },
+  tag = "-default-opacity", float = true, pin = true, no_focus = true, no_initial_focus = true, no_follow_mouse = true,
   border_size = 0, no_shadow = true, no_blur = true, no_anim = true, no_dim = true, opacity = "1 1" })
 sonojot_overlay({ match = { class = "^SonoJot$", title = "^SonoJot doubtful words$" },
-  tag = "-default-opacity", float = true, pin = true, no_initial_focus = true,
+  tag = "-default-opacity", float = true, pin = true, no_initial_focus = true, no_follow_mouse = true,
   border_size = 0, no_shadow = true, no_blur = true, no_anim = true, no_dim = true })
-hl.window_rule({ match = { class = "^SonoJot$", title = "^SonoJot screen tab$" },
-  size = { 50, 26 }, move = { "(monitor_w-window_w)/2", "-200" } })
 hl.window_rule({ match = { class = "^SonoJot$", title = "^SonoJot cursor status$" }, size = { 48, 48 } })
 "#;
 
 const CONF_RULES: &str = r#"
 windowrule = border_size 0, no_shadow on, no_blur on, match:class ^SonoJot$
-windowrule = float on, pin on, no_initial_focus on, border_size 0, no_shadow on, no_blur on, no_anim on, no_dim on, opacity 1 1, match:class ^SonoJot$, match:title ^SonoJot (screen tab|cursor status)$
-windowrule = float on, pin on, no_initial_focus on, border_size 0, no_shadow on, no_blur on, no_anim on, no_dim on, match:class ^SonoJot$, match:title ^SonoJot doubtful words$
-windowrule = size 50 26, move ((monitor_w-window_w)/2) -200, match:class ^SonoJot$, match:title ^SonoJot screen tab$
+windowrule = float on, pin on, no_initial_focus on, no_follow_mouse on, border_size 0, no_shadow on, no_blur on, no_anim on, no_dim on, opacity 1 1, match:class ^SonoJot$, match:title ^SonoJot screen tab$
+windowrule = float on, pin on, no_focus on, no_initial_focus on, no_follow_mouse on, border_size 0, no_shadow on, no_blur on, no_anim on, no_dim on, opacity 1 1, match:class ^SonoJot$, match:title ^SonoJot cursor status$
+windowrule = float on, pin on, no_initial_focus on, no_follow_mouse on, border_size 0, no_shadow on, no_blur on, no_anim on, no_dim on, match:class ^SonoJot$, match:title ^SonoJot doubtful words$
 windowrule = size 48 48, match:class ^SonoJot$, match:title ^SonoJot cursor status$
 "#;
 
@@ -1006,7 +1081,7 @@ mod tests {
     #[test]
     fn an_auto_hiding_bar_keeps_its_height_above_the_tab() {
         let monitor = |name: &str, top: i32| Monitor {
-            name: name.into(), x: 0, y: 0, width: 1920, height: 1080, scale: 1.0, reserved: [0, top, 0, 0],
+            name: name.into(), x: 0, y: 0, width: 1920, height: 1080, scale: 1.0, reserved: [0, top, 0, 0], focused: false,
         };
         let monitors = [monitor("DP-1", 0), monitor("DP-2", 30)];
         let revealed = ["DP-1".to_string()];
@@ -1067,5 +1142,30 @@ mod tests {
         assert_eq!(window("st-256color", &["terminal*"]).paste_keys(), PasteKeys::CtrlShiftV);
         assert_eq!(window("st-256color", &[]).paste_keys(), PasteKeys::ClipboardOnly);
         assert_eq!(window("Wave", &[]).paste_keys(), PasteKeys::ClipboardOnly);
+    }
+
+    #[test]
+    fn overlay_rules_do_not_clamp_screen_tab_and_block_focus_stealing() {
+        assert!(!LUA_RULES.contains("size = { 50, 26 }"));
+        assert!(!CONF_RULES.contains("size 50 26"));
+        assert!(LUA_RULES.contains("no_follow_mouse = true"));
+        assert!(LUA_RULES.contains("no_focus = true"));
+        assert!(CONF_RULES.contains("no_follow_mouse on"));
+        assert!(CONF_RULES.contains("no_focus on"));
+        let monitor = Monitor {
+            name: "DP-1".into(),
+            x: 1920,
+            y: 0,
+            width: 3840,
+            height: 2160,
+            scale: 1.5,
+            reserved: [0, 30, 0, 0],
+            focused: true,
+        };
+        // Logical width = 3840 / 1.5 = 2560; centered x = 1920 + (2560 - 600) / 2 = 2900; y = 30.
+        assert_eq!(
+            panel_frame_on_monitor(&monitor, std::slice::from_ref(&monitor), &[], 600, 78),
+            (2900, 30, 600, 78)
+        );
     }
 }

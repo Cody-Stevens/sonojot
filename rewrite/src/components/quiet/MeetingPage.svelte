@@ -19,6 +19,11 @@
     syncGlyph,
   } from "../../lib/meeting-sync-status.svelte";
   import { parseTranscript } from "../../lib/meeting-transcript";
+  import {
+    parseNotesMarkdown,
+    type InlineSpan,
+  } from "../../lib/notes-markdown";
+  import { installed } from "../../lib/model-library";
   import { scrollEdges } from "../../lib/scroll-edges";
   let {
     session,
@@ -70,7 +75,7 @@
       session.recording ||
       app.busy("meeting-speakers"),
   );
-  const notesLines = $derived(session.notes.split(/\r?\n/));
+  const notesBlocks = $derived(parseNotesMarkdown(session.notes));
   const docTabs = [
     {
       value: "notes" as const,
@@ -373,13 +378,47 @@
               await tick();
               document.getElementById("meeting-notes")?.focus();
             }}
-            >{#each notesLines as line}{#if /^#{1,4}\s/.test(line)}<span
-                  class="notes-heading"
-                  data-text-surface="emboss"
-                  >{line.replace(/^#{1,4}\s+/, "")}</span
-                >{:else if /^[-*]\s/.test(line)}<span class="notes-bullet"
-                  >• {line.slice(2)}</span
-                >{:else}<span class="notes-line">{line || "\u00a0"}</span
+            >{#snippet inline(spans: InlineSpan[])}{#each spans as span}{#if span.kind === "strong"}<strong>{span.text}</strong
+                  >{:else if span.kind === "em"}<em>{span.text}</em
+                  >{:else if span.kind === "code"}<code class="notes-code"
+                    >{span.text}</code
+                  >{:else}{span.text}{/if}{/each}{/snippet}{#each notesBlocks as block}{#if block.kind === "heading"}<span
+                  class={`notes-heading level-${block.level}`}
+                  data-text-surface="emboss">{@render inline(block.spans)}</span
+                >{:else if block.kind === "task"}<span
+                  class="notes-task"
+                  class:checked={block.checked}
+                  style={block.indent
+                    ? `margin-left: ${12 + block.indent * 18}px`
+                    : undefined}
+                  ><span class="notes-check" aria-hidden="true"
+                    >{block.checked ? "☑" : "☐"}</span
+                  ><span class="notes-item-body"
+                    >{@render inline(block.spans)}</span
+                  ></span
+                >{:else if block.kind === "bullet"}<span
+                  class="notes-bullet"
+                  style={block.indent
+                    ? `margin-left: ${12 + block.indent * 18}px`
+                    : undefined}
+                  ><span class="notes-marker" aria-hidden="true">•</span><span
+                    class="notes-item-body">{@render inline(block.spans)}</span
+                  ></span
+                >{:else if block.kind === "ordered"}<span
+                  class="notes-bullet"
+                  style={block.indent
+                    ? `margin-left: ${12 + block.indent * 18}px`
+                    : undefined}
+                  ><span class="notes-marker">{block.marker}</span><span
+                    class="notes-item-body">{@render inline(block.spans)}</span
+                  ></span
+                >{:else if block.kind === "rule"}<span
+                  class="notes-rule"
+                  aria-hidden="true"
+                ></span>{:else if block.kind === "blank"}<span
+                  class="notes-blank">&nbsp;</span
+                >{:else}<span class="notes-line"
+                  >{@render inline(block.spans)}</span
                 >{/if}{/each}</button
           >{/if}
         {#if session.notes}<p class="generated-notice" data-text-surface="flat">
@@ -496,12 +535,45 @@
       onclose={() => (menu = null)}
     />{/if}
   {#if naming}{@const from = naming.from}{@const count =
-      speakerPassages.get(from) ?? 1}{@const name = speakerName.trim()}<Sheet
+      speakerPassages.get(from) ?? 1}{@const name = speakerName.trim()}{@const unseparatedOther =
+      from === "Other speakers" && detail.speakerCount < 2}<Sheet
       title={`Rename “${from}”`}
       anchor={naming.anchor}
       align="start"
       onclose={() => (naming = null)}
     >
+      {#if unseparatedOther}<div class="speaker-detect-box">
+          <p class="field-help">
+            “Other speakers” groups everyone on the call audio together.
+            {#if session.speakerModel && installed(session.speakerModel)}
+              Detect individual voices to label each person separately.
+            {:else if session.speakerLabelsAvailable}
+              Install Speaker labels to identify individual voices on calls.
+            {/if}
+          </p>
+          {#if session.speakerModel && installed(session.speakerModel) && detail.hasAudio}
+            <button
+              class="button small primary"
+              disabled={locked || session.processingBlocked}
+              onclick={async () => {
+                naming = null;
+                await session.rediarize();
+              }}>Detect speakers</button
+            >
+          {:else if session.speakerLabelsAvailable && session.speakerModel && !installed(session.speakerModel)}
+            <button
+              class="button small primary"
+              disabled={session.speakerInstallDisabled}
+              onclick={async () => {
+                naming = null;
+                await session.installSpeakerLabels();
+              }}
+              >{session.speakerInstallPending
+                ? "Installing speaker labels…"
+                : "Install speaker labels"}</button
+            >
+          {/if}
+        </div>{/if}
       <label class="speaker-picker-name"
         >Name<input
           aria-label="Speaker name"
@@ -534,6 +606,7 @@
       <div class="sheet-actions">
         {#if count > 1 && naming.clock}<button
             class="button"
+            class:primary={unseparatedOther}
             disabled={locked ||
               session.processingBlocked ||
               !name ||
@@ -541,7 +614,8 @@
             onclick={() => void applySpeaker("one")}>Only this one</button
           >{/if}
         <button
-          class="button primary"
+          class="button"
+          class:primary={!unseparatedOther}
           disabled={locked ||
             session.processingBlocked ||
             !name ||
@@ -700,17 +774,75 @@
   }
   .notes-heading {
     display: block;
-    font-size: 22px;
-    font-weight: 600;
-    margin: 10px 0 12px;
+    font-size: 21px;
+    font-weight: 650;
+    margin: 16px 0 8px;
   }
-  .notes-bullet {
-    display: block;
+  .notes-heading.level-1 {
+    font-size: 24px;
+  }
+  .notes-heading.level-3,
+  .notes-heading.level-4 {
+    font-size: 17px;
+    margin: 12px 0 6px;
+  }
+  .notes-heading:first-child {
+    margin-top: 2px;
+  }
+  .notes-bullet,
+  .notes-task {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
     margin: 5px 0 5px 12px;
+  }
+  .notes-task.checked .notes-item-body {
+    color: var(--soft-ink);
+    text-decoration: line-through;
+  }
+  .notes-marker,
+  .notes-check {
+    flex: none;
+    color: var(--soft-ink);
+    font-variant-numeric: tabular-nums;
+  }
+  .notes-item-body {
+    flex: 1;
+    min-width: 0;
+  }
+  .notes-code {
+    font-family: var(--mono, ui-monospace, monospace);
+    font-size: 0.9em;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background-color: var(--well);
+  }
+  .notes-rule {
+    display: block;
+    border-top: 1px solid var(--line);
+    margin: 14px 0;
+  }
+  .notes-blank {
+    display: block;
+    height: 8px;
   }
   .notes-line {
     display: block;
     white-space: pre-wrap;
+    margin: 4px 0;
+  }
+  .speaker-detect-box {
+    display: grid;
+    gap: 10px;
+    justify-items: start;
+    padding: 12px 14px;
+    margin-bottom: 14px;
+    border-radius: var(--r-inner);
+    background-color: var(--well);
+    max-width: 360px;
+  }
+  .speaker-detect-box p {
+    margin: 0;
   }
   .generated-notice {
     font-size: 13px;
@@ -736,7 +868,8 @@
   }
   .speaker-label {
     display: block;
-    max-width: 100%;
+    width: calc(100% + 12px);
+    max-width: calc(100% + 12px);
     margin: -3px -6px;
     padding: 3px 6px;
     border: 0;

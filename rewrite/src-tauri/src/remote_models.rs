@@ -21,8 +21,8 @@ use std::{
 pub(crate) const MANIFEST_URL: &str = "https://releases.sonojot.com/models/latest.json";
 pub(crate) const SIGNATURE_URL: &str = "https://releases.sonojot.com/models/latest.json.sig";
 
-const CACHE_FILE: &str = ".sonojot-remote-models.json";
-const CACHE_SIG_FILE: &str = ".sonojot-remote-models.json.sig";
+pub(crate) const CACHE_FILE: &str = ".sonojot-remote-models.json";
+pub(crate) const CACHE_SIG_FILE: &str = ".sonojot-remote-models.json.sig";
 const MAX_MANIFEST_BYTES: usize = 256 * 1024;
 const MAX_SIG_BYTES: usize = 8 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
@@ -158,7 +158,7 @@ fn is_hex(value: &str, min_len: usize, max_len: usize) -> bool {
         && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn is_safe_relative(relative: &str) -> bool {
+pub(crate) fn is_safe_relative(relative: &str) -> bool {
     if relative.is_empty() || relative.starts_with('/') || relative.starts_with('\\') || relative.contains('\\') {
         return false;
     }
@@ -172,21 +172,51 @@ fn is_safe_relative(relative: &str) -> bool {
     saw_normal
 }
 
-fn files_match_layout(files: &[OwnedFile], expected: &[crate::optional_asr::PinnedFile]) -> bool {
-    if files.len() != expected.len() {
+pub(crate) fn allowed_model_filename(relative: &str) -> bool {
+    let lower = relative.to_ascii_lowercase();
+    let base = Path::new(relative)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    lower.ends_with(".onnx")
+        || lower.ends_with(".json")
+        || lower.ends_with(".txt")
+        || lower.ends_with(".gz")
+        || lower.ends_with(".npy")
+        || lower.ends_with(".bin")
+        || matches!(base.as_str(), "license" | "readme.md" | "sha256sums")
+}
+
+fn files_valid_for_layout(files: &[OwnedFile], expected: &[crate::optional_asr::PinnedFile]) -> bool {
+    if files.is_empty() || files.len() > 64 {
         return false;
     }
-    let expected_paths: HashSet<&str> = expected.iter().map(|f| f.relative).collect();
     let mut seen: HashSet<&str> = HashSet::with_capacity(files.len());
     for file in files {
         if file.bytes == 0
             || !is_safe_relative(&file.relative)
+            || !allowed_model_filename(&file.relative)
             || !is_hex(&file.sha256, 64, 64)
-            || !expected_paths.contains(file.relative.as_str())
             || !seen.insert(file.relative.as_str())
         {
             return false;
         }
+    }
+    // Preserve each runtime's required anchor file while allowing format-head
+    // upgrades (such as Phase 10 -> FHv2-T) to add, rename, or remove files.
+    let expected_has = |path: &str| expected.iter().any(|f| f.relative == path);
+    if expected_has("frontend_assets/config.json") && !seen.contains("frontend_assets/config.json") {
+        return false;
+    }
+    if expected_has("tokens.txt") && !seen.contains("tokens.txt") {
+        return false;
+    }
+    if expected_has("format_head_desktop_int8.onnx")
+        && !(seen.contains("format_head_desktop_int8.onnx")
+            || seen.contains(crate::punctuation::format_head::FHV2_GRAPH_FILE))
+    {
+        return false;
     }
     true
 }
@@ -231,7 +261,21 @@ fn parse_manifest_entries(bytes: &[u8], app_version: &str) -> Result<VerifiedMap
     }
     let mut out = HashMap::new();
     for (id, entry) in manifest.models {
-        let Some(model) = crate::optional_asr::find(&id) else {
+        let (canonical_id, expected_repo, expected_files, compiled_previous): (
+            &'static str,
+            &'static str,
+            &'static [crate::optional_asr::PinnedFile],
+            &'static [crate::optional_asr::Release],
+        ) = if let Some(model) = crate::optional_asr::find(&id) {
+            (model.id, model.repo, model.files, model.previous)
+        } else if id == crate::punctuation_model::FORMAT_HEAD_ID {
+            (
+                crate::punctuation_model::FORMAT_HEAD_ID,
+                "SonoJot/sonojot-format-head-en-v1",
+                crate::punctuation_model::FORMAT_HEAD_PINS,
+                &[],
+            )
+        } else {
             continue;
         };
         if let Some(min) = entry.min_app_version.as_deref() {
@@ -239,20 +283,17 @@ fn parse_manifest_entries(bytes: &[u8], app_version: &str) -> Result<VerifiedMap
                 continue;
             }
         }
-        if entry.repo != model.repo || !is_hex(&entry.revision, 7, 64) {
+        if entry.repo != expected_repo || !is_hex(&entry.revision, 7, 64) {
             continue;
         }
         let Some(note) = clean_note(&entry.note) else {
             continue;
         };
-        if !files_match_layout(&entry.files, model.files) {
+        if !files_valid_for_layout(&entry.files, expected_files) {
             continue;
         }
-        // Ignore entries that match the compiled-in release or an older
-        // compiled-in release so a stale manifest never downgrades a newer app.
-        if same_pin_set(&entry.files, model.files)
-            || model.previous.iter().any(|prev| same_pin_set(&entry.files, prev.files))
-        {
+        // Reject downgrades to an older compiled-in release.
+        if compiled_previous.iter().any(|prev| same_pin_set(&entry.files, prev.files)) {
             continue;
         }
         let previous: Vec<OwnedRelease> = entry
@@ -260,8 +301,8 @@ fn parse_manifest_entries(bytes: &[u8], app_version: &str) -> Result<VerifiedMap
             .into_iter()
             .filter(|prev| {
                 is_hex(&prev.revision, 7, 64)
-                    && files_match_layout(&prev.files, model.files)
-                    && !same_pin_set(&prev.files, model.files)
+                    && files_valid_for_layout(&prev.files, expected_files)
+                    && !same_pin_set(&prev.files, expected_files)
             })
             .map(|mut prev| {
                 prev.revision = prev.revision.to_ascii_lowercase();
@@ -271,6 +312,13 @@ fn parse_manifest_entries(bytes: &[u8], app_version: &str) -> Result<VerifiedMap
                 prev
             })
             .collect();
+        // Identical files to compiled-in release with no extra previous history
+        // are a no-op; if `previous` carries interim remote releases, retain
+        // the entry so users who took an interim remote update before upgrading
+        // the app still update cleanly instead of disappearing as not-installed.
+        if same_pin_set(&entry.files, expected_files) && previous.is_empty() {
+            continue;
+        }
         let files = entry
             .files
             .into_iter()
@@ -280,10 +328,10 @@ fn parse_manifest_entries(bytes: &[u8], app_version: &str) -> Result<VerifiedMap
             })
             .collect();
         out.insert(
-            model.id.to_owned(),
+            canonical_id.to_owned(),
             RemoteSpeechRelease {
-                id: model.id,
-                repo: model.repo,
+                id: canonical_id,
+                repo: expected_repo,
                 revision: entry.revision.to_ascii_lowercase(),
                 note,
                 files,
@@ -544,6 +592,48 @@ mod tests {
             }
         });
         assert!(parse_manifest_entries(&serde_json::to_vec(&same).unwrap(), "0.28.12").unwrap().is_empty());
+
+        // Layout upgrade (e.g. Phase 10 -> FHv2-T adding/renaming files) is accepted
+        // while keeping the runtime anchor file intact.
+        let mut fhv2_files: Vec<serde_json::Value> = desktop
+            .files
+            .iter()
+            .filter(|f| !f.relative.starts_with("format_head/"))
+            .map(|f| serde_json::json!({ "relative": f.relative, "bytes": f.bytes, "sha256": f.sha256 }))
+            .collect();
+        fhv2_files.push(serde_json::json!({
+            "relative": "format_head/fhv2_text_dyn_int8.onnx",
+            "bytes": 2_900_000,
+            "sha256": new_sha,
+        }));
+        fhv2_files.push(serde_json::json!({
+            "relative": "format_head/inference_recipe.json",
+            "bytes": 4_200,
+            "sha256": new_sha,
+        }));
+        let layout_upgrade = serde_json::json!({
+            "schema": 1,
+            "models": {
+                "sonojot-desktop-en-v1": {
+                    "repo": desktop.repo,
+                    "revision": "abcdef1234567890abcdef1234567890abcdef12",
+                    "note": "Upgrades bundled formatting to FHv2-T.",
+                    "files": fhv2_files,
+                },
+                "sonojot-format-head-en-v1": {
+                    "repo": "SonoJot/sonojot-format-head-en-v1",
+                    "revision": "abcdef1234567890abcdef1234567890abcdef12",
+                    "note": "Sharper punctuation.",
+                    "files": [
+                        { "relative": "fhv2_text_dyn_int8.onnx", "bytes": 2_900_000, "sha256": new_sha },
+                        { "relative": "inference_recipe.json", "bytes": 4_200, "sha256": new_sha }
+                    ],
+                }
+            }
+        });
+        let upgraded = parse_manifest_entries(&serde_json::to_vec(&layout_upgrade).unwrap(), "0.28.14").unwrap();
+        assert!(upgraded.contains_key("sonojot-desktop-en-v1"));
+        assert!(upgraded.contains_key("sonojot-format-head-en-v1"));
     }
 
     #[test]

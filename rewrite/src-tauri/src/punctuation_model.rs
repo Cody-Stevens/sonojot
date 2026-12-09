@@ -275,15 +275,98 @@ impl Package {
 
     pub(crate) fn download_url(self, file: &PinnedFile) -> Result<String, String> {
         let revision = self.revision().ok_or_else(|| self.unreleased_error())?;
-        let repo = match self {
+        self.download_url_for(revision, file.relative)
+    }
+
+    fn repo(self) -> &'static str {
+        match self {
             Self::V1 => REPO,
             Self::V2 => "SonoJot/sonojot-punct-v2",
             Self::V3 => "SonoJot/sonojot-punct-v3",
             Self::V4 => "SonoJot/sonojot-cleanup-v4",
             Self::P4 => "SonoJot/sonojot-punct-v4",
             Self::FormatHead => "SonoJot/sonojot-format-head-en-v1",
+        }
+    }
+
+    fn download_url_for(self, revision: &str, relative: &str) -> Result<String, String> {
+        let repo = self.repo();
+        Ok(format!("https://huggingface.co/{repo}/resolve/{revision}/{relative}"))
+    }
+
+    /// Effective revision, pins, and update note for `self`, applying any
+    /// verified signed remote update for `sonojot-format-head-en-v1`.
+    pub(crate) fn effective_revision(self, root: &Path) -> Option<String> {
+        if self == Self::FormatHead {
+            if let Some(remote) = crate::remote_models::active_release(root, FORMAT_HEAD_ID) {
+                return Some(remote.revision);
+            }
+        }
+        self.revision().map(str::to_owned)
+    }
+
+    pub(crate) fn effective_pins(self, root: &Path) -> Vec<crate::remote_models::OwnedFile> {
+        if self == Self::FormatHead {
+            if let Some(remote) = crate::remote_models::active_release(root, FORMAT_HEAD_ID) {
+                return remote.files;
+            }
+        }
+        self.pins()
+            .iter()
+            .map(crate::remote_models::OwnedFile::from_pinned)
+            .collect()
+    }
+
+    pub(crate) fn effective_pinned_bytes(self, root: &Path) -> u64 {
+        self.effective_pins(root).iter().map(|file| file.bytes).sum()
+    }
+
+    pub(crate) fn effective_download_bytes(self, root: &Path, check: Check) -> u64 {
+        self.effective_pinned_bytes(root) + runtime_download_bytes(root, check)
+    }
+
+    pub(crate) fn effective_download_url(self, root: &Path, relative: &str) -> Result<String, String> {
+        let revision = self
+            .effective_revision(root)
+            .ok_or_else(|| self.unreleased_error())?;
+        self.download_url_for(&revision, relative)
+    }
+
+    pub(crate) fn effective_update_note(self, root: &Path) -> String {
+        if self == Self::FormatHead {
+            if let Some(remote) = crate::remote_models::active_release(root, FORMAT_HEAD_ID) {
+                if !remote.note.trim().is_empty() {
+                    return remote.note;
+                }
+            }
+        }
+        self.update_note().to_owned()
+    }
+
+    /// True when `FormatHead` is installed and verified on disk, and a signed
+    /// remote manifest offers a newer file set for it.
+    pub(crate) fn needs_remote_update(self, root: &Path, check: Check) -> bool {
+        if self != Self::FormatHead {
+            return false;
+        }
+        let Some(remote) = crate::remote_models::active_release(root, FORMAT_HEAD_ID) else {
+            return false;
         };
-        Ok(format!("https://huggingface.co/{repo}/resolve/{revision}/{}", file.relative))
+        if !self.model_status(root, check).ready() {
+            return false;
+        }
+        let Some(installed) = manifest_for(root, self) else {
+            return false;
+        };
+        let same = installed.files.len() == remote.files.len()
+            && remote.files.iter().all(|pin| {
+                installed.files.iter().any(|f| {
+                    f.name == pin.relative
+                        && f.bytes == pin.bytes
+                        && f.sha256.eq_ignore_ascii_case(&pin.sha256)
+                })
+            });
+        !same
     }
 
     pub(crate) fn unreleased_error(self) -> String {
@@ -456,8 +539,10 @@ pub(crate) fn install_package(
     if !crate::diarization_model::AVAILABLE {
         return Err("SonoJot formatting requires Windows x64, Linux x64 or an Apple Silicon Mac.".into());
     }
-    let total = package.download_bytes(root, Check::Blocking);
-    let runtime_bytes = total - package.pinned_bytes();
+    let pins = package.effective_pins(root);
+    let pinned_bytes: u64 = pins.iter().map(|file| file.bytes).sum();
+    let runtime_bytes = runtime_download_bytes(root, Check::Blocking);
+    let total = pinned_bytes + runtime_bytes;
     let disk_path = root.ancestors().find(|path| path.is_dir()).unwrap_or(root);
     if crate::resource_manager::disk_free_bytes(disk_path)
         .is_some_and(|free| free < total.saturating_add(256 << 20))
@@ -474,16 +559,19 @@ pub(crate) fn install_package(
     if !runtime_status(root, Check::Blocking).ready() {
         return Err("The shared ONNX Runtime is missing or damaged. Retry the punctuation installation.".into());
     }
-    // Repairing only a missing runtime preserves older, valid local packages.
-    if package.model_status(root, Check::Blocking).ready() {
+    // Repairing only a missing runtime preserves older, valid local packages,
+    // unless a signed remote update targets this package.
+    if package.model_status(root, Check::Blocking).ready()
+        && !package.needs_remote_update(root, Check::Blocking)
+    {
         progress(total, total);
         return Ok(());
     }
-    stage_and_activate(root, package, package.pins(), cancel, &|file, dest, done| {
+    stage_and_activate_owned(root, package, &pins, cancel, &|file, dest, done| {
         optional_asr::download_with_cancel_progress(
-            &package.download_url(file)?, dest, file.bytes, file.sha256,
+            &package.effective_download_url(root, &file.relative)?, dest, file.bytes, &file.sha256,
             optional_asr::HostClass::HuggingFace, "punctuation model", cancel,
-            &|bytes, _| progress((runtime_bytes + done + bytes).min(total - 1), total),
+            &|bytes, _| progress((runtime_bytes + done + bytes).min(total.saturating_sub(1)), total),
         )
     }, verifying)?;
     progress(total, total);
@@ -492,12 +580,41 @@ pub(crate) fn install_package(
 
 /// The injected transport lets tests exercise the publication boundary with
 /// small files. Production supplies the package's pins and verified HTTPS helper.
+#[cfg(test)]
 fn stage_and_activate(
     root: &Path,
     package: Package,
     pins: &[PinnedFile],
     cancel: &AtomicBool,
     download: &dyn Fn(&PinnedFile, &Path, u64) -> Result<(), String>,
+    verifying: &dyn Fn(),
+) -> Result<(), String> {
+    let owned: Vec<crate::remote_models::OwnedFile> = pins
+        .iter()
+        .map(crate::remote_models::OwnedFile::from_pinned)
+        .collect();
+    stage_and_activate_owned(
+        root,
+        package,
+        &owned,
+        cancel,
+        &|file, dest, done| {
+            let pin = pins
+                .iter()
+                .find(|p| p.relative == file.relative)
+                .ok_or_else(|| format!("Unknown test file {}", file.relative))?;
+            download(pin, dest, done)
+        },
+        verifying,
+    )
+}
+
+fn stage_and_activate_owned(
+    root: &Path,
+    package: Package,
+    pins: &[crate::remote_models::OwnedFile],
+    cancel: &AtomicBool,
+    download: &dyn Fn(&crate::remote_models::OwnedFile, &Path, u64) -> Result<(), String>,
     verifying: &dyn Fn(),
 ) -> Result<(), String> {
     check_cancel(cancel)?;
@@ -513,14 +630,18 @@ fn stage_and_activate(
         let mut done = 0;
         for file in pins {
             check_cancel(cancel)?;
-            download(file, &staging.join(file.relative), done)?;
+            let target = staging.join(&file.relative);
+            if let Some(sub) = target.parent() {
+                fs::create_dir_all(sub).map_err(|e| format!("Cannot prepare {}: {e}", file.relative))?;
+            }
+            download(file, &target, done)?;
             done += file.bytes;
         }
         check_cancel(cancel)?;
         verifying();
         for file in pins {
             check_cancel(cancel)?;
-            if !optional_asr::file_matches(&staging.join(file.relative), file)? {
+            if !optional_asr::pin_matches(&staging.join(&file.relative), file.as_pin())? {
                 return Err(format!("The downloaded {} did not match its pinned checksum. Nothing was installed.", file.relative));
             }
         }
@@ -532,7 +653,7 @@ fn stage_and_activate(
             delete_threshold,
             case_thresholds,
             files: pins.iter().map(|file| FileRecord {
-                name: file.relative.into(), bytes: file.bytes, sha256: file.sha256.into(),
+                name: file.relative.clone(), bytes: file.bytes, sha256: file.sha256.clone(),
             }).collect(),
         };
         let bytes = serde_json::to_vec_pretty(&manifest)
@@ -546,7 +667,7 @@ fn stage_and_activate(
         optional_asr::ensure_within(root, parent)?;
         optional_asr::transactional_activate(parent, &staging, &dest, "punctuation model")?;
         // Receipts belong to final paths; staging receipts do not survive a move.
-        Check::Blocking.files(root, &dest, pins);
+        Check::Blocking.owned_files(root, &dest, pins);
         Ok(())
     })();
     let _ = fs::remove_dir_all(&staging);
@@ -556,19 +677,42 @@ fn stage_and_activate(
 fn parse_manifest(bytes: &[u8]) -> Option<Manifest> {
     let manifest: Manifest = serde_json::from_slice(bytes).ok()?;
     let package = Package::from_id(&manifest.id)?;
-    let names = package.file_names();
-    if manifest.schema != 1 || manifest.files.len() != names.len() {
+    if manifest.schema != 1 {
         return None;
     }
-    for name in names {
-        if manifest
-            .files
-            .iter()
-            .filter(|file| file.name == name)
-            .count()
-            != 1
+    if package.is_format_head() {
+        if manifest.files.is_empty() || manifest.files.len() > 64 {
+            return None;
+        }
+        let mut seen = std::collections::HashSet::with_capacity(manifest.files.len());
+        for file in &manifest.files {
+            if !crate::remote_models::is_safe_relative(&file.name)
+                || !crate::remote_models::allowed_model_filename(&file.name)
+                || !seen.insert(file.name.as_str())
+            {
+                return None;
+            }
+        }
+        if !(seen.contains("format_head_desktop_int8.onnx")
+            || seen.contains(crate::punctuation::format_head::FHV2_GRAPH_FILE))
         {
             return None;
+        }
+    } else {
+        let names = package.file_names();
+        if manifest.files.len() != names.len() {
+            return None;
+        }
+        for name in names {
+            if manifest
+                .files
+                .iter()
+                .filter(|file| file.name == name)
+                .count()
+                != 1
+            {
+                return None;
+            }
         }
     }
     for file in &manifest.files {

@@ -86,6 +86,15 @@ export function plainProfileReason(
     return `${name} balances speech accuracy with the memory available on this computer.`;
   if (profile === "light")
     return "Light uses a smaller speech model to leave more memory for other apps.";
+  if (speech.id === "sonojot-desktop-en-v1")
+    return `${name} uses SonoJot Desktop Live, tuned by SonoJot for English dictation and meetings with formatting built in.`;
+  if (speech.id === "sonojot-mobile-en-v1")
+    return `${name} uses SonoJot Mobile, a lighter SonoJot English model with formatting built in.`;
+  if (
+    speech.id === "sonojot-micro-en-v2" ||
+    speech.id === "sonojot-micro-en-v1"
+  )
+    return `${name} uses SonoJot Micro, our smallest English download with formatting built in.`;
   if (speech.id === "parakeet-tdt-0.6b-v2-sonojot-ft2")
     return `${name} uses SonoJot Parakeet, tuned by SonoJot for English dictation and meetings. It is faster and smaller than Qwen3-ASR, the multilingual choice.`;
   if (/qwen/i.test(speech.id) && /metal|cuda/i.test(speech.backend))

@@ -92,16 +92,22 @@ pub fn save_ai_settings(
             "Choose a local Notes model before switching AI processing back to Local.".into(),
         );
     }
-    ai::save_settings(&state.store, &settings)
+    let status = ai::save_settings(&state.store, &settings)?;
+    state.meetings.automatic_titles.wake();
+    Ok(status)
 }
 
 #[tauri::command]
 pub async fn connect_openrouter(state: RuntimeState<'_>) -> Result<AiSettingsStatus, String> {
     let job = Job::begin(&CONNECT)?;
     let store = state.store.clone();
+    let titles = state.meetings.automatic_titles.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let result = ai::connect(&store, &job.cancel);
         drop(job);
+        if result.is_ok() {
+            titles.wake();
+        }
         result
     })
     .await
@@ -117,9 +123,13 @@ pub fn cancel_ai_connect() {
 pub async fn connect_openrouter_key(state: RuntimeState<'_>, key: String) -> Result<AiSettingsStatus, String> {
     let job = Job::begin(&CONNECT)?;
     let store = state.store.clone();
+    let titles = state.meetings.automatic_titles.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let result = ai::connect_key(&store, &key, &job.cancel);
         drop(job);
+        if result.is_ok() {
+            titles.wake();
+        }
         result
     }).await.map_err(|_| "OpenRouter key verification was interrupted.".to_string())?
 }

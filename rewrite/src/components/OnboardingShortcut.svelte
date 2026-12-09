@@ -29,11 +29,12 @@
       return;
     }
     if (["Control", "Alt", "Shift", "Meta"].includes(event.key)) return;
+    const mac = app.snapshot.capabilities.platform === "macos";
     const modifiers = [
       event.ctrlKey ? "Ctrl" : "",
-      event.altKey ? "Alt" : "",
+      event.altKey ? (mac ? "Option" : "Alt") : "",
       event.shiftKey ? "Shift" : "",
-      event.metaKey ? "Super" : "",
+      event.metaKey ? (mac ? "Command" : "Super") : "",
     ].filter(Boolean);
     const key =
       event.code === "Space"
@@ -87,7 +88,9 @@
     <p id="shortcut-help" class="field-help" data-text-surface="flat">
       {capturing
         ? "Press the combination you want. Escape cancels."
-        : "For example, Ctrl+Space or Alt+Shift+D. You can also type a combination."}
+        : app.snapshot.capabilities.platform === "macos"
+          ? "For example, Option+Space or Command+Shift+D. You can also type a combination."
+          : "For example, Ctrl+Space or Alt+Shift+D. You can also type a combination."}
     </p>
   </div>
   {#if app.snapshot.capabilities.platform === "linux"}<p

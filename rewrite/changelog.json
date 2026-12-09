@@ -3,6 +3,19 @@
   "next": [],
   "releases": [
     {
+      "version": "0.28.14",
+      "date": "2026-12-09",
+      "notes": [
+        "On Linux, SonoJot now stays in the top menu bar and drops its dictation sheet down only while recording or opened from the tray, matching macOS and fixing clipped hovers and focus switching on Hyprland and Omarchy.",
+        "Fixed list hover highlights across Dictation, Meetings, Settings and pop-up menus so every highlight covers the full row cleanly.",
+        "First-run setup and model downloads now install required speech and local notes runtimes automatically on Windows and Apple Silicon Macs, with formatting active on the very first dictation.",
+        "Signed remote model updates now work seamlessly for both Stable and Nightly installs, including formatting-model upgrades and fresh installs pulling the latest verified release.",
+        "Meetings now detect individual voices on Linux as well as Windows and Mac, split long multi-speaker turns at voice changes, add a Detect speakers action for existing recordings, and clarify renaming when speakers have not been separated yet.",
+        "Automatic meeting titles now work with both local notes models and OpenRouter, wake right after installing a notes model or connecting OpenRouter, and can also be triggered on demand from the Meeting menu.",
+        "Meeting notes now offer both higher-quality (Qwen3-4B) and fast lightweight (LFM2.5-1.2B) local models alongside recommended OpenRouter models, run full-transcript single-pass notes on OpenRouter, use sharper structured prompts, and render Markdown bold, italics, inline code, checklists, numbered lists and dividers cleanly."
+      ]
+    },
+    {
       "version": "0.28.13",
       "date": "2026-12-03",
       "notes": [

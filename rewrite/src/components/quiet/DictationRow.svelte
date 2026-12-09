@@ -58,6 +58,11 @@
 <style>
   .dictation-row {
     position: relative;
+    transition: background-color var(--motion-control) linear;
+  }
+  .dictation-row:hover,
+  .dictation-row:focus-within {
+    background-color: var(--well);
   }
   .row-open {
     display: flex;
@@ -72,11 +77,6 @@
     text-align: left;
     border-radius: 0;
     font-size: 16px;
-    transition: background-color var(--motion-control) linear;
-  }
-  .row-open:hover,
-  .dictation-row:focus-within .row-open {
-    background-color: var(--well);
   }
   .row-open:focus-visible {
     outline: 2px solid var(--focus);
@@ -139,7 +139,7 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .row-open {
+    .dictation-row {
       transition: none;
     }
   }
