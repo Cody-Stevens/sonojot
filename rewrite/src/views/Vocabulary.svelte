@@ -1,4 +1,9 @@
-﻿<script lang="ts">
+﻿<script lang="ts" module>
+  import type { WordsOverview as CachedWordsOverview } from "../lib/protocol";
+  let cachedOverview: CachedWordsOverview | null = null;
+</script>
+
+<script lang="ts">
   import { onMount, onDestroy } from "svelte";
   import PageHeader from "../components/quiet/PageHeader.svelte";
   import SegmentedControl from "../components/quiet/SegmentedControl.svelte";
@@ -26,13 +31,19 @@
   let { onmanage }: { onmanage?: (target: ModelsTarget) => void } = $props();
 
   let tab = $state<"words" | "review">("words");
-  let entries = $state<VocabularyEntry[]>([]);
-  let wordMeta = $state<Record<string, ConfirmedWordMeta>>({});
-  let activeLearned = $state<LearnedItemView[]>([]);
-  let reviewItems = $state<LearnedItemView[]>([]);
-  let clusters = $state<SpellingClusterView[]>([]);
-  let suppressedCount = $state(0);
-  let loaded = $state(false);
+  let entries = $state<VocabularyEntry[]>(cachedOverview?.words ?? []);
+  let wordMeta = $state<Record<string, ConfirmedWordMeta>>(
+    cachedOverview?.wordMeta ?? {},
+  );
+  let activeLearned = $state<LearnedItemView[]>(
+    cachedOverview?.activeLearned ?? [],
+  );
+  let reviewItems = $state<LearnedItemView[]>(
+    cachedOverview?.reviewItems ?? [],
+  );
+  let clusters = $state<SpellingClusterView[]>(cachedOverview?.clusters ?? []);
+  let suppressedCount = $state(cachedOverview?.suppressedCount ?? 0);
+  let loaded = $state(cachedOverview !== null);
   let search = $state("");
   let addText = $state("");
   let draft = $state<VocabularyEntry | null>(null);
@@ -122,6 +133,7 @@
   });
 
   function applyOverview(overview: WordsOverview) {
+    cachedOverview = overview;
     entries = overview.words;
     wordMeta = overview.wordMeta ?? {};
     activeLearned = overview.activeLearned ?? [];

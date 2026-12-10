@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import Icon from "../Icon.svelte";
+  import { playPaperSound } from "../../lib/paper-sounds";
 
   let {
     title,
@@ -17,12 +18,20 @@
     ontoggle?: (open: boolean) => void;
     children: Snippet;
   } = $props();
+  let initialized = false;
 </script>
 
 <details
   class={`ui-disclosure ${className}`}
   bind:open
-  ontoggle={(event) => ontoggle?.(event.currentTarget.open)}
+  ontoggle={(event) => {
+    const isOpen = event.currentTarget.open;
+    if (initialized) {
+      playPaperSound(isOpen ? "disclosure-open" : "disclosure-close");
+    }
+    initialized = true;
+    ontoggle?.(isOpen);
+  }}
 >
   <summary class="disclosure-summary">
     <span class="disclosure-title" data-text-surface="emboss">{title}</span>
@@ -86,10 +95,24 @@
   .disclosure-body {
     border-top: 1px solid var(--line);
     padding: 14px 0 4px;
+    animation: disclosure-unfold 200ms var(--ease-settle);
+  }
+  @keyframes disclosure-unfold {
+    0% {
+      opacity: 0;
+      transform: translate3d(0, -4px, 0);
+    }
+    100% {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
   }
   @media (prefers-reduced-motion: reduce) {
     .disclosure-chevron {
       transition: none;
+    }
+    .disclosure-body {
+      animation: none;
     }
   }
 </style>

@@ -9,6 +9,7 @@
 </script>
 
 <script lang="ts" generics="T extends string">
+  import { playPaperSound } from "../../lib/paper-sounds";
   let {
     label,
     options,
@@ -34,7 +35,19 @@
   let thumbH = $state(0);
   let thumbReady = $state(false);
   let thumbAnimate = $state(false);
+  let thumbPressing = $state(false);
   let lastValue = "";
+  let pressTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function beginPressImpulse() {
+    clearTimeout(pressTimer);
+    thumbPressing = true;
+  }
+
+  function releasePressImpulse() {
+    clearTimeout(pressTimer);
+    thumbPressing = false;
+  }
 
   function measureThumb(animate: boolean) {
     if (!root) return;
@@ -73,6 +86,7 @@
     return () => {
       disposed = true;
       observer.disconnect();
+      clearTimeout(pressTimer);
     };
   });
 
@@ -91,6 +105,7 @@
     if (nextIndex < 0) return;
     event.preventDefault();
     const target = enabled[nextIndex];
+    if (target.value !== value) playPaperSound("segment-slide");
     onchange(target.value);
     const button = root?.querySelector<HTMLButtonElement>(
       `button[data-segment-value="${CSS.escape(target.value)}"]`,
@@ -105,13 +120,14 @@
   class:compact={size === "compact"}
   class:thumb-ready={thumbReady}
   class:thumb-animate={thumbAnimate}
+  class:thumb-pressing={thumbPressing}
   role={mode === "tabs" ? "tablist" : "group"}
   aria-label={label}
 >
   <span
     class="seg-thumb"
     aria-hidden="true"
-    style:transform={`translate3d(${thumbX}px, ${thumbY}px, 0)`}
+    style:transform={`translate3d(${thumbX}px, ${thumbY}px, 0) scale(${thumbPressing ? 0.97 : 1})`}
     style:width={`${thumbW}px`}
     style:height={`${thumbH}px`}
   ></span>
@@ -129,7 +145,15 @@
       tabindex={mode === "tabs" ? (selected ? 0 : -1) : undefined}
       disabled={disabled || option.disabled}
       onkeydown={mode === "tabs" ? onTabKeydown : undefined}
-      onclick={() => onchange(option.value)}
+      onpointerdown={beginPressImpulse}
+      onpointerup={releasePressImpulse}
+      onpointercancel={releasePressImpulse}
+      onpointerleave={releasePressImpulse}
+      onclick={() => {
+        releasePressImpulse();
+        if (option.value !== value) playPaperSound("segment-slide");
+        onchange(option.value);
+      }}
     >
       {option.label}
     </button>
@@ -173,9 +197,13 @@
   }
   .seg-control.thumb-animate .seg-thumb {
     transition:
-      transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
-      width 220ms cubic-bezier(0.22, 1, 0.36, 1),
-      height 220ms cubic-bezier(0.22, 1, 0.36, 1);
+      transform 240ms cubic-bezier(0.22, 1.08, 0.32, 1),
+      width 240ms cubic-bezier(0.22, 1.08, 0.32, 1),
+      height 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 120ms var(--ease-settle);
+  }
+  .seg-control.thumb-pressing .seg-thumb {
+    box-shadow: var(--press);
   }
   .seg-btn {
     position: relative;

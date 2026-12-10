@@ -347,6 +347,7 @@ export async function installDesktopFixture(page, options = {}) {
           punctuationV3RecommendationAcknowledged: false,
           theme: initialTheme,
           material: true,
+          uiSounds: true,
           cleanupMode: "clean",
           cleanupTrial: false,
           smartLayout: false,
@@ -1525,6 +1526,8 @@ export async function installDesktopFixture(page, options = {}) {
               return clone(options.updateChangelog ?? null);
             case "get_pending_crash":
               return clone(options.pendingCrash ?? null);
+            case "reveal_main_window":
+              return null;
             case "dismiss_crash":
               if (options.pendingCrash?.id === args.id)
                 options.pendingCrash = null;

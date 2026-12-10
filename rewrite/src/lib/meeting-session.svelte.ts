@@ -1,6 +1,7 @@
 import { onMount, onDestroy, untrack } from "svelte";
 import { presentError, type ErrorAction } from "./errors";
 import { app, STATUS_NOTICE_MS } from "./app.svelte";
+import { setCaptureActive } from "./paper-sounds";
 import {
   meetingSourceWarning,
   prepareMeetingStart,
@@ -45,8 +46,10 @@ import {
   type NotesPreset,
 } from "./protocol";
 
+let cachedMeetings: MeetingSummary[] | null = null;
+
 export function createMeetingSession() {
-  let meetings = $state<MeetingSummary[]>([]);
+  let meetings = $state<MeetingSummary[]>(cachedMeetings ?? []);
   let selected = $state<MeetingDetail | null>(null);
   // A saved transcript without a title is a status, not a failure: like other
   // notices it clears after a few seconds or on Dismiss. Other errors stay.
@@ -62,7 +65,10 @@ export function createMeetingSession() {
     const timer = setTimeout(() => (hiddenStatus = key), STATUS_NOTICE_MS);
     return () => clearTimeout(timer);
   });
-  let loaded = $state(!app.native);
+  let loaded = $state(!app.native || cachedMeetings !== null);
+  $effect(() => {
+    if (loaded) cachedMeetings = meetings;
+  });
   let search = $state("");
   let newTitle = $state("");
   let source = $state<"microphone" | "system" | "both">(
@@ -513,6 +519,7 @@ export function createMeetingSession() {
       const rows = await call("list_meetings");
       if (destroyed) return;
       meetings = rows;
+      cachedMeetings = rows;
       loaded = true;
       const selectedId = selected?.id;
       if (selectedId && !writing) {
@@ -591,6 +598,7 @@ export function createMeetingSession() {
           await fixSystemAudio();
           return;
         }
+        setCaptureActive(true);
         return call("start_meeting", {
           title: newTitle.trim(),
           source: plan.source,

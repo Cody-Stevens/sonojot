@@ -15,6 +15,7 @@
   import SetupPermissions from "../components/SetupPermissions.svelte";
   import { app } from "../lib/app.svelte";
   import { call, native } from "../lib/api";
+  import { setCaptureActive } from "../lib/paper-sounds";
   import { errorMessage } from "../lib/protocol";
   import type { AiSettings } from "../lib/ai";
   import { library } from "../lib/model-library.svelte";
@@ -453,6 +454,14 @@
       await call("onboarding_microphone", { action: "stop" });
     } catch (failure: unknown) {
       micError = errorMessage(failure);
+    } finally {
+      if (
+        !app.snapshot.meetingRecording &&
+        app.snapshot.state !== "loading" &&
+        app.snapshot.state !== "listening"
+      ) {
+        setCaptureActive(false);
+      }
     }
   }
   async function startMicrophone(): Promise<void> {
@@ -462,6 +471,7 @@
     micError = "";
     samples = 0;
     try {
+      setCaptureActive(true);
       await call("onboarding_microphone", { action: "start" });
       if (generation !== micGeneration || stepId !== "microphone") {
         await stopMicrophone();
@@ -489,6 +499,13 @@
       void poll();
     } catch (failure: unknown) {
       micError = errorMessage(failure);
+      if (
+        !app.snapshot.meetingRecording &&
+        app.snapshot.state !== "loading" &&
+        app.snapshot.state !== "listening"
+      ) {
+        setCaptureActive(false);
+      }
     } finally {
       micBusy = false;
     }

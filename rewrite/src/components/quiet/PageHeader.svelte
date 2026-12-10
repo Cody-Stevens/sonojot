@@ -69,7 +69,7 @@
   }
   .header-line {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 16px;
     min-height: 36px;
   }
@@ -77,6 +77,7 @@
     align-items: flex-start;
   }
   .header-back {
+    box-sizing: border-box;
     flex: none;
     height: 36px;
     min-height: 36px;
@@ -94,12 +95,13 @@
   }
   .page-title {
     margin: 0;
+    padding: 0;
     font-size: 32px;
     line-height: 36px;
     font-weight: 650;
     letter-spacing: -0.015em;
     max-width: none;
-    text-wrap: balance;
+    text-wrap: wrap;
     overflow-wrap: anywhere;
   }
   .header-actions {
@@ -108,6 +110,21 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 9px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  /* A 30px button plus 2px padding and 1px border on each side makes a 36px
+     well, including plain material and high-contrast modes. */
+  .header-actions :global(.seg-control) {
+    box-sizing: border-box;
+    padding: 2px;
+    border: 1px solid transparent;
+  }
+  .header-actions :global(.seg-btn) {
+    box-sizing: border-box;
+    min-height: 30px;
+    height: 30px;
+    padding-block: 0;
   }
   .header-actions :global(.button) {
     min-height: 36px;
@@ -128,6 +145,11 @@
     font-size: 14px;
     line-height: 18px;
     color: var(--soft-ink);
+  }
+  @media (prefers-contrast: more) {
+    .header-actions :global(.seg-control) {
+      border-color: currentColor;
+    }
   }
   @media (max-width: 680px) {
     .header-line {

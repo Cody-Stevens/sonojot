@@ -40,8 +40,11 @@
     createRouter,
     resolveRoute,
     backRoute,
+    railTab,
     routeTitle,
     sameRoute,
+    tabs as railTabs,
+    type Route,
     type RouteTarget,
     type StageOrigin,
   } from "./lib/route.svelte";
@@ -53,6 +56,14 @@
   import CursorIndicator from "./components/CursorIndicator.svelte";
   import { app, STATUS_NOTICE_MS } from "./lib/app.svelte";
   import { call } from "./lib/api";
+  import {
+    disposePaperSounds,
+    playPaperSound,
+    preparePaperSounds,
+    setCaptureActive,
+    setPaperSoundsEnabled,
+    setSuppressionCheck,
+  } from "./lib/paper-sounds";
   import { errorMessage } from "./lib/protocol";
   import {
     controlWindow,
@@ -72,6 +83,10 @@
     return () => clearTimeout(timer);
   });
   const query = new URLSearchParams(window.location.search);
+  const initialThemeParam = query.get("theme");
+  if (initialThemeParam === "slate" || initialThemeParam === "fog") {
+    app.snapshot.settings.theme = initialThemeParam;
+  }
   const syncTest = query.get("flavor") === "synctest";
   const overlay = query.get("view") === "overlay";
   const cursor = query.get("view") === "cursor";
@@ -80,9 +95,98 @@
   let maximized = $state(false);
   let closing = false;
   let onboardingMode = $state<"first-run" | "tour" | null>(null);
-  let setupChecked = $state(false);
+  let setupChecked = $state(!app.native);
+  let mainWindowRevealed = false;
   let reportCrash = $state<PendingCrash | null>(null);
   let shownCrashId = $state<string | null>(null);
+  type TurnDirection = "none" | "forward" | "back" | "down" | "up";
+  let turnDirection = $state<TurnDirection>("none");
+  let turnSeq = $state(0);
+
+  function routeDepth(target: Route): number {
+    if (target.stage) return target.from ? 2 : 1;
+    return 0;
+  }
+
+  function computeTurnDirection(from: Route, to: Route): TurnDirection {
+    if (sameRoute(from, to)) return "none";
+    if (sameRoute(to, backRoute(from))) return "back";
+    const fromDepth = routeDepth(from);
+    const toDepth = routeDepth(to);
+    if (toDepth > fromDepth) return "forward";
+    if (toDepth < fromDepth) return "back";
+    const fromTab = railTabs.findIndex((item) => item.id === railTab(from));
+    const toTab = railTabs.findIndex((item) => item.id === railTab(to));
+    if (fromTab >= 0 && toTab >= 0 && fromTab !== toTab) {
+      return toTab > fromTab ? "down" : "up";
+    }
+    return "forward";
+  }
+
+  const captureSuppressing = $derived(
+    app.snapshot.meetingRecording ||
+      app.snapshot.state === "loading" ||
+      app.snapshot.state === "listening" ||
+      app.busy("dictation-start") ||
+      app.busy("meeting-record"),
+  );
+  $effect(() => {
+    setPaperSoundsEnabled(!overlay && !cursor && !helper && app.snapshot.settings.uiSounds);
+  });
+  $effect(() => {
+    setCaptureActive(captureSuppressing);
+  });
+  let lastSoundDictationRev = app.dictationRevision;
+  $effect(() => {
+    const rev = app.dictationRevision;
+    if (rev !== lastSoundDictationRev) {
+      lastSoundDictationRev = rev;
+      if (!overlay && !cursor && !helper && !captureSuppressing) {
+        playPaperSound("ink-press");
+      }
+    }
+  });
+
+  function unlockSounds(event: Event): void {
+    if (!event.isTrusted || overlay || cursor || helper) return;
+    preparePaperSounds();
+  }
+
+  function handlePaperTap(event: MouseEvent): void {
+    if (!event.isTrusted || overlay || cursor || helper) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const interactive = target.closest<HTMLElement>(
+      'button:not(:disabled), a[href], [role="button"]:not([aria-disabled="true"]), summary',
+    );
+    if (!interactive) return;
+    // Skip controls that emit their own dedicated sound (rail, segments, switches,
+    // disclosures, sheet/picker triggers & options, window close/minimize, capture start).
+    if (
+      interactive.closest(
+        ".rail-item, .seg-btn, .switch, .disclosure-summary, .picker-well, .picker-options, .window-button, .record-button",
+      ) ||
+      interactive.getAttribute("aria-label") === "Close sheet"
+    ) {
+      return;
+    }
+    playPaperSound("paper-tap");
+  }
+
+  function revealWindowAfterPaint(): void {
+    if (!app.native || overlay || cursor || helper || mainWindowRevealed) return;
+    mainWindowRevealed = true;
+    const fontsReady =
+      document.fonts?.ready ?? Promise.resolve();
+    const fontCap = new Promise<void>((resolve) => setTimeout(resolve, 120));
+    void Promise.race([fontsReady, fontCap]).then(() => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          void call("reveal_main_window").catch(() => {});
+        });
+      });
+    });
+  }
   const termsRequired = $derived(
     app.native && app.ready && needsTermsAcceptance(app.snapshot.settings),
   );
@@ -209,6 +313,16 @@
 
   onMount(() => {
     let disposed = false;
+    if (!overlay && !cursor && !helper) {
+      setSuppressionCheck(
+        () =>
+          app.snapshot.meetingRecording ||
+          app.snapshot.state === "loading" ||
+          app.snapshot.state === "listening" ||
+          app.busy("dictation-start") ||
+          app.busy("meeting-record"),
+      );
+    }
     let cleanup: (() => void) | undefined;
     let cleanupWindow: (() => void) | undefined;
     let cleanupNavigation: (() => void) | undefined;
@@ -220,30 +334,48 @@
         else cleanupNavigation = unlisten;
       });
     }
-    void app.initialize().then(async (unlisten) => {
-      if (disposed) unlisten();
-      else cleanup = unlisten;
-      if (app.native && !overlay && !cursor && !helper && app.ready) {
-        try {
-          if (await call("begin_onboarding")) onboardingMode = "first-run";
-        } catch (failure: unknown) {
-          app.error = errorMessage(failure);
-          if (app.snapshot.settings.setupProfile === null)
-            onboardingMode = "first-run";
+    const isMainWindow = app.native && !overlay && !cursor && !helper;
+    const initPromise = app.initialize();
+    const onboardingPromise = isMainWindow
+      ? call("begin_onboarding")
+          .then((needed) => ({ ok: true as const, needed }))
+          .catch((failure: unknown) => ({ ok: false as const, failure }))
+      : Promise.resolve({ ok: true as const, needed: false });
+    const crashPromise = isMainWindow
+      ? app
+          .checkPendingCrash()
+          .then(() => ({ ok: true as const }))
+          .catch((failure: unknown) => ({ ok: false as const, failure }))
+      : Promise.resolve({ ok: true as const });
+
+    void Promise.all([initPromise, onboardingPromise, crashPromise]).then(
+      ([unlisten, onboardingResult, crashResult]) => {
+        if (disposed) {
+          unlisten();
+          return;
         }
-        try {
-          await app.checkPendingCrash();
-        } catch (failure: unknown) {
-          app.error = errorMessage(failure);
+        cleanup = unlisten;
+        if (isMainWindow && app.ready) {
+          if (onboardingResult.ok) {
+            if (onboardingResult.needed) onboardingMode = "first-run";
+          } else {
+            app.error = errorMessage(onboardingResult.failure);
+            if (app.snapshot.settings.setupProfile === null)
+              onboardingMode = "first-run";
+          }
+          if (!crashResult.ok) {
+            app.error = errorMessage(crashResult.failure);
+          }
         }
-        try {
-          await whatsNew.check();
-        } catch {
-          // What's new is a courtesy; the app works without it.
+        setupChecked = true;
+        revealWindowAfterPaint();
+        if (isMainWindow && app.ready) {
+          void whatsNew.check().catch(() => {
+            // What's new is a courtesy; the app works without it.
+          });
         }
-      }
-      setupChecked = true;
-    });
+      },
+    );
     if (!overlay && !cursor && !helper) {
       void watchWindowMaximized(
         (value) => {
@@ -272,6 +404,7 @@
       cleanup?.();
       cleanupWindow?.();
       cleanupNavigation?.();
+      if (!overlay && !cursor && !helper) disposePaperSounds();
     };
   });
   async function beforeNavigate(): Promise<boolean> {
@@ -304,6 +437,7 @@
       : null;
     const sameUnderlyingPage =
       !!nextUnderlying && sameRoute(nextUnderlying, pageRoute);
+    const previousPage = pageRoute;
     const previousKey = pageKey;
     const contentBefore = document.querySelector<HTMLElement>(".page-content");
     if (!sameUnderlyingPage && contentBefore) {
@@ -311,7 +445,18 @@
     }
     const returningBack =
       !!nextUnderlying && sameRoute(nextUnderlying, backRoute(pageRoute));
+    const nextDirection =
+      !sameUnderlyingPage && nextUnderlying
+        ? computeTurnDirection(previousPage, nextUnderlying)
+        : "none";
     if (!(await router.go(next))) return false;
+    if (!sameUnderlyingPage && nextDirection !== "none") {
+      turnDirection = nextDirection;
+      turnSeq += 1;
+      if (nextDirection === "forward" || nextDirection === "back") {
+        playPaperSound("page-turn", { direction: nextDirection });
+      }
+    }
     reportCrash = null;
     dictationReviewSession = null;
     app.error = "";
@@ -439,7 +584,15 @@
   }
 </script>
 
-<svelte:window onkeydown={keyboard} onbeforeunload={beforeUnload} />
+<svelte:window
+  onkeydown={(event) => {
+    unlockSounds(event);
+    keyboard(event);
+  }}
+  onpointerdown={unlockSounds}
+  onclick={handlePaperTap}
+  onbeforeunload={beforeUnload}
+/>
 <svelte:head
   ><title
     >{helper ? "Permission helper" : overlay ? "Recording" : routeTitle(route)} ·
@@ -501,13 +654,20 @@
               void navigate("dictation");
             }}
           />
-        {:else if app.native && !setupChecked}
-          <p class="body-copy" role="status">Starting SonoJot…</p>
         {:else if termsRequired}
           <Terms onclose={() => windowAction("close")} />
         {:else}<div class="sheet-body">
             <Rail {route} onnavigate={navigate} />
             <div class="stock mounted page-frame">
+              {#if turnSeq > 0 && turnDirection !== "none"}
+                {#key turnSeq}
+                  <div
+                    class="page-turn-veil"
+                    data-turn={turnDirection}
+                    aria-hidden="true"
+                  ></div>
+                {/key}
+              {/if}
               <main
                 id="page-content"
                 class="page-content"
@@ -549,24 +709,20 @@
                         >
                       </div>{/if}
                   </div>
-                  {#if (pageRoute.stage || pageRoute.from) && !(pageRoute.tab === "settings" && pageRoute.stage === "disk")}
-                    <PageHeader
-                      title={routeTitle(pageRoute)}
-                      back={{
-                        label: parentTitle,
-                        onclick: () => void navigate(backRoute(pageRoute)),
-                      }}
-                    />
-                  {/if}
-                  {#if app.native && !app.ready}<p
-                      role="status"
-                      data-text-surface="flat"
-                    >
-                      Starting SonoJot…
-                    </p>
+                  {#if app.native && (!setupChecked || !app.ready)}
+                    <div class="boot-calm" aria-busy="true"></div>
                   {:else}
                     {#key pageKey}
-                      <div class="page-view">
+                      <div class="page-view" data-turn={turnDirection}>
+                        {#if (pageRoute.stage || pageRoute.from) && !(pageRoute.tab === "settings" && pageRoute.stage === "disk")}
+                          <PageHeader
+                            title={routeTitle(pageRoute)}
+                            back={{
+                              label: parentTitle,
+                              onclick: () => void navigate(backRoute(pageRoute)),
+                            }}
+                          />
+                        {/if}
                         {#if pageRoute.tab === "settings"}<Settings
                             route={pageRoute}
                             onnavigate={navigate}

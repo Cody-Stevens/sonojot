@@ -21,7 +21,9 @@
       native: app.native,
       ready:
         app.ready &&
-        ((!microphoneTest && app.snapshot.settings.setupProfile === null) ||
+        ((!compact &&
+          !microphoneTest &&
+          app.snapshot.settings.setupProfile === null) ||
           dictationReady(app.snapshot)),
       pending: app.pending,
     }),
@@ -46,7 +48,14 @@
     />
     {microphoneTest && control.action === "start" && !control.finishing
       ? "Test with a dictation"
-      : control.label}
+      : compact && !microphoneTest && control.active
+        ? "Stop"
+        : compact &&
+            !microphoneTest &&
+            control.action === "start" &&
+            !control.finishing
+          ? "Dictate"
+          : control.label}
   </button>
   {#if control.cleaning}<span class="muted"
       >{app.snapshot.settings.hotkey} · Esc</span
@@ -59,3 +68,19 @@
       >{compact ? "Cancel" : "Cancel dictation"}</button
     >{/if}
 </div>
+
+<style>
+  .actions.compact {
+    gap: 8px;
+  }
+  .actions.compact .button,
+  .actions.compact .button.quiet {
+    box-sizing: border-box;
+    height: 36px;
+    min-height: 36px;
+    padding: 0 13px;
+    border-radius: var(--r-control);
+    font-size: 15px;
+    line-height: 1;
+  }
+</style>

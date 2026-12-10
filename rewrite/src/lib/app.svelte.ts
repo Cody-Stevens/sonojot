@@ -1,4 +1,5 @@
 import { call, native, subscribe, subscribeDictationHistory } from "./api";
+import { setCaptureActive } from "./paper-sounds";
 import { meetingDataChanged } from "./meeting-update";
 import { restartBlockedReason } from "./updates";
 import type { PendingCrash } from "./reports";
@@ -228,6 +229,7 @@ export class AppState {
     this.pending = [...this.pending, key];
     this.error = "";
     this.notice = "";
+    if (action === "start") setCaptureActive(true);
     try {
       const next =
         action === "start"
@@ -244,6 +246,14 @@ export class AppState {
       if (request === this.dictationRequest) this.error = errorMessage(error);
     } finally {
       this.pending = this.pending.filter((item) => item !== key);
+      if (
+        action === "start" &&
+        this.snapshot.state !== "loading" &&
+        this.snapshot.state !== "listening" &&
+        !this.snapshot.meetingRecording
+      ) {
+        setCaptureActive(false);
+      }
     }
   }
   async copy(original: boolean): Promise<void> {

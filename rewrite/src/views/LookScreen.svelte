@@ -34,6 +34,18 @@
       onchange={(material) => app.saveSettings({ material })}
     />
   </SettingRow>
+  <SettingRow
+    label="Paper sounds"
+    help="Soft sounds for navigation and controls"
+    layout="action"
+  >
+    <Toggle
+      label="Paper sounds"
+      checked={settings.uiSounds}
+      disabled={locked}
+      onchange={(uiSounds) => app.saveSettings({ uiSounds })}
+    />
+  </SettingRow>
   {#if !menuBar}<SettingRow
       label="Floating control at start"
       help="The tab at the top of the screen"

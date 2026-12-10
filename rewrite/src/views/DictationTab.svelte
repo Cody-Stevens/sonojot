@@ -106,20 +106,18 @@
 
 <PageHeader title="Dictation" />
 
-<PipelineBand label="Dictation status" {status} live={active}>
+<PipelineBand
+  label="Dictation status"
+  {status}
+  live={active}
+  listening={app.snapshot.state === "listening" ||
+    app.snapshot.state === "loading"}
+>
   {#snippet icon()}
-    <span
-      class="state-ring"
-      class:listening={app.snapshot.state === "listening" ||
-        app.snapshot.state === "loading"}
-    >
-      <Icon name="microphone" size={20} />
-    </span>
+    <Icon name="microphone" size={20} />
   {/snippet}
   {#snippet actions()}
-    {#if active}
-      <DictationControl compact />
-    {/if}
+    <DictationControl compact />
   {/snippet}
   {#snippet stages()}
     {#if !active && !reviewing}
@@ -220,30 +218,9 @@
 <DayPages onselection={(open) => (reviewing = open)} />
 
 <style>
-  .state-ring {
-    width: 36px;
-    height: 36px;
-    flex: none;
-    display: grid;
-    place-items: center;
-    border: 2px solid color-mix(in srgb, var(--dye) 32%, transparent);
-    border-radius: 50%;
-    color: var(--dye);
-    box-shadow: var(--press);
-  }
-  .state-ring.listening {
-    color: var(--danger);
-    border-color: var(--danger);
-  }
   .band-meter {
     width: 180px;
     margin-left: 48px;
-  }
-  .chip-name {
-    max-width: 150px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .keycaps {
     display: inline-flex;
@@ -253,12 +230,5 @@
     font-size: 12px;
     padding: 1px 4px;
     border-radius: 5px;
-  }
-  .health-dot {
-    width: 7px;
-    height: 7px;
-    flex: 0 0 7px;
-    background: var(--warning-ink);
-    border-radius: 50%;
   }
 </style>

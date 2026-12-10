@@ -3,6 +3,17 @@
   "next": [],
   "releases": [
     {
+      "version": "0.28.15",
+      "date": "2026-12-09",
+      "notes": [
+        "Fixed false 'opening after a crash' notices after normal restarts, logouts, shutdowns, and clean quits on Windows, Mac, and Linux, while still catching real crashes.",
+        "Standardized the top status, capture controls, and stage-chip pipeline across Dictation and Meetings, and locked section title alignment across every tab and sub-page.",
+        "Eliminated unstyled startup loading flashes and tab-switch layout jumps by revealing the main window only once styled and caching loaded Dictation, Meetings, and Words lists.",
+        "Refined embossed text, letterpress imprinted text, and depressed paper wells so they render crisply and consistently across Mac, Windows, and Linux without drop-shadow artifacts.",
+        "Added soft tactile paper interaction sounds (with a Paper sounds toggle in Settings > Look and automatic muting while recording) alongside directional page-turn transitions, pushed sidebar selector physics, and ink-in text reveals."
+      ]
+    },
+    {
       "version": "0.28.14",
       "date": "2026-12-09",
       "notes": [

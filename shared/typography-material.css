@@ -1,4 +1,4 @@
-﻿/* Shared material language. Font, measure, weight and content hierarchy stay
+/* Shared material language. Font, measure, weight and content hierarchy stay
    with the host. These are the only production text-depth declarations. */
 :root,
 [data-theme="fog"] {
@@ -14,11 +14,9 @@
   --type-imprint-shadow: 0.48;
   --type-emboss-highlight: 0.42;
   --type-emboss-shadow: 0.55;
-  --type-light-elevation: 32;
-  --type-ambient: 0.32;
-  --type-edge-softness: 0.65px;
+  --type-edge-softness: 0.35px;
   --type-ink-texture-strength: 0.85;
-  --type-paper-interaction: 0.09;
+  --type-paper-interaction: 0.06;
   --type-ink-density: 1;
 }
 [data-theme="slate"],
@@ -29,22 +27,25 @@
   --type-emboss-shadow: 0.7;
   --type-ink-texture-strength: 0.45;
   --type-paper-interaction: 0.065;
-  --type-ambient: 0.42;
 }
-.type-lighting-defs {
-  position: absolute;
-  width: 0;
-  height: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-.type-material {
+/* Lighting stays in the native text paint path on every engine. No SVG filter
+   surface, raster bounding box or delayed lighting pass is involved. */
+.type-material,
+[data-text-surface="imprint"],
+[data-text-surface="imprint-strong"] {
   --type-treatment: imprint;
+  --type-relief-direction: -1;
+  --type-relief-depth: var(--type-imprint-depth);
+  --type-relief-highlight: var(--type-imprint-highlight);
+  --type-relief-contact: var(--type-imprint-shadow);
+  --type-relief-softness: 0;
+  --type-relief-weight: 1;
+  --type-relief-shadow: initial;
 }
-/* Semantics are independent of optical size: a small important label remains
-   raised in intent, but its height fades out to preserve native crispness. */
+/* Inherited semantics let inline emphasis keep its own treatment. Explicit
+   surfaces override the defaults without changing font metrics or layout. */
 :where(.type-material)
-  :is(
+  :where(
     h1,
     h2,
     h3,
@@ -59,18 +60,28 @@
 [data-text-surface="emboss"],
 [data-text-surface="emboss-strong"] {
   --type-treatment: emboss;
+  --type-relief-direction: 1;
+  --type-relief-depth: var(--type-emboss-height);
+  --type-relief-highlight: var(--type-emboss-highlight);
+  --type-relief-contact: var(--type-emboss-shadow);
+  --type-relief-softness: 1;
+  --type-relief-weight: 1;
+  --type-relief-shadow: initial;
 }
-[data-text-surface="imprint"],
+[data-text-surface="emboss-strong"],
 [data-text-surface="imprint-strong"] {
-  --type-treatment: imprint;
+  --type-relief-weight: 1.12;
 }
-:where(.type-material) :is(small, figcaption, .quiet, .muted, .help, .metadata),
+:where(.type-material)
+  :where(small, figcaption, .quiet, .muted, .help, .metadata),
 [data-text-surface="flat"] {
   --type-treatment: flat;
+  --type-relief-shadow: none;
 }
 
 :where(
   .type-material,
+  [data-text-surface],
   .type-material
     :is(
       h1,
@@ -89,6 +100,7 @@
       select,
       small,
       strong,
+      b,
       em,
       li,
       dt,
@@ -101,83 +113,68 @@
       figcaption
     )
 ) {
-  --type-small-edge: clamp(0px, calc((1em - 14px) * 0.035), 0.18px);
-  --type-x: calc(
-    cos(var(--material-light-angle)) * var(--type-small-edge) *
-      var(--type-depth-scale)
+  /* A nonzero micro-edge at 14px grows continuously to a subpixel bevel.
+     Body copy never acquires the large, soft halo of a drop shadow. */
+  --type-small-edge: clamp(0.22px, calc(0.18px + (1em - 14px) * 0.025), 0.85px);
+  --type-edge: min(
+    0.95px,
+    var(--type-small-edge) * var(--type-depth-scale) *
+      var(--type-relief-depth) * 0.4 * var(--type-relief-weight)
   );
-  --type-y: calc(
-    sin(var(--material-light-angle)) * var(--type-small-edge) *
-      var(--type-depth-scale)
+  --type-x: calc(cos(var(--material-light-angle)) * var(--type-edge));
+  --type-y: calc(sin(var(--material-light-angle)) * var(--type-edge) * 1.4);
+  --type-contact-blur: calc(
+    clamp(0px, (1em - 20px) * 0.012, min(0.35px, var(--type-edge-softness))) *
+      var(--type-relief-softness)
   );
-  text-shadow:
-    calc(-1 * var(--type-x)) calc(-1 * var(--type-y)) 0 rgb(15 24 15 / 0.2),
-    var(--type-x) var(--type-y) 0 rgb(255 246 222 / 0.15);
-}
-:where(.type-material)
-  :is(
-    h1,
-    h2,
-    h3,
-    h4,
-    strong,
-    b,
-    [aria-current="page"],
-    [aria-selected="true"],
-    .nav-item.selected
-  ),
-[data-text-surface="emboss"],
-[data-text-surface="emboss-strong"] {
-  text-shadow:
-    calc(-1 * var(--type-x)) calc(-1 * var(--type-y)) 0 rgb(255 246 222 / 0.2),
-    var(--type-x) var(--type-y) 0 rgb(15 24 15 / 0.3);
-}
-[data-text-surface="flat"],
-[data-text-surface="flat"] *,
-:where(.type-material) :is(small, .quiet, .muted, .help, .metadata) {
-  text-shadow: none;
+  --type-relief-edges:
+    calc(-1 * var(--type-relief-direction) * var(--type-x))
+      calc(-1 * var(--type-relief-direction) * var(--type-y)) 0
+      rgb(
+        255 246 222 /
+          calc(var(--type-relief-highlight) * var(--type-highlight-scale))
+      ),
+    calc(var(--type-relief-direction) * var(--type-x))
+      calc(var(--type-relief-direction) * var(--type-y))
+      var(--type-contact-blur)
+      rgb(
+        15 24 15 / calc(var(--type-relief-contact) * var(--type-shadow-scale))
+      );
+  /* `initial` on raised/pressed semantics enables this local-size fallback;
+     flat semantics inherit `none`, including through their nested spans. */
+  text-shadow: var(--type-relief-shadow, var(--type-relief-edges));
 }
 
 /* Native editable text and mounted controls transmit the existing substrate.
    Their paper background and focus ring are never replaced by a text mask. */
 @supports (background-clip: text) and (color: color-mix(in srgb, black, white)) {
-  :where(.type-material)
-    :is(p, li, dt, dd, label, button, a, small, span, input, textarea, select) {
-    -webkit-text-fill-color: color-mix(
-      in srgb,
-      currentColor
-        calc(
-          100% *
-            clamp(
-              0.91,
-              calc(var(--type-ink-density) - var(--type-paper-interaction)),
-              1
-            )
-        ),
-      transparent
-    );
-  }
-  [data-grain-ready] {
+  :where(.type-material, [data-text-surface], .type-material *) {
     --type-face-ink: color-mix(
       in srgb,
       currentColor calc(100% * var(--type-ink-density)),
-      black
+      #172219
     );
-    /* Keep at least 84% native pigment, even at maximum diagnostic texture.
-       Painting that pigment as text preserves ink outside a tight line box
-       (descenders, accents and italic overhangs). Only the fibers are clipped. */
+    /* The same 92-94% native pigment paints before and after plate decoding.
+       Tight bevels cannot bleed through as a dark, translucent text face. */
     --type-face-coverage: calc(
       100% *
         (
           1 -
             clamp(
-              0,
-              0.16 * var(--type-ink-texture-strength) *
-                var(--type-grain-scale, 1),
-              0.16
+              0.06,
+              var(--type-paper-interaction) + 0.025 *
+                var(--type-ink-texture-strength) * var(--type-grain-scale, 0.2),
+              0.08
             )
         )
     );
+    -webkit-text-fill-color: color-mix(
+      in srgb,
+      var(--type-face-ink) var(--type-face-coverage),
+      transparent
+    );
+  }
+  [data-grain-ready] {
     background-color: transparent;
     background-image: var(--type-stock-image);
     background-size: var(--type-stock-size);
@@ -194,26 +191,30 @@
       var(--type-face-ink) var(--type-face-coverage),
       transparent
     );
-    text-shadow: none;
-    filter: var(--type-relief-filter, none);
+    /* Grain adds only fibers. It never replaces the native bevel. */
   }
   [data-grain-ready] :is(span, em, strong, b, a, code) {
     -webkit-text-fill-color: inherit;
-    text-shadow: none;
   }
 }
 /* Flat PRINTING retains fibers. Only OFF restores the original digital face. */
-:is([data-type-material="off"], [data-material="off"]),
-:is([data-type-material="off"], [data-material="off"]) * {
+:is([data-type-material="off"], [data-material="off"], [data-native-type]),
+:is([data-type-material="off"], [data-material="off"], [data-native-type]) * {
   text-shadow: none !important;
   -webkit-text-fill-color: currentColor !important;
 }
-:is([data-type-material="off"], [data-material="off"]) [data-grain-ready],
-[data-grain-ready][data-type-material="off"] {
+:is([data-type-material="off"], [data-material="off"], [data-native-type])
+  [data-grain-ready],
+[data-grain-ready]:is(
+  [data-type-material="off"],
+  [data-material="off"],
+  [data-native-type]
+) {
   background-image: none !important;
   background-color: transparent !important;
   filter: none !important;
 }
+.type-material::selection,
 .type-material ::selection {
   -webkit-text-fill-color: currentColor;
   text-shadow: none;
@@ -224,6 +225,7 @@
     text-shadow: none !important;
     -webkit-text-fill-color: currentColor !important;
   }
+  .type-material[data-grain-ready],
   .type-material [data-grain-ready] {
     background-image: none !important;
     background-color: transparent !important;

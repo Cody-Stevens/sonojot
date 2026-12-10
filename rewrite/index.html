@@ -4,6 +4,61 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#34432e" />
+    <script>
+      // Floating windows must keep the native desktop visible behind them.
+      (() => {
+        const query = new URLSearchParams(window.location.search);
+        if (
+          ["overlay", "cursor", "trust", "permission"].includes(
+            query.get("view"),
+          )
+        )
+          return;
+        let theme = "fog";
+        try {
+          if (localStorage.getItem("sonojot.theme") === "slate")
+            theme = "slate";
+        } catch {
+          // Storage may be unavailable; Fog matches the app's first-run palette.
+        }
+        const requested = query.get("theme");
+        if (requested === "fog" || requested === "slate") theme = requested;
+        document.documentElement.dataset.appWindow = "main";
+        document.documentElement.dataset.theme = theme;
+      })();
+    </script>
+    <style>
+      html,
+      body {
+        background-color: transparent;
+      }
+      html[data-app-window="main"] {
+        --boot-paper: #f9f7ef;
+        --boot-ink: #28352c;
+        color-scheme: light;
+      }
+      html[data-app-window="main"][data-theme="slate"] {
+        --boot-paper: #242824;
+        --boot-ink: #f3eedf;
+        color-scheme: dark;
+      }
+      html[data-app-window="main"]:not([data-hydrated="true"]),
+      html[data-app-window="main"]:not([data-hydrated="true"]) body {
+        /* TrustOverlay's bundled global reset is important too. Keep the main
+           window in paper tone through CSS/font loading, then restore
+           transparency once .sheet paints so the rounded window corners stay
+           transparent on the desktop. */
+        background-color: var(--boot-paper) !important;
+        color: var(--boot-ink);
+      }
+    </style>
+    <link
+      rel="preload"
+      href="/src/brand/fonts/SourceSerif4Variable-Roman.ttf.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
     <link rel="icon" href="/src/brand/marks/favicon.ico" type="image/x-icon" />
     <title>SonoJot</title>
   </head>

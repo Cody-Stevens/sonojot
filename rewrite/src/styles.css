@@ -102,31 +102,46 @@ textarea {
   --dye-ink: #f6efdc;
   --edge: #b3aa90;
   --well: #bcbba755;
-  --light: rgba(255, 255, 241, 0.77);
+  --light: rgba(255, 246, 222, 0.7);
   --surface-highlight-color: var(--light);
   --surface-highlight-blur: 0px;
   --surface-highlight-spread: 0px;
   --surface-border-color: #8c887256;
   --contact: rgba(48, 43, 23, 0.29);
   --raise:
-    inset calc(1px * var(--material-light-x, 1))
-      calc(1.4px * var(--material-light-y, 1))
-      calc(1px + var(--surface-highlight-blur)) var(--surface-highlight-spread)
-      var(--surface-highlight-color),
-    inset -1px -0.6px 0.7px color-mix(in srgb, var(--contact) 32%, transparent),
-    0 2px 0 var(--edge), 0 4px 2px -1px var(--contact),
-    3px 9px 12px -5px var(--contact);
+    inset calc(0.8px * var(--material-light-x, 1))
+      calc(0.8px * var(--material-light-y, 1)) 0.7px var(--light),
+    inset calc(-0.6px * var(--material-light-x, 1))
+      calc(-0.6px * var(--material-light-y, 1)) 0
+      color-mix(in srgb, var(--contact) 35%, transparent),
+    calc(1px * var(--material-light-x, 1))
+      calc(1px * var(--material-light-y, 1)) 0 var(--edge),
+    calc(2px * var(--material-light-x, 1))
+      calc(2px * var(--material-light-y, 1)) 2px -1px var(--contact),
+    calc(4px * var(--material-light-x, 1))
+      calc(4px * var(--material-light-y, 1)) 8px -4px var(--contact);
   --raise-sm:
-    inset calc(1px * var(--material-light-x, 1))
-      calc(1px * var(--material-light-y, 1))
-      calc(1px + var(--surface-highlight-blur)) var(--surface-highlight-spread)
-      var(--surface-highlight-color),
-    0 1px 0 var(--edge), 1px 3px 4px -2px var(--contact);
+    inset calc(0.6px * var(--material-light-x, 1))
+      calc(0.6px * var(--material-light-y, 1)) 0
+      color-mix(in srgb, var(--light) 80%, transparent),
+    calc(0.7px * var(--material-light-x, 1))
+      calc(0.7px * var(--material-light-y, 1)) 0 var(--edge),
+    calc(1.6px * var(--material-light-x, 1))
+      calc(1.6px * var(--material-light-y, 1)) 2px -1px var(--contact);
+  /* A narrow upper-left recess wall and a lower-right paper lip. The well
+     remains translucent so the enclosing sheet's grain shows through. */
   --press:
-    inset 0 2px 2px color-mix(in srgb, var(--contact) 75%, transparent),
-    inset 1px 0 1px color-mix(in srgb, var(--contact) 35%, transparent),
-    0 1px calc(1px + var(--surface-highlight-blur))
-      var(--surface-highlight-spread) var(--surface-highlight-color);
+    inset calc(0.8px * var(--material-light-x, 1))
+      calc(0.8px * var(--material-light-y, 1)) 0.6px
+      color-mix(in srgb, var(--contact) 85%, transparent),
+    inset calc(2px * var(--material-light-x, 1))
+      calc(2px * var(--material-light-y, 1)) 2px -1px
+      color-mix(in srgb, var(--contact) 60%, transparent),
+    inset calc(-0.5px * var(--material-light-x, 1))
+      calc(-0.5px * var(--material-light-y, 1)) 0
+      color-mix(in srgb, var(--light) 45%, transparent),
+    calc(0.7px * var(--material-light-x, 1))
+      calc(0.7px * var(--material-light-y, 1)) 0 var(--light);
   --popover-shadow:
     inset calc(1px * var(--material-light-x, 1))
       calc(1px * var(--material-light-y, 1))
@@ -162,7 +177,7 @@ textarea {
   --dye-ink: #253024;
   --edge: #1d251d;
   --well: #18201855;
-  --light: rgba(243, 238, 223, 0.12);
+  --light: rgba(243, 238, 223, 0.16);
   --surface-highlight-color: rgba(243, 238, 223, 0.07);
   --surface-highlight-blur: 1.5px;
   --surface-highlight-spread: -0.5px;
@@ -199,6 +214,7 @@ textarea {
   background-image: var(--paper-image);
   background-size: var(--paper-tile-size);
   background-repeat: repeat;
+  background-position: top left;
   background-blend-mode: multiply;
 }
 .sheet {
@@ -504,11 +520,7 @@ textarea {
   border-radius: 16px 15px 17px 16px;
   background-color: var(--well);
   padding: 17px 21px;
-  box-shadow:
-    inset 0 2px 2px #554b3336,
-    inset 1px 0 1px #554b331a,
-    0 1px calc(1px + var(--surface-highlight-blur))
-      var(--surface-highlight-spread) var(--surface-highlight-color);
+  box-shadow: var(--press);
 }
 .well-label {
   font-size: 14px;

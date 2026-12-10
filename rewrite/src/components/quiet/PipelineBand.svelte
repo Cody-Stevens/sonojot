@@ -5,7 +5,10 @@
     label,
     status = "",
     live = false,
+    listening = false,
+    class: className = "",
     icon,
+    statusMeta,
     actions,
     stages,
     children,
@@ -13,7 +16,10 @@
     label: string;
     status?: string;
     live?: boolean;
+    listening?: boolean;
+    class?: string;
     icon?: Snippet;
+    statusMeta?: Snippet;
     actions?: Snippet;
     stages?: Snippet;
     children?: Snippet;
@@ -21,21 +27,26 @@
 </script>
 
 <section
-  class="stock paper-card ui-card pipeline-band"
+  class={`stock paper-card ui-card pipeline-band ${className}`}
   class:live
   aria-label={label}
 >
   {#if status || icon || actions}
     <div class="band-head">
-      {#if icon}{@render icon()}{/if}
-      {#if status}
-        <span
-          class="band-status"
-          role="status"
-          aria-live="polite"
-          data-text-surface="flat">{status}</span
-        >
-      {/if}
+      <div class="band-state">
+        {#if icon}<span class="state-ring" class:listening aria-hidden="true"
+            >{@render icon()}</span
+          >{/if}
+        {#if status}
+          <span
+            class="band-status"
+            role="status"
+            aria-live="polite"
+            data-text-surface="flat">{status}</span
+          >
+        {/if}
+        {@render statusMeta?.()}
+      </div>
       {#if actions}
         <div class="band-actions">{@render actions()}</div>
       {/if}
@@ -73,12 +84,50 @@
     font-weight: 600;
     color: var(--ink);
   }
+  .band-state {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 36px;
+  }
+  .state-ring {
+    box-sizing: border-box;
+    width: 36px;
+    height: 36px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border: 2px solid color-mix(in srgb, var(--dye) 32%, transparent);
+    border-radius: 50%;
+    color: var(--dye);
+    background-color: var(--well);
+    box-shadow: var(--press);
+  }
+  .state-ring.listening {
+    color: var(--danger);
+    border-color: var(--danger);
+  }
   .band-actions {
     margin-left: auto;
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
+  }
+  .band-actions :global(.button) {
+    box-sizing: border-box;
+    height: 36px;
+    min-height: 36px;
+    padding: 0 13px;
+    border-radius: var(--r-control);
+    font-size: 15px;
+    line-height: 1;
+  }
+  .band-actions :global(.icon-button) {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-radius: var(--r-control);
   }
   .band-stages {
     min-width: 0;
@@ -113,6 +162,23 @@
     font-size: 14px;
     line-height: 1.2;
     gap: 6px;
+  }
+  .band-stages :global(.chip-name) {
+    min-width: 0;
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .band-stages :global(.health-dot) {
+    width: 7px;
+    height: 7px;
+    flex: 0 0 7px;
+    background: var(--warning-ink);
+    border-radius: 50%;
+  }
+  :global(.studio[data-material="off"]) .state-ring {
+    box-shadow: none;
   }
   @media (prefers-reduced-motion: reduce) {
     .pipeline-band {

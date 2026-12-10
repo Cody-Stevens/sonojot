@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { playPaperSound } from "../lib/paper-sounds";
   let {
     label,
     checked,
@@ -20,5 +21,9 @@
   title={label}
   aria-checked={checked}
   {disabled}
-  onclick={() => onchange(!checked)}><span aria-hidden="true"></span></button
+  onclick={() => {
+    const next = !checked;
+    playPaperSound(next ? "switch-on" : "switch-off");
+    onchange(next);
+  }}><span aria-hidden="true"></span></button
 >

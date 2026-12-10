@@ -5,11 +5,13 @@
   import { createMeetingSession } from "../lib/meeting-session.svelte";
   import { app } from "../lib/app.svelte";
   import { ai } from "../lib/ai.svelte";
+  import { isGpuAsrModel, isMetalAsrModel } from "../lib/acceleration";
   import { defaultMeetingModel } from "../lib/meeting-models";
   import { meetingDays } from "../lib/meeting-display";
   import type { ModelsTarget } from "../lib/model-library";
   import type { ErrorAction } from "../lib/errors";
   import type { RouteTarget } from "../lib/route.svelte";
+  import Icon from "../components/Icon.svelte";
   import PageHeader from "../components/quiet/PageHeader.svelte";
   import PipelineBand from "../components/quiet/PipelineBand.svelte";
   import SearchBar from "../components/quiet/SearchBar.svelte";
@@ -60,6 +62,20 @@
     configuredSpeech === "openrouter"
       ? session.remoteSpeechName
       : session.modelName(configuredSpeech),
+  );
+  const speechReady = $derived(
+    configuredSpeech === "openrouter"
+      ? !!ai.data?.connected && !!ai.data.speechModel
+      : app.snapshot.models.some(
+          (model) => model.id === configuredSpeech && model.ready,
+        ),
+  );
+  const status = $derived(
+    session.dictating
+      ? "Dictation in progress"
+      : speechReady
+        ? "Ready"
+        : "Setup needed",
   );
   const notes = $derived(
     ai.data?.backend === "openrouter"
@@ -159,28 +175,7 @@
 
 <svelte:window onkeydown={keyboard} />
 {#if !detailOpen}
-  <PageHeader title="Meetings">
-    {#snippet actions()}
-      {#if !recording}
-        <button
-          class="button danger record-button"
-          disabled={!app.native ||
-            session.dictating ||
-            session.startRequested ||
-            app.busy("meeting-record") ||
-            app.busy("settings")}
-          onclick={session.start}>● Record meeting</button
-        >
-        <button
-          class="button"
-          disabled={!app.native ||
-            session.dictating ||
-            app.busy("meeting-import")}
-          onclick={() => (importing = true)}>Import…</button
-        >
-      {/if}
-    {/snippet}
-  </PageHeader>
+  <PageHeader title="Meetings" />
 {/if}
 {#if recording}
   <RecordingBand {session} onsources={() => (sources = true)} />
@@ -189,10 +184,29 @@
   <MeetingPage {session} {onerroraction} />
 {:else}
   {#if !recording}
-    <PipelineBand
-      label="Meetings status"
-      status={session.dictating ? "Dictation in progress" : ""}
-    >
+    <PipelineBand label="Meetings status" {status}>
+      {#snippet icon()}
+        <Icon name="people" size={20} />
+      {/snippet}
+      {#snippet actions()}
+        <button
+          class="button danger record-button"
+          disabled={!app.native ||
+            session.dictating ||
+            session.startRequested ||
+            app.busy("meeting-record") ||
+            app.busy("settings")}
+          onclick={session.start}
+          ><span class="record-dot" aria-hidden="true"></span>Record meeting</button
+        >
+        <button
+          class="button quiet"
+          disabled={!app.native ||
+            session.dictating ||
+            app.busy("meeting-import")}
+          onclick={() => (importing = true)}>Import…</button
+        >
+      {/snippet}
       {#snippet stages()}
         <div class="stage-row" role="group" aria-label="Meeting settings">
           <span class="stage-step">
@@ -200,15 +214,41 @@
               label="Sources, speech and speakers"
               onclick={() =>
                 void onnavigate({ tab: "meetings", stage: "speech" })}
-              ><span
+              ><Icon name="microphone" size={14} /><span class="chip-name"
                 >{session.source === "both"
                   ? "Mic + system"
                   : session.source === "microphone"
                     ? "Mic"
                     : "System"}</span
-              ><span class="stage-dot">·</span><span>{speech}</span><span
-                class="stage-dot">·</span
-              ><span
+              ></Chip
+            >
+          </span>
+          <span class="stage-step">
+            <span class="stage-arrow" aria-hidden="true">→</span>
+            <Chip
+              label="Speech"
+              onclick={() =>
+                void onnavigate({ tab: "meetings", stage: "speech" })}
+              ><span class="chip-name">{speech}</span><span class="quiet-tag"
+                >{configuredSpeech === "openrouter"
+                  ? "Cloud"
+                  : isGpuAsrModel(configuredSpeech) ||
+                      isMetalAsrModel(configuredSpeech)
+                    ? "GPU"
+                    : "CPU"}</span
+              >{#if !speechReady}<span
+                  class="health-dot"
+                  aria-label="Speech model needs attention"
+                ></span>{/if}</Chip
+            >
+          </span>
+          <span class="stage-step">
+            <span class="stage-arrow" aria-hidden="true">→</span>
+            <Chip
+              label="Speakers"
+              onclick={() =>
+                void onnavigate({ tab: "meetings", stage: "speech" })}
+              ><span class="chip-name"
                 >{app.snapshot.settings.meetingSpeakerLabels
                   ? "Speakers"
                   : "No speakers"}</span
@@ -221,9 +261,13 @@
               label="Notes"
               onclick={() =>
                 void onnavigate({ tab: "meetings", stage: "notes" })}
-              >{app.snapshot.settings.meetingNotesPreset === null
-                ? "No notes"
-                : `Notes · ${notes}`}</Chip
+              >{#if app.snapshot.settings.meetingNotesPreset === null}
+                <span>No notes</span>
+              {:else}
+                <span>Notes</span><span class="stage-dot">·</span><span
+                  class="chip-name">{notes}</span
+                >
+              {/if}</Chip
             >
           </span>
         </div>
@@ -297,6 +341,13 @@
 <style>
   .record-button {
     font-weight: 600;
+  }
+  .record-dot {
+    width: 8px;
+    height: 8px;
+    flex: none;
+    border-radius: 50%;
+    background-color: currentColor;
   }
   .band-note {
     margin: 0;

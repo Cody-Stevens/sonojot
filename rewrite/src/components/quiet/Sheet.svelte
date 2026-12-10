@@ -2,6 +2,7 @@
   import { onMount, type Snippet } from "svelte";
   import Icon from "../Icon.svelte";
   import { scrollEdges } from "../../lib/scroll-edges";
+  import { playPaperSound } from "../../lib/paper-sounds";
   let {
     title,
     children,
@@ -24,6 +25,7 @@
   onMount(() => {
     const returnFocus = document.activeElement;
     dialog.showModal();
+    playPaperSound("sheet-open");
     if (anchor) {
       const rect = anchor.getBoundingClientRect();
       left = Math.max(
@@ -69,6 +71,10 @@
       first?.focus();
     }
   }
+  function handleClose() {
+    playPaperSound("sheet-close");
+    onclose();
+  }
 </script>
 
 <dialog
@@ -84,10 +90,10 @@
   oncancel={(event) => {
     event.preventDefault();
     event.stopPropagation();
-    onclose();
+    handleClose();
   }}
   onclick={(event) => {
-    if (event.target === dialog) onclose();
+    if (event.target === dialog) handleClose();
   }}
 >
   <div class="stock quiet-sheet">
@@ -97,7 +103,7 @@
         type="button"
         class="button small"
         aria-label="Close sheet"
-        onclick={onclose}><Icon name="close" size={18} /></button
+        onclick={handleClose}><Icon name="close" size={18} /></button
       >
     </header>
     <div class="sheet-scroll" use:scrollEdges>{@render children()}</div>
@@ -116,14 +122,14 @@
     max-height: calc(100dvh - 36px);
     overflow: visible;
     opacity: 0;
-    transform: translateY(8px);
+    transform: translate3d(0, 8px, 0) scale(0.986);
     transition:
-      opacity 200ms var(--ease-settle),
-      transform 200ms var(--ease-settle);
+      opacity 210ms var(--ease-settle),
+      transform 220ms cubic-bezier(0.22, 1.04, 0.34, 1);
   }
   .quiet-sheet-dialog.opened {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0) scale(1);
   }
   .quiet-sheet-dialog.anchored {
     position: fixed;

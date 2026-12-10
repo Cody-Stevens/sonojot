@@ -8,6 +8,8 @@ use tauri::{window::Color, AppHandle, Manager, WebviewUrl, WebviewWindowBuilder}
 
 static CURSOR_GENERATION: AtomicU64 = AtomicU64::new(0);
 static TAB_GENERATION: AtomicU64 = AtomicU64::new(0);
+static MAIN_REVEAL_GENERATION: AtomicU64 = AtomicU64::new(0);
+static MAIN_REVEALED: AtomicBool = AtomicBool::new(false);
 static EDGE_WATCH_STARTED: AtomicBool = AtomicBool::new(false);
 static TAB_DRAGGING: AtomicBool = AtomicBool::new(false);
 // Match ScreenTab.svelte: the symbol hangs below, and moves with, the sheet.
@@ -62,8 +64,20 @@ pub fn show_settings(app: &AppHandle) -> Result<(), String> {
     show_settings_page(app, if crate::flavor::SYNC_TEST { "sync" } else { "dictation" })
 }
 
+pub fn reveal_main_window(app: &AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("main") {
+        let already = MAIN_REVEALED.swap(true, Ordering::AcqRel);
+        if !already || !window.is_visible().unwrap_or(true) {
+            window.show().map_err(|e| e.to_string())?;
+            let _ = window.set_focus();
+        }
+    }
+    Ok(())
+}
+
 pub fn show_settings_page(app: &AppHandle, page: &str) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("main") {
+        MAIN_REVEALED.store(true, Ordering::Release);
         window.unminimize().map_err(|e| e.to_string())?;
         window.show().map_err(|e| e.to_string())?;
         return window.set_focus().map_err(|e| e.to_string());
@@ -80,9 +94,20 @@ pub fn show_settings_page(app: &AppHandle, page: &str) -> Result<(), String> {
         "disk" => "index.html?page=disk",
         _ => "index.html",
     };
-    let url = if crate::flavor::SYNC_TEST {
+    let mut url = if crate::flavor::SYNC_TEST {
         format!("{url}{}flavor=synctest", if url.contains('?') { "&" } else { "?" })
-    } else { url.to_string() };
+    } else {
+        url.to_string()
+    };
+    let initial_theme = app
+        .try_state::<Arc<Runtime>>()
+        .and_then(|runtime| runtime.snapshot().ok())
+        .map(|snapshot| snapshot.settings.theme.as_str())
+        .unwrap_or("fog");
+    url.push_str(if url.contains('?') { "&theme=" } else { "?theme=" });
+    url.push_str(initial_theme);
+    MAIN_REVEALED.store(false, Ordering::Release);
+    let generation = MAIN_REVEAL_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
     WebviewWindowBuilder::new(app, "main", WebviewUrl::App(url.into()))
         .title(crate::flavor::NAME)
         .icon(
@@ -94,12 +119,22 @@ pub fn show_settings_page(app: &AppHandle, page: &str) -> Result<(), String> {
         .transparent(true)
         .background_color(Color(0, 0, 0, 0))
         .shadow(false)
+        .visible(false)
         .inner_size(1060.0, 760.0)
         .min_inner_size(740.0, 540.0)
         .center()
         .build()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let fallback_app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(650));
+        if MAIN_REVEAL_GENERATION.load(Ordering::Acquire) == generation
+            && !MAIN_REVEALED.load(Ordering::Acquire)
+        {
+            let _ = reveal_main_window(&fallback_app);
+        }
+    });
+    Ok(())
 }
 
 /// The persistent tab reuses the original overlay. Capture lifetime never owns it.

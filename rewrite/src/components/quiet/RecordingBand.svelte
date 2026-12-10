@@ -4,6 +4,8 @@
   import type { MeetingSession } from "../../lib/meeting-session.svelte";
   import { inkTrace, type InkSample } from "../../lib/meeting-display";
   import { meetingClock } from "../../lib/meeting-notices";
+  import Icon from "../Icon.svelte";
+  import PipelineBand from "./PipelineBand.svelte";
   import Sheet from "./Sheet.svelte";
   let {
     session,
@@ -66,48 +68,59 @@
   });
 </script>
 
-<section
-  class="stock paper-card ui-card recording-band"
-  aria-label="Recording this meeting"
+<PipelineBand
+  class="recording-band"
+  label="Recording this meeting"
+  status="Recording"
+  live
+  listening
 >
-  <div class="recording-head">
-    <span class="record-dot"></span>
-    <h2 data-text-surface="emboss">Recording</h2>
-    <time>{meetingClock(elapsed)}</time><span class="spacer"></span><button
-      class="button stop"
+  {#snippet icon()}
+    <Icon name="people" size={20} />
+  {/snippet}
+  {#snippet statusMeta()}
+    <time>{meetingClock(elapsed)}</time>
+  {/snippet}
+  {#snippet actions()}
+    <button
+      class="button danger stop"
       disabled={app.busy("meeting-record")}
       onclick={session.stop}
-      >■ {app.busy("meeting-record") ? "Saving…" : "Stop"}</button
+      ><Icon name="stop" size={19} />{app.busy("meeting-record")
+        ? "Saving…"
+        : "Stop"}</button
     ><button
-      class="button small"
+      class="button quiet icon-button"
       bind:this={anchor}
       aria-label="Recording options"
       onclick={() => (more = true)}>⋯</button
     >
-  </div>
-  {#each channels as channel}
-    {@const off = source !== "both" && source !== channel.id}
-    {@const lost = channel.id === "microphone" ? lostMic : lostSystem}
-    <div class="source-line">
-      <div class="source-label">
-        {channel.label}<small>{channel.detail}</small>
+  {/snippet}
+  <div class="input-traces">
+    {#each channels as channel}
+      {@const off = source !== "both" && source !== channel.id}
+      {@const lost = channel.id === "microphone" ? lostMic : lostSystem}
+      <div class="source-line">
+        <div class="source-label">
+          {channel.label}<small>{channel.detail}</small>
+        </div>
+        <svg
+          viewBox="0 0 600 34"
+          preserveAspectRatio="none"
+          aria-label={`${channel.label} input trace`}
+          role="img"><path d={inkTrace(samples, channel.id)} /></svg
+        ><small class:lost
+          >{off
+            ? "NOT RECORDED"
+            : lost
+              ? "LOST · RECONNECTING"
+              : !app.snapshot.meetingLevels
+                ? "Waiting for input"
+                : ""}</small
+        >
       </div>
-      <svg
-        viewBox="0 0 600 34"
-        preserveAspectRatio="none"
-        aria-label={`${channel.label} input trace`}
-        role="img"><path d={inkTrace(samples, channel.id)} /></svg
-      ><small class:lost
-        >{off
-          ? "NOT RECORDED"
-          : lost
-            ? "LOST · RECONNECTING"
-            : !app.snapshot.meetingLevels
-              ? "Waiting for input"
-              : ""}</small
-      >
-    </div>
-  {/each}
+    {/each}
+  </div>
   {#if session.systemNotice}<div class="system-notice" role="alert">
       <span>{session.systemNotice.text}</span
       >{#if session.systemNotice.fix}<button
@@ -123,7 +136,7 @@
       {app.snapshot.meetingSourceStatus.join(" · ")}
     </p>{/if}
   {#if session.systemFixError}<p role="alert">{session.systemFixError}</p>{/if}
-</section>
+</PipelineBand>
 {#if more}<Sheet title="Recording" {anchor} onclose={() => (more = false)}
     ><p class="field-help">{session.sourceName(source)}</p>
     <button
@@ -143,46 +156,23 @@
   >{/if}
 
 <style>
-  .recording-band {
-    padding: 18px 22px;
-    border-radius: var(--r-card-die);
-    margin: 0 0 18px;
-    box-shadow: var(--press);
-  }
-  .recording-head {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 14px;
-  }
-  h2 {
-    font-size: 20px;
-    line-height: 24px;
-    margin: 0;
-  }
   time {
     font-size: 18px;
+    line-height: 24px;
     font-variant-numeric: tabular-nums;
     color: var(--soft-ink);
   }
-  .spacer {
-    flex: 1;
-  }
-  .record-dot {
-    width: 9px;
-    height: 9px;
-    background: var(--danger);
-    border-radius: 50%;
-    animation: recording-pulse 2400ms ease-in-out infinite;
-  }
-  .stop {
-    color: var(--danger);
+  .input-traces {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    gap: 12px;
   }
   .source-line {
     display: flex;
+    min-width: 0;
     align-items: center;
     gap: 16px;
-    margin: 12px 0;
     min-height: 42px;
   }
   .source-label {
@@ -224,5 +214,17 @@
     gap: 12px;
     align-items: center;
     font-size: 14px;
+  }
+  @media (max-width: 680px) {
+    .source-line {
+      flex-wrap: wrap;
+      gap: 8px 12px;
+    }
+    .source-label {
+      width: 84px;
+    }
+    .source-line > small {
+      flex: 1 1 100%;
+    }
   }
 </style>

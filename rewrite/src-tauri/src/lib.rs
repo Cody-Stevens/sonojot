@@ -186,8 +186,14 @@ pub(crate) fn refresh_tray_updates(app: &tauri::AppHandle, runtime: &Runtime) {
 /// Quits the way the tray's Quit item does: stop capture and jobs, save an
 /// active meeting recording, release models, then exit.
 pub(crate) fn quit_app(app: tauri::AppHandle, runtime: Arc<Runtime>) {
+    if let Some(reports) = app.try_state::<reports::CrashReports>() {
+        reports.clean_exit();
+    }
     tauri::async_runtime::spawn(async move {
         if let Err(error) = onboarding::close_early(&app, &runtime).await {
+            if let Some(reports) = app.try_state::<reports::CrashReports>() {
+                reports.cancel_clean_exit();
+            }
             runtime.report(&app, error);
             return;
         }
@@ -262,6 +268,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             sync_account::sync_command,
             reports::get_pending_crash,
+            commands::reveal_main_window,
             changelog::get_whats_new,
             changelog::dismiss_whats_new,
             changelog::get_update_changelog,
@@ -408,6 +415,9 @@ pub fn run() {
                 .unwrap_or_else(crate::store::default_root).map_err(std::io::Error::other)?;
             let reports = reports::CrashReports::start(&report_root).map_err(std::io::Error::other)?;
             reports.install_hook();
+            if let Err(error) = reports.install_termination_hooks() {
+                eprintln!("Shutdown notification setup: {error}");
+            }
             let previous_version = reports.previous_version();
             app.manage(reports);
             recognition_diagnostics::event("desktop-start", "", std::process::id(), 0, 0, 0);
@@ -890,12 +900,25 @@ pub fn run() {
         }
         if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
             if code.is_none() {
-                api.prevent_exit();
+                // Tauri emits None after the last window is destroyed. Native
+                // macOS Quit uses Cocoa termination notifications, not this path.
+                if !reports::native_termination_requested() {
+                    api.prevent_exit();
+                }
             } else {
-                // Includes native Quit paths, not only our tray item.
+                // Explicit exit requests, including tray Quit and update restarts.
                 static SETUP_EXIT_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                static SETUP_EXIT_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                // Clear synchronously: the OS may end the process before the
+                // asynchronous setup cleanup reaches RunEvent::Exit.
+                if let Some(reports) = _app.try_state::<reports::CrashReports>() {
+                    reports.clean_exit();
+                }
                 if !SETUP_EXIT_READY.load(std::sync::atomic::Ordering::Acquire) {
                     api.prevent_exit();
+                    if SETUP_EXIT_PENDING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                        return;
+                    }
                     let app = _app.clone();
                     let runtime = app.state::<Arc<Runtime>>().inner().clone();
                     tauri::async_runtime::spawn(async move {
@@ -904,7 +927,13 @@ pub fn run() {
                                 SETUP_EXIT_READY.store(true, std::sync::atomic::Ordering::Release);
                                 app.exit(code.unwrap_or(0));
                             }
-                            Err(error) => runtime.report(&app, error),
+                            Err(error) => {
+                                if let Some(reports) = app.try_state::<reports::CrashReports>() {
+                                    reports.cancel_clean_exit();
+                                }
+                                SETUP_EXIT_PENDING.store(false, std::sync::atomic::Ordering::Release);
+                                runtime.report(&app, error);
+                            }
                         }
                     });
                 }

@@ -3,6 +3,7 @@
   import Icon from "./Icon.svelte";
   import { app } from "../lib/app.svelte";
   import { call } from "../lib/api";
+  import { playPaperSound } from "../lib/paper-sounds";
   import { modelUpdates } from "../lib/model-updates.svelte";
   import {
     noticeUpdates,
@@ -126,7 +127,21 @@
   let thumbH = $state(0);
   let thumbReady = $state(false);
   let thumbAnimate = $state(false);
+  let thumbPressing = $state(false);
+  let travelDir = $state<"up" | "down" | "none">("none");
   let lastTab = "";
+  let pressTimer: ReturnType<typeof setTimeout> | undefined;
+  let travelTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function beginPressImpulse() {
+    clearTimeout(pressTimer);
+    thumbPressing = true;
+  }
+
+  function releasePressImpulse() {
+    clearTimeout(pressTimer);
+    thumbPressing = false;
+  }
 
   function measureThumb(animate: boolean) {
     if (!navEl) return;
@@ -137,6 +152,15 @@
     const nextY = active.offsetTop;
     const nextH = active.offsetHeight;
     if (!nextH) return;
+    if (animate && thumbReady && nextY !== thumbY) {
+      const direction = nextY > thumbY ? "down" : "up";
+      travelDir = direction;
+      playPaperSound("rail-slide", { direction });
+      clearTimeout(travelTimer);
+      travelTimer = setTimeout(() => {
+        travelDir = "none";
+      }, 280);
+    }
     thumbAnimate = animate && thumbReady;
     thumbY = nextY;
     thumbH = nextH;
@@ -159,6 +183,8 @@
     return () => {
       disposed = true;
       observer.disconnect();
+      clearTimeout(pressTimer);
+      clearTimeout(travelTimer);
     };
   });
 
@@ -192,12 +218,14 @@
     class="rail-track"
     class:thumb-ready={thumbReady}
     class:thumb-animate={thumbAnimate}
+    class:thumb-pressing={thumbPressing}
+    data-travel={travelDir}
     aria-label="Main navigation"
   >
     <span
       class="rail-thumb"
       aria-hidden="true"
-      style:transform={`translate3d(0, ${thumbY}px, 0)`}
+      style:transform={`translate3d(0, ${thumbY}px, 0) scale(${thumbPressing ? 0.965 : 1})`}
       style:height={`${thumbH}px`}
     ></span>
     {#each tabs as tab}
@@ -207,8 +235,15 @@
         class:selected={activeTab === tab.id}
         aria-current={activeTab === tab.id ? "page" : undefined}
         data-nav={tab.id}
+        onpointerdown={beginPressImpulse}
+        onpointerup={releasePressImpulse}
+        onpointercancel={releasePressImpulse}
+        onpointerleave={releasePressImpulse}
         onkeydown={navKeys}
-        onclick={() => onnavigate({ tab: tab.id })}
+        onclick={() => {
+          releasePressImpulse();
+          onnavigate({ tab: tab.id });
+        }}
       >
         <span class="rail-icon"
           ><Icon
@@ -348,8 +383,40 @@
   }
   .rail-track.thumb-animate .rail-thumb {
     transition:
-      transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
-      height 220ms cubic-bezier(0.22, 1, 0.36, 1);
+      transform 260ms cubic-bezier(0.22, 1.08, 0.32, 1),
+      height 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 140ms var(--ease-settle);
+  }
+  .rail-track.thumb-pressing .rail-thumb {
+    box-shadow: var(--press);
+  }
+  .rail-track[data-travel="down"] .rail-item.selected .rail-icon {
+    animation: rail-nudge-down 240ms cubic-bezier(0.22, 1.08, 0.32, 1);
+  }
+  .rail-track[data-travel="up"] .rail-item.selected .rail-icon {
+    animation: rail-nudge-up 240ms cubic-bezier(0.22, 1.08, 0.32, 1);
+  }
+  @keyframes rail-nudge-down {
+    0% {
+      transform: translate3d(0, -2.5px, 0);
+    }
+    60% {
+      transform: translate3d(0, 1px, 0);
+    }
+    100% {
+      transform: translate3d(0, 0, 0);
+    }
+  }
+  @keyframes rail-nudge-up {
+    0% {
+      transform: translate3d(0, 2.5px, 0);
+    }
+    60% {
+      transform: translate3d(0, -1px, 0);
+    }
+    100% {
+      transform: translate3d(0, 0, 0);
+    }
   }
   .rail-item {
     position: relative;

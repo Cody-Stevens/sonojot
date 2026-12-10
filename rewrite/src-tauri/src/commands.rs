@@ -1744,3 +1744,8 @@ pub async fn trust_debug_inject(
     );
     Ok("pasted".into())
 }
+
+#[tauri::command]
+pub fn reveal_main_window(app: AppHandle) -> Result<(), String> {
+    crate::windows::reveal_main_window(&app)
+}

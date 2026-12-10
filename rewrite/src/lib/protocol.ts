@@ -74,6 +74,7 @@ export const settingsSchema = z.object({
   punctuationV3RecommendationAcknowledged: z.boolean().default(false),
   theme: z.enum(["fog", "slate"]),
   material: z.boolean(),
+  uiSounds: z.boolean().default(true),
   cleanupMode: z.enum(["clean", "original", "format"]),
   cleanupTrial: z.boolean().default(false),
   smartLayout: z.boolean().default(false),
@@ -528,6 +529,7 @@ export type ResearchBenchmarksResponse = z.infer<
 
 export const commandSchemas = {
   get_pending_crash: pendingCrashSchema.nullable(),
+  reveal_main_window: nothing,
   prepare_report: reportSchema,
   send_report: reportReceiptSchema,
   dismiss_crash: nothing,
@@ -690,6 +692,7 @@ export const commandSchemas = {
 };
 export interface CommandArguments {
   get_pending_crash: undefined;
+  reveal_main_window: undefined;
   prepare_report: { kind: ReportKind; includeDiagnostics: boolean };
   send_report: { report: Report };
   dismiss_crash: { id: string };
@@ -937,6 +940,7 @@ export const previewSnapshot: Snapshot = {
     punctuationV3RecommendationAcknowledged: false,
     theme: "fog",
     material: true,
+    uiSounds: true,
     cleanupMode: "clean",
     cleanupTrial: false,
     smartLayout: false,

@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import Icon from "../Icon.svelte";
   import { scrollEdges } from "../../lib/scroll-edges";
+  import { playPaperSound } from "../../lib/paper-sounds";
 
   let {
     label,
@@ -37,6 +38,7 @@
     const available = openUp ? spaceAbove : spaceBelow;
     maxHeight = Math.max(110, Math.min(300, Math.floor(available)));
     open = true;
+    playPaperSound("sheet-open", { intensity: 0.8 });
     await tick();
     const buttons = [
       ...root.querySelectorAll<HTMLButtonElement>('[role="option"]'),
@@ -50,7 +52,8 @@
       target.focus({ preventScroll: true });
     }
   }
-  function close(returnFocus = false) {
+  function close(returnFocus = false, silent = false) {
+    if (open && !silent) playPaperSound("sheet-close", { intensity: 0.72 });
     open = false;
     if (returnFocus) trigger.focus({ preventScroll: true });
   }
@@ -130,8 +133,9 @@
           role="option"
           aria-selected={value === option.value}
           onclick={() => {
+            playPaperSound("paper-tap");
             onchange(option.value);
-            close(true);
+            close(true, true);
           }}
           ><span>{option.label}</span>{#if value === option.value}<Icon
               name="check"
@@ -191,10 +195,34 @@
     padding: 7px;
     border-radius: var(--r-control);
     box-shadow: var(--raise);
+    transform-origin: top center;
+    animation: picker-unfold 175ms cubic-bezier(0.22, 1.04, 0.34, 1);
   }
   .picker-options.open-up {
     top: auto;
     bottom: calc(100% + 7px);
+    transform-origin: bottom center;
+    animation: picker-unfold-up 175ms cubic-bezier(0.22, 1.04, 0.34, 1);
+  }
+  @keyframes picker-unfold {
+    0% {
+      opacity: 0;
+      transform: translate3d(0, -5px, 0) scale(0.985);
+    }
+    100% {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+  }
+  @keyframes picker-unfold-up {
+    0% {
+      opacity: 0;
+      transform: translate3d(0, 5px, 0) scale(0.985);
+    }
+    100% {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
   }
   .picker-options button {
     display: flex;
@@ -213,6 +241,10 @@
   @media (prefers-reduced-motion: reduce) {
     .picker-chevron {
       transition: none;
+    }
+    .picker-options,
+    .picker-options.open-up {
+      animation: none;
     }
   }
   /* Hover and keyboard highlight: "Raised selected paper" in styles.css. */

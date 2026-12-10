@@ -1,6 +1,6 @@
-﻿import { createTypographyLighting } from "./typography-lighting";
+import { typographyGrainScale } from "./typography-lighting";
 const TEXT =
-  "h1,h2,h3,h4,h5,h6,p,span,a,label,small,strong,em,li,dt,dd,td,th,pre,code,summary,figcaption,[data-text-surface]";
+  "h1,h2,h3,h4,h5,h6,p,span,a,label,small,strong,b,em,li,dt,dd,td,th,pre,code,summary,figcaption,[data-text-surface]";
 const REPLACED =
   "svg,img,canvas,video,input,textarea,select,button,[contenteditable=true]";
 // One shared density plate derived offline from the existing stock photograph.
@@ -18,14 +18,19 @@ export function mountTypographyMaterial(root: HTMLElement): () => void {
   const observed = new Set<Element>();
   let plateReady = false;
   const plateImage = new Image();
-  plateImage.onload = () => {
-    if (!disposed) {
-      plateReady = true;
-      schedule();
-    }
-  };
+  // Register a decoded plate only. Relief and pigment are already native CSS.
   plateImage.src = DENSITY_PLATE;
-  const lighting = createTypographyLighting();
+  void plateImage
+    .decode()
+    .then(() => {
+      if (!disposed) {
+        plateReady = true;
+        schedule();
+      }
+    })
+    .catch(() => {
+      // A missing plate leaves the native text and its relief fully readable.
+    });
   const resize = new ResizeObserver(() => schedule());
   function schedule(collect = false) {
     discover ||= collect;
@@ -34,9 +39,7 @@ export function mountTypographyMaterial(root: HTMLElement): () => void {
   function collect() {
     const candidates = [...root.querySelectorAll<HTMLElement>(TEXT)].filter(
       (el) =>
-        !el.closest(
-          "svg,.type-lighting-defs,[data-native-type],.sr-only,[aria-hidden=true]",
-        ) &&
+        !el.closest("svg,[data-native-type],.sr-only,[aria-hidden=true]") &&
         !el.matches(REPLACED) &&
         !el.querySelector(REPLACED) &&
         !el.querySelector("strong,b,a,[data-text-surface]") &&
@@ -78,6 +81,7 @@ export function mountTypographyMaterial(root: HTMLElement): () => void {
     const entries = nodes.map((el) => {
       const style = getComputedStyle(el),
         rect = el.getBoundingClientRect();
+      const strength = typographyGrainScale(parseFloat(style.fontSize));
       const ownBackground =
         style.backgroundImage !== "none" &&
         !el.hasAttribute("data-grain-ready");
@@ -91,7 +95,7 @@ export function mountTypographyMaterial(root: HTMLElement): () => void {
         ownFill ||
         style.display === "none"
       )
-        return { el };
+        return { el, strength };
       const surface =
         el.closest<HTMLElement>(".stock") ??
         root.querySelector<HTMLElement>(".desk-plane") ??
@@ -99,18 +103,13 @@ export function mountTypographyMaterial(root: HTMLElement): () => void {
       const paperStyle = getComputedStyle(surface),
         paperBox = surface.getBoundingClientRect();
       if (!plateReady || !paperStyle.getPropertyValue("--paper-image").trim())
-        return { el };
+        return { el, strength };
       const plate = `url("${DENSITY_PLATE}")`;
       const positions =
         paperStyle.backgroundPosition.split(",").at(-1)?.trim().split(/\s+/) ??
         [];
       const tile =
         paperStyle.backgroundSize.split(",").at(-1)?.trim() || "620px 620px";
-      const size = parseFloat(style.fontSize);
-      const theme =
-        el.closest<HTMLElement>("[data-theme]")?.dataset.theme ?? "fog";
-      const mode =
-        style.getPropertyValue("--type-treatment").trim() || "imprint";
       return {
         el,
         plate,
@@ -125,12 +124,14 @@ export function mountTypographyMaterial(root: HTMLElement): () => void {
           surface.clientTop +
           (parseFloat(positions[1]) || 0) -
           rect.top,
-        strength: Math.min(1, Math.max(0.1, (size - 10) / 40)),
-        filter: lighting.filterFor(mode, size, style, theme),
+        strength,
       };
     });
     for (const entry of entries) {
       const { el } = entry;
+      const strength = String(entry.strength);
+      if (el.style.getPropertyValue("--type-grain-scale") !== strength)
+        el.style.setProperty("--type-grain-scale", strength);
       if (!entry.plate) {
         el.removeAttribute("data-grain-ready");
         continue;
@@ -140,8 +141,6 @@ export function mountTypographyMaterial(root: HTMLElement): () => void {
         "--type-stock-size": entry.tile,
         "--type-stock-x": `${entry.x}px`,
         "--type-stock-y": `${entry.y}px`,
-        "--type-grain-scale": String(entry.strength),
-        "--type-relief-filter": entry.filter,
       }))
         if (el.style.getPropertyValue(name) !== value)
           el.style.setProperty(name, value);
@@ -149,18 +148,7 @@ export function mountTypographyMaterial(root: HTMLElement): () => void {
         el.setAttribute("data-grain-ready", "");
     }
   }
-  const mutations = new MutationObserver((records) => {
-    if (
-      records.some(
-        (r) =>
-          !(
-            r.target instanceof Element &&
-            r.target.closest(".type-lighting-defs")
-          ),
-      )
-    )
-      schedule(true);
-  });
+  const mutations = new MutationObserver(() => schedule(true));
   mutations.observe(root, {
     childList: true,
     characterData: true,
@@ -186,14 +174,15 @@ export function mountTypographyMaterial(root: HTMLElement): () => void {
   window.addEventListener("resize", tuning, { passive: true });
   root.addEventListener("transitionend", tuning);
   void document.fonts.ready.then(() => schedule());
-  schedule(true);
+  // Initial measurements precede the next paint. Loading fibers later changes
+  // neither the text shadow nor the native glyph's bounding box.
+  register();
   return () => {
     disposed = true;
     cancelAnimationFrame(frame);
     resize.disconnect();
     mutations.disconnect();
     themes.disconnect();
-    lighting.dispose();
     document.removeEventListener("typography-tune", tuning);
     document.removeEventListener("scroll", tuning, true);
     window.removeEventListener("resize", tuning);
@@ -203,7 +192,6 @@ export function mountTypographyMaterial(root: HTMLElement): () => void {
       for (const name of ["image", "size", "x", "y"])
         el.style.removeProperty(`--type-stock-${name}`);
       el.style.removeProperty("--type-grain-scale");
-      el.style.removeProperty("--type-relief-filter");
     }
   };
 }

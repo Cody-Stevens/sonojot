@@ -44,6 +44,7 @@ pub struct Settings {
     pub update_channel: UpdateChannel,
     pub theme: Theme,
     pub material: bool,
+    pub ui_sounds: bool,
     pub cleanup_mode: CleanupMode,
     /// Opt-in structured cleanup trial; applies to Clean only and leaves
     /// As heard and Format only unchanged.
@@ -162,6 +163,7 @@ impl Default for Settings {
             update_channel: UpdateChannel::Stable,
             theme: Theme::Fog,
             material: true,
+            ui_sounds: true,
             cleanup_mode: CleanupMode::Clean,
             cleanup_trial: false,
             smart_layout: false,

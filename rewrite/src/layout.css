@@ -95,7 +95,10 @@ body,
 
 .page-frame > .page-content {
   flex: 1 1 0;
-  overflow: auto;
+  overflow-x: hidden;
+  /* WebKit does not reliably reserve a custom scrollbar with stable alone.
+     Keep its channel present even when paperScroll removes all scroll range. */
+  overflow-y: scroll;
   /* Trailing space below content. paperScroll shrinks it only while the real
      content plus clearance fits, so a short page cannot scroll into blank
      margin; on genuinely overflowing pages it stays at full clearance. */
@@ -512,6 +515,20 @@ select {
   }
   .studio ::-webkit-scrollbar-corner {
     background: transparent;
+  }
+  /* Keep the reserved channel, but show no track or thumb on a fitting page.
+     paperScroll already marks real overflow through these two edge flags. */
+  .page-frame
+    > .page-content:not([data-edge-start]):not(
+      [data-edge-end]
+    )::-webkit-scrollbar-track,
+  .page-frame
+    > .page-content:not([data-edge-start]):not(
+      [data-edge-end]
+    )::-webkit-scrollbar-thumb {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
   }
   .studio[data-material="off"] ::-webkit-scrollbar-track,
   .studio[data-material="off"] ::-webkit-scrollbar-thumb {

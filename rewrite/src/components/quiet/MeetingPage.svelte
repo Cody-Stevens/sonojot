@@ -370,7 +370,7 @@
             }}>Cancel notes edit</button
           >
         {:else}<button
-            class="notes-preview"
+            class="notes-preview ink-reveal"
             aria-label="Edit notes"
             disabled={locked}
             onclick={async () => {

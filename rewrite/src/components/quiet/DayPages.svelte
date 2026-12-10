@@ -1,3 +1,9 @@
+<script lang="ts" module>
+  import type { DictationRecord as CachedDictationRecord } from "../../lib/protocol";
+  let cachedDictations: CachedDictationRecord[] | null = null;
+  let seenDictationIds = new Set<string>();
+</script>
+
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import DictationRow from "./DictationRow.svelte";
@@ -8,8 +14,9 @@
   import { dayPages } from "../../lib/dictation-history";
   import type { DictationRecord } from "../../lib/protocol";
   let { onselection }: { onselection?: (open: boolean) => void } = $props();
-  let records = $state<DictationRecord[]>([]);
-  let loaded = $state(!app.native);
+  let records = $state<DictationRecord[]>(cachedDictations ?? []);
+  let loaded = $state(!app.native || cachedDictations !== null);
+  let freshIds = $state<string[]>([]);
   let query = $state("");
   let selected = $state<string | null>(null);
   let startFix = $state(false);
@@ -22,11 +29,19 @@
       call("list_dictations", { limit: 100 }),
     );
     if (!rows) return;
+    const hadBaseline = cachedDictations !== null;
+    const arrived = hadBaseline
+      ? rows.filter((row) => !seenDictationIds.has(row.id)).map((row) => row.id)
+      : [];
     const reviewing = records.find((row) => row.id === selected);
-    records =
+    const next =
       reviewing && !rows.some((row) => row.id === selected)
         ? [reviewing, ...rows]
         : rows;
+    records = next;
+    cachedDictations = next;
+    for (const row of next) seenDictationIds.add(row.id);
+    if (arrived.length > 0) freshIds = arrived;
     loaded = true;
   }
   onMount(() => {
@@ -67,6 +82,7 @@
   }
   function changed(record: DictationRecord) {
     records = records.map((row) => (row.id === record.id ? record : row));
+    cachedDictations = records;
   }
   function keyboard(event: KeyboardEvent) {
     if (
@@ -119,7 +135,7 @@
       </h2>
       <div class="stock paper-card ui-card day-card notebook">
         {#each group.records as record (record.id)}
-          <div class="day-rule">
+          <div class="day-rule" class:ink-reveal={freshIds.includes(record.id)}>
             {#if selected === record.id}<OpenDictation
                 {record}
                 {startFix}
@@ -127,6 +143,7 @@
                 onclose={() => void close()}
                 ondeleted={() => {
                   records = records.filter((row) => row.id !== record.id);
+                  cachedDictations = records;
                   selected = null;
                 }}
               />
