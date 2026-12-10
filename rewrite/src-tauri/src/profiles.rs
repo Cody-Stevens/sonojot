@@ -57,10 +57,8 @@ const SONOJOT_REASON: &str = "SonoJot Desktop Live is SonoJot's own English mode
 const SONOJOT_MICRO_REASON: &str = "SonoJot Micro is SonoJot's smallest English model and brings its own punctuation.";
 const MOONSHINE_SMALL: &str = "moonshine-small";
 const WHISPER_SMALL_METAL: &str = "whisper-small-metal";
-const QWEN_NOTES: &str = "qwen3-4b-instruct-2507";
-// Qwen3-4B is the smallest Apache/MIT Notes model in the current catalog.
-// Smaller Qwen instruct sizes would need new pins in the protected catalog.
-const LIGHT_NOTES: &str = QWEN_NOTES;
+const QWEN_NOTES: &str = crate::optional_llm::NOTES_MODEL_ID;
+const LIGHT_NOTES: &str = crate::optional_llm::LIGHT_NOTES_MODEL_ID;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -365,7 +363,7 @@ fn recommend_with(hardware: &HardwareProfile, profile: SetupProfile, ft2_default
         selection.reasons.push("Moonshine uses less memory and shows words while you speak.".into());
     }
     if selection.notes_model == LIGHT_NOTES {
-        selection.reasons.push("Qwen3 keeps meeting notes local under Apache-2.0.".into());
+        selection.reasons.push("Qwen3.5-2B keeps meeting notes local with a compact 1.28 GB download under Apache-2.0.".into());
     }
     if custom {
         selection.reasons.push("Custom keeps your choices; this is only the Balanced suggestion.".into());
@@ -453,7 +451,7 @@ fn apply_memory_guard(hardware: &HardwareProfile, selection: &mut Selection, ft2
     if exceeds_memory_budget(plan.dictation, ram) {
         selection.reasons.push(format!("Even this selection may use more than 45% of {memory} while dictating; close other apps."));
     }
-    // No smaller permissive Notes package is currently pinned.
+    // Keep the chosen Notes model; report pressure separately from dictation.
     if exceeds_memory_budget(plan.notes, ram) {
         selection.reasons.push(format!("Notes may use more than 45% of {memory} while it runs; close other apps before processing notes."));
     }
@@ -759,9 +757,14 @@ mod profiles_tests {
         assert_eq!(moonshine.asr_model, MOONSHINE_MEDIUM);
         assert!(moonshine.reasons.iter().any(|reason| reason.starts_with("Moonshine replaces Parakeet")));
 
-        // 8 GiB fits Qwen dictation but not Notes. Notes is reported, never
-        // traded for a worse speech model.
-        let notes_heavy = recommend(&windows(8, Some(4), Some(8)), SetupProfile::Accurate);
+        // Compact Notes fits 8 GiB. A heavier explicit choice warns without
+        // trading away the speech model.
+        let hardware = windows(8, Some(4), Some(8));
+        let mut notes_heavy = recommend(&hardware, SetupProfile::Accurate);
+        assert_eq!(notes_heavy.notes_model, LIGHT_NOTES);
+        assert!(!notes_heavy.reasons.iter().any(|reason| reason.starts_with("Notes may use")));
+        notes_heavy.notes_model = QWEN_NOTES.into();
+        apply_memory_guard(&hardware, &mut notes_heavy, false);
         assert_eq!(notes_heavy.asr_model, QWEN_CPU);
         assert!(notes_heavy.reasons.iter().any(|reason| reason.starts_with("Notes may use more than 45% of RAM")));
         assert!(!notes_heavy.reasons.iter().any(|reason| reason.contains("Even this selection")));
@@ -789,7 +792,7 @@ mod profiles_tests {
                 let selection = recommend(&apple(ram), profile);
                 assert_eq!(selection.asr_model, speech, "{ram} GiB");
                 assert_eq!(selection.cleanup_model, "local-rules");
-                assert_eq!(selection.notes_model, LIGHT_NOTES);
+                assert_eq!(selection.notes_model, QWEN_NOTES);
                 assert!(!selection.reasons.iter().any(|reason| reason.contains("replaces") || reason.contains("45%")));
             }
 
@@ -798,11 +801,11 @@ mod profiles_tests {
             assert_eq!(small.asr_model, QWEN_Q4_METAL);
             assert_eq!(small.notes_model, LIGHT_NOTES);
             assert!(!small.reasons.iter().any(|reason| reason.starts_with("Whisper Small replaces")));
-            // Q4 dictation fits; Notes alone still exceeds the budget.
+            // Q4 dictation and compact Notes each fit the budget.
             let plan = memory_plan(&small).unwrap();
             assert!(!exceeds_memory_budget(plan.dictation, 8 * GIB));
-            assert!(exceeds_memory_budget(plan.notes, 8 * GIB));
-            assert!(small.reasons.iter().any(|reason| reason.starts_with("Notes may use more than 45% of unified memory")));
+            assert!(!exceeds_memory_budget(plan.notes, 8 * GIB));
+            assert!(!small.reasons.iter().any(|reason| reason.starts_with("Notes may use more than 45% of unified memory")));
             assert!(!small.reasons.iter().any(|reason| reason.contains("Even this selection")));
         }
         let accurate = recommend(&apple(8), SetupProfile::Accurate);

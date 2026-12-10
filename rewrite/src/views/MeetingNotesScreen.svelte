@@ -15,6 +15,7 @@
   import {
     installed,
     installing,
+    checking,
     selectable,
     formatBytes,
     type ModelEntry,
@@ -68,14 +69,15 @@
   );
   const local = $derived(
     models.find((model) => model.id === app.snapshot.settings.notesModel) ??
-      models.find((model) => model.id === "qwen3-4b-instruct-2507"),
+      models.find((model) => model.id === "qwen3.5-4b"),
   );
-  const featuredLocalIds = new Set(["qwen3-4b-instruct-2507", "lfm2.5-1.2b"]);
+  const featuredLocalIds = new Set(["qwen3.5-4b", "qwen3.5-2b"]);
   const localNotesTag = (id: string): string => {
-    if (id === "qwen3-4b-instruct-2507") return "Higher quality";
-    if (id === "lfm2.5-1.2b") return "Fast & lightweight";
+    if (id === "qwen3.5-4b") return "Higher quality";
+    if (id === "qwen3.5-2b") return "Fast & compact";
     return "";
   };
+  const localInstalled = $derived(!!local && installed(local));
   const remote = $derived(ai.data?.backend === "openrouter");
   const online = $derived(catalog.find((model) => model.id === ai.data?.model));
   const locked = $derived(
@@ -88,6 +90,27 @@
       !["idle", "error"].includes(app.snapshot.state),
   );
   const downloading = $derived(models.find(installing));
+  const localProgress = $derived(
+    local &&
+      (installing(local) ||
+        checking(local) ||
+        !!local.error ||
+        ["cancelled", "canceled", "failed"].includes(local.state))
+      ? local
+      : undefined,
+  );
+  const downloadLocked = $derived(
+    locked ||
+      app.busy("model-install") ||
+      !!library.data?.models.some(
+        (model) => installing(model) || checking(model),
+      ),
+  );
+  async function cancelDownload(model: ModelEntry): Promise<void> {
+    await app.perform("model-cancel", async () =>
+      library.apply(await call("cancel_model_install", { id: model.id })),
+    );
+  }
   const styleOptions = $derived([
     { value: "", label: "No notes" },
     ...notesStyles.map((style) => ({ value: style.id, label: style.label })),
@@ -216,9 +239,7 @@
   {/if}
   <SettingRow label="Name meetings automatically" layout="action">
     {#snippet info()}
-      <p>
-        Uses your notes model (local or OpenRouter) after transcription.
-      </p>
+      <p>Uses your notes model (local or OpenRouter) after transcription.</p>
     {/snippet}
     <Toggle
       label="Name meetings automatically"
@@ -256,7 +277,9 @@
       ><span class="option-title"
         ><strong data-text-surface="emboss"
           >{local?.name ?? "Local notes model"}</strong
-        ></span
+        >{#if local}<span class="quiet-tag" class:amber={!localInstalled}
+            >{localInstalled ? "Installed" : "Not downloaded"}</span
+          >{/if}</span
       ><small
         >This computer · {local
           ? `${formatBytes(local.diskBytes)} ${installed(local) ? "on disk" : "download"}`
@@ -269,6 +292,31 @@
       ><Icon name="chevron-right" size={15} /></span
     ></button
   >
+  {#if !remote && !localInstalled && local}
+    <div class="writer-recovery">
+      {#if localProgress}<ModelDownload
+          model={localProgress}
+          {pending}
+          retryDisabled={downloadLocked}
+          onretry={choose}
+          oncancel={cancelDownload}
+        />{:else if local.installable}
+        <button
+          class="button primary"
+          disabled={downloadLocked}
+          onclick={() => local && choose(local)}
+          >Download{#if local.diskBytes > 0}
+            · {formatBytes(local.diskBytes)}{/if}</button
+        >
+      {:else}
+        <button
+          class="button"
+          disabled={locked}
+          onclick={() => (localSheet = true)}>Choose another local model</button
+        >
+      {/if}
+    </div>
+  {/if}
   <button
     class="quiet-option"
     class:chosen={remote}
@@ -281,7 +329,7 @@
         ><strong data-text-surface="emboss"
           >{online?.name || ai.data?.model || "OpenRouter"}</strong
         >{#if ai.data?.connected}<span class="quiet-tag">Connected</span
-          >{/if}</span
+          >{:else}<span class="quiet-tag amber">Not connected</span>{/if}</span
       ><small
         >{ai.data?.connected
           ? "Online · OpenRouter"
@@ -292,6 +340,13 @@
       aria-hidden="true"><Icon name="chevron-right" size={15} /></span
     ></button
   >
+  {#if remote && !ai.data?.connected}<div class="writer-recovery">
+      <button
+        class="button primary"
+        disabled={locked}
+        onclick={() => openRouter.open("notes")}>Connect OpenRouter</button
+      >
+    </div>{/if}
 </section>
 
 {#if localSheet}<Sheet
@@ -300,7 +355,6 @@
       if (!pending) localSheet = false;
     }}
   >
-    {#if app.error}<p role="alert">{app.error}</p>{/if}
     {#each models.filter((model) => allLocal || featuredLocalIds.has(model.id) || model.id === local?.id || installed(model)) as model (model.id)}<button
         class="quiet-option"
         aria-pressed={!remote && model.id === app.snapshot.settings.notesModel}
@@ -328,11 +382,7 @@
         {pending}
         retryDisabled={locked}
         onretry={choose}
-        oncancel={async (model) => {
-          await app.perform("model-cancel", async () =>
-            library.apply(await call("cancel_model_install", { id: model.id })),
-          );
-        }}
+        oncancel={cancelDownload}
       />{/if}
     <button class="text-action spaced" onclick={() => (allLocal = !allLocal)}
       >{allLocal ? "Show installed models" : "Other local models"}</button
@@ -340,6 +390,10 @@
   </Sheet>{/if}
 
 <style>
+  .writer-recovery {
+    padding: 0 20px 20px 46px;
+  }
+
   .custom-instructions {
     display: grid;
     gap: 8px;

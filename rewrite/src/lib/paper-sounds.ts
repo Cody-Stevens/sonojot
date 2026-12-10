@@ -1,9 +1,21 @@
 /**
- * Heavy cotton paper for people moving quietly between dictation and notes.
- * No assets, oscillators, capture ownership, or settings persistence live here.
- * Call preparePaperSounds from pointerdown/keydown to unlock audio early, then
- * playPaperSound on a committed interaction, never hover or an initial render.
+ * Real recorded CC0 cotton paper, cardstock, and fountain-pen foley for people
+ * moving quietly between dictation and notes.
+ *
+ * Call preparePaperSounds from pointerdown/keydown to unlock Web Audio and
+ * pre-decode the bundled mono MP3 clips early, then playPaperSound on a
+ * committed interaction (never hover or initial render). If decodeAudioData is
+ * absent or fails on a host, a strictly high-passed cellulose-friction buffer
+ * serves as a quiet fallback with zero low-frequency thump.
  */
+import {
+  PAPER_CLIP_KEYS,
+  PAPER_SOUND_CLIPS,
+  type PaperClipKey,
+} from "./paper-sound-clips";
+
+export { PAPER_CLIP_KEYS, type PaperClipKey };
+
 export const PAPER_SOUND_IDS = [
   "rail-slide",
   "page-turn",
@@ -26,146 +38,128 @@ export interface PaperSoundOptions {
   intensity?: number;
 }
 
-type PaperLayer =
-  | {
-      kind: "friction";
-      start: number;
-      length: number;
-      level: number;
-      texture: "fiber" | "air" | "cloth";
-    }
-  | {
-      kind: "contact";
-      start: number;
-      length: number;
-      level: number;
-      frequency: number;
-    };
+interface FallbackLayer {
+  start: number;
+  length: number;
+  level: number;
+  texture: "crisp" | "air" | "grain";
+}
 
 interface Recipe {
   milliseconds: number;
   cooldown: number;
   level: number;
-  cutoff: number;
-  layers: readonly PaperLayer[];
+  lowCut: number;
+  highCut: number;
+  layers: readonly FallbackLayer[];
 }
 
-const brush = (
+const fiber = (
   start: number,
   length: number,
   level: number,
-  texture: "fiber" | "air" | "cloth" = "fiber",
-): PaperLayer => ({ kind: "friction", start, length, level, texture });
-const contact = (
-  start: number,
-  length: number,
-  level: number,
-  frequency = 190,
-): PaperLayer => ({ kind: "contact", start, length, level, frequency });
+  texture: "crisp" | "air" | "grain" = "crisp",
+): FallbackLayer => ({ start, length, level, texture });
 
 const RECIPES: Record<PaperSoundId, Recipe> = {
   "rail-slide": {
-    milliseconds: 75,
+    milliseconds: 110,
     cooldown: 45,
-    level: 0.72,
-    cutoff: 2500,
-    layers: [
-      brush(0, 59, 0.85, "cloth"),
-      brush(9, 46, 0.28),
-      contact(52, 20, 0.24),
-    ],
+    level: 0.56,
+    lowCut: 650,
+    highCut: 7800,
+    layers: [fiber(0, 70, 0.85, "grain"), fiber(24, 78, 0.45, "air")],
   },
   "page-turn": {
-    milliseconds: 135,
+    milliseconds: 220,
     cooldown: 60,
-    level: 0.73,
-    cutoff: 2900,
+    level: 0.68,
+    lowCut: 520,
+    highCut: 8600,
     layers: [
-      brush(0, 57, 0.48, "air"),
-      brush(40, 90, 0.92, "cloth"),
-      contact(98, 27, 0.1, 155),
+      fiber(0, 82, 0.46, "air"),
+      fiber(54, 145, 0.92, "crisp"),
+      fiber(130, 82, 0.35, "grain"),
     ],
   },
   "segment-slide": {
-    milliseconds: 55,
+    milliseconds: 85,
     cooldown: 35,
-    level: 0.62,
-    cutoff: 2650,
-    layers: [brush(0, 42, 0.9, "cloth"), contact(32, 20, 0.24, 205)],
+    level: 0.52,
+    lowCut: 700,
+    highCut: 8000,
+    layers: [fiber(0, 62, 0.88, "grain"), fiber(28, 48, 0.34, "crisp")],
   },
   "paper-tap": {
-    milliseconds: 32,
+    milliseconds: 45,
     cooldown: 28,
-    level: 0.64,
-    cutoff: 2700,
-    layers: [brush(0, 16, 0.62), contact(0, 29, 0.38, 190)],
+    level: 0.46,
+    lowCut: 880,
+    highCut: 7200,
+    layers: [fiber(0, 26, 0.9, "crisp"), fiber(12, 28, 0.32, "grain")],
   },
   "switch-on": {
-    milliseconds: 42,
+    milliseconds: 52,
     cooldown: 42,
-    level: 0.67,
-    cutoff: 2850,
-    layers: [
-      brush(0, 28, 0.8, "cloth"),
-      brush(23, 13, 0.42),
-      contact(24, 16, 0.27, 210),
-    ],
+    level: 0.54,
+    lowCut: 950,
+    highCut: 8400,
+    layers: [fiber(0, 32, 0.85, "crisp"), fiber(20, 26, 0.45, "air")],
   },
   "switch-off": {
-    milliseconds: 42,
+    milliseconds: 48,
     cooldown: 42,
-    level: 0.53,
-    cutoff: 2150,
-    layers: [brush(0, 30, 0.8, "cloth"), contact(24, 16, 0.22, 165)],
+    level: 0.44,
+    lowCut: 780,
+    highCut: 6600,
+    layers: [fiber(0, 34, 0.82, "grain"), fiber(18, 24, 0.3, "crisp")],
   },
   "sheet-open": {
-    milliseconds: 85,
+    milliseconds: 145,
     cooldown: 55,
-    level: 0.68,
-    cutoff: 2800,
-    layers: [
-      brush(0, 38, 0.42, "air"),
-      brush(23, 58, 0.85, "cloth"),
-      contact(60, 21, 0.1),
-    ],
+    level: 0.62,
+    lowCut: 600,
+    highCut: 8400,
+    layers: [fiber(0, 68, 0.48, "air"), fiber(34, 102, 0.88, "grain")],
   },
   "sheet-close": {
-    milliseconds: 60,
+    milliseconds: 110,
     cooldown: 45,
-    level: 0.57,
-    cutoff: 2250,
-    layers: [brush(0, 49, 0.85, "cloth"), contact(37, 19, 0.17, 165)],
+    level: 0.52,
+    lowCut: 720,
+    highCut: 7600,
+    layers: [fiber(0, 88, 0.85, "grain"), fiber(48, 52, 0.34, "crisp")],
   },
   "disclosure-open": {
-    milliseconds: 62,
+    milliseconds: 90,
     cooldown: 42,
-    level: 0.52,
-    cutoff: 2600,
-    layers: [
-      brush(0, 30, 0.65),
-      brush(19, 39, 0.6, "cloth"),
-      contact(29, 19, 0.1, 215),
-    ],
+    level: 0.48,
+    lowCut: 700,
+    highCut: 8200,
+    layers: [fiber(0, 48, 0.65, "air"), fiber(26, 56, 0.68, "crisp")],
   },
   "disclosure-close": {
-    milliseconds: 50,
+    milliseconds: 78,
     cooldown: 42,
-    level: 0.45,
-    cutoff: 2200,
-    layers: [brush(0, 38, 0.75, "cloth"), contact(28, 18, 0.17, 180)],
+    level: 0.42,
+    lowCut: 760,
+    highCut: 7200,
+    layers: [fiber(0, 62, 0.78, "grain"), fiber(30, 38, 0.28, "crisp")],
   },
   "ink-press": {
-    milliseconds: 48,
+    milliseconds: 90,
     cooldown: 60,
-    level: 0.24,
-    cutoff: 2000,
-    layers: [brush(0, 40, 0.72), contact(9, 28, 0.12, 175)],
+    level: 0.38,
+    lowCut: 680,
+    highCut: 5600,
+    layers: [fiber(0, 76, 0.8, "crisp"), fiber(22, 54, 0.34, "grain")],
   },
 };
 
-const MASTER_GAIN = 0.2;
+const MASTER_GAIN = 0.34;
+const SAFETY_HIGHPASS_HZ = 340;
 const MAX_VOICES = 3;
-const MAX_RESUME_AGE_MS = 120;
+const MAX_RESUME_AGE_MS = 160;
 
 function randomFromSeed(seed: number): () => number {
   let state = seed >>> 0;
@@ -182,13 +176,41 @@ function smooth(value: number): number {
   return x * x * (3 - 2 * x);
 }
 
-function directionFor(id: PaperSoundId, direction?: PaperSoundDirection) {
-  if (id === "rail-slide") return direction === "up" ? "up" : "down";
-  if (id === "page-turn") return direction === "back" ? "back" : "forward";
-  return "neutral";
+export function clipKeyFor(
+  id: PaperSoundId,
+  direction?: PaperSoundDirection,
+): PaperClipKey {
+  if (id === "rail-slide") {
+    return direction === "up" ? "rail-slide-up" : "rail-slide-down";
+  }
+  if (id === "page-turn") {
+    return direction === "back" ? "page-turn-back" : "page-turn-forward";
+  }
+  return id;
 }
 
-/** Pure, deterministic mono synthesis. Safe to import and call without a DOM. */
+/** Decode a bundled base64 MP3 clip into an independent ArrayBuffer copy. */
+export function decodeClipBytes(key: PaperClipKey): ArrayBuffer {
+  const encoded = PAPER_SOUND_CLIPS[key];
+  if (typeof atob === "function") {
+    const binary = atob(encoded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes.buffer;
+  }
+  const nodeBuffer = Buffer.from(encoded, "base64");
+  const copy = new Uint8Array(nodeBuffer.byteLength);
+  copy.set(nodeBuffer);
+  return copy.buffer;
+}
+
+/**
+ * Pure, deterministic high-passed cellulose-friction fallback synthesis.
+ * Never injects low-frequency tonal booms; used only when Web Audio
+ * decodeAudioData is unavailable or fails on a host.
+ */
 export function synthesizePaperSound(
   id: PaperSoundId,
   sampleRate: number,
@@ -204,64 +226,59 @@ export function synthesizePaperSound(
     );
   }
   const recipe = RECIPES[id];
-  const direction = directionFor(id, options.direction);
-  const tilt = direction === "up" ? 1.045 : direction === "down" ? 0.955 : 1;
+  const key = clipKeyFor(id, options.direction);
+  const tilt =
+    key === "rail-slide-up"
+      ? 1.08
+      : key === "rail-slide-down"
+        ? 0.94
+        : key === "page-turn-back"
+          ? 1.05
+          : 1;
   const random = randomFromSeed(
-    options.seed ?? 701 + PAPER_SOUND_IDS.indexOf(id) * 997,
+    options.seed ?? 701 + PAPER_CLIP_KEYS.indexOf(key) * 997,
   );
   const count = Math.round((sampleRate * recipe.milliseconds) / 1000);
   const samples = new Float32Array(count);
   const taper = new Float32Array(count);
-  const coefficient = (hz: number) =>
-    1 - Math.exp((-2 * Math.PI * hz) / sampleRate);
-  const fastCoefficient = coefficient(recipe.cutoff * tilt);
-  const middleCoefficient = coefficient(720 * tilt);
-  const slowCoefficient = coefficient(95);
-  let fast = 0;
-  let middle = 0;
-  let brown = 0;
+  const coeff = (hz: number) =>
+    1 - Math.exp((-2 * Math.PI * Math.min(hz, sampleRate * 0.45)) / sampleRate);
+  const highCutC = coeff(recipe.highCut * tilt);
+  const midCutC = coeff(2100 * tilt);
+  const lowCutC = coeff(recipe.lowCut * tilt);
+  let lpHigh = 0;
+  let lpMid = 0;
+  let lpLow = 0;
+  let lpLow2 = 0;
   let sum = 0;
   let weight = 0;
 
   for (let i = 0; i < count; i += 1) {
     const white = random() * 2 - 1;
-    fast += fastCoefficient * (white - fast);
-    middle += middleCoefficient * (white - middle);
-    brown += slowCoefficient * (white - brown);
-    // A three-band pink approximation, with sub-bass removed from the fibers.
-    const fiber = (fast - middle) * 0.56 + (middle - brown) * 0.7;
-    const cloth = (middle - brown) * 1.2 + (fast - middle) * 0.18;
-    const air = (fast - middle) * 0.82;
+    lpHigh += highCutC * (white - lpHigh);
+    lpMid += midCutC * (white - lpMid);
+    lpLow += lowCutC * (lpHigh - lpLow);
+    lpLow2 += lowCutC * (lpLow - lpLow2);
+    // Double-pole high-pass above recipe.lowCut guarantees zero bass thump.
+    const band = lpHigh - lpLow2;
+    const air = lpHigh - lpMid;
+    const grain = band * 0.65 + air * 0.35;
+    const crisp = air * 0.72 + band * 0.28;
     const milliseconds = (i * 1000) / sampleRate;
     let sample = 0;
     for (const layer of recipe.layers) {
       const position = (milliseconds - layer.start) / layer.length;
       if (position <= 0 || position >= 1) continue;
-      if (layer.kind === "friction") {
-        const envelope =
-          smooth(position / 0.24) * smooth((1 - position) / 0.68);
-        const texture =
-          layer.texture === "fiber"
-            ? fiber
-            : layer.texture === "air"
-              ? air
-              : cloth;
-        // Turning back lifts the leaf more lightly before the same warm landing.
-        const lift = direction === "back" && layer.texture === "air" ? 0.76 : 1;
-        sample += texture * envelope * layer.level * lift;
-      } else {
-        const seconds = (milliseconds - layer.start) / 1000;
-        const frequency = layer.frequency * tilt;
-        // A few heavily damped, inharmonic wood modes, never a sustained tone.
-        const body =
-          Math.sin(2 * Math.PI * frequency * seconds) +
-          0.28 * Math.sin(2 * Math.PI * frequency * 1.71 * seconds);
-        const envelope =
-          smooth(seconds / 0.0018) *
-          Math.exp(-position * 7.5) *
-          smooth((1 - position) / 0.3);
-        sample += (body * 0.58 + fiber * 0.42) * envelope * layer.level;
-      }
+      const envelope = smooth(position / 0.2) * smooth((1 - position) / 0.68);
+      const texture =
+        layer.texture === "air"
+          ? air
+          : layer.texture === "grain"
+            ? grain
+            : crisp;
+      const lift =
+        key === "page-turn-back" && layer.texture === "air" ? 0.72 : 1;
+      sample += texture * envelope * layer.level * lift;
     }
     const fade =
       smooth(i / (sampleRate * 0.0025)) *
@@ -272,14 +289,13 @@ export function synthesizePaperSound(
     weight += fade;
   }
 
-  // Remove DC without moving the zero endpoints or introducing an edge step.
-  const offset = sum / weight;
+  const offset = weight > 0 ? sum / weight : 0;
   let peak = 0;
   for (let i = 0; i < count; i += 1) {
     samples[i] -= offset * taper[i];
     peak = Math.max(peak, Math.abs(samples[i]));
   }
-  const scale = peak > 0 ? (0.48 * recipe.level) / peak : 0;
+  const scale = peak > 0 ? (0.44 * recipe.level) / peak : 0;
   for (let i = 0; i < count; i += 1) samples[i] *= scale;
   samples[0] = 0;
   samples[count - 1] = 0;
@@ -288,10 +304,11 @@ export function synthesizePaperSound(
 
 interface Voice {
   source: AudioBufferSourceNode;
-  warmth: BiquadFilterNode;
+  filter: BiquadFilterNode;
   gain: GainNode;
   endsAt: number;
 }
+
 interface PendingSound {
   id: PaperSoundId;
   options: PaperSoundOptions;
@@ -309,7 +326,10 @@ let pendingSound: PendingSound | undefined;
 let visibilityDocument: Document | undefined;
 let generation = 0;
 let resumeAttempt = 0;
-const buffers = new Map<string, AudioBuffer>();
+const decodedBuffers = new Map<PaperClipKey, AudioBuffer>();
+const fallbackBuffers = new Map<PaperClipKey, AudioBuffer>();
+const decodingKeys = new Set<PaperClipKey>();
+const failedKeys = new Set<PaperClipKey>();
 const voices = new Set<Voice>();
 const lastPlayed = new Map<PaperSoundId, number>();
 
@@ -333,7 +353,7 @@ function releaseVoice(voice: Voice, stop = false): void {
     }
   }
   disconnect(voice.source);
-  disconnect(voice.warmth);
+  disconnect(voice.filter);
   disconnect(voice.gain);
   voices.delete(voice);
 }
@@ -349,8 +369,9 @@ function allowed(): boolean {
     !enabled ||
     captureActive ||
     (typeof document !== "undefined" && document.hidden)
-  )
+  ) {
     return false;
+  }
   try {
     return !suppressionCheck?.();
   } catch {
@@ -362,8 +383,113 @@ function visibilityChanged(): void {
   if (!allowed()) silence();
 }
 
-function bufferKey(id: PaperSoundId, direction?: PaperSoundDirection): string {
-  return `${id}:${directionFor(id, direction)}`;
+function decodeClip(
+  audio: AudioContext,
+  key: PaperClipKey,
+  onReady: (buffer: AudioBuffer) => void,
+  onFail: () => void,
+): void {
+  if (typeof audio.decodeAudioData !== "function") {
+    onFail();
+    return;
+  }
+  try {
+    const bytes = decodeClipBytes(key);
+    let settled = false;
+    const finish = (buffer: AudioBuffer) => {
+      if (settled) return;
+      settled = true;
+      onReady(buffer);
+    };
+    const fail = () => {
+      if (settled) return;
+      settled = true;
+      onFail();
+    };
+    const result = audio.decodeAudioData(bytes, finish, fail);
+    if (result && typeof result.then === "function") {
+      void result.then(finish, fail);
+    }
+  } catch {
+    onFail();
+  }
+}
+
+function fallbackBufferFor(
+  audio: AudioContext,
+  id: PaperSoundId,
+  direction?: PaperSoundDirection,
+): AudioBuffer | undefined {
+  const key = clipKeyFor(id, direction);
+  const existing = fallbackBuffers.get(key);
+  if (existing) return existing;
+  try {
+    const samples = synthesizePaperSound(id, audio.sampleRate, { direction });
+    const buffer = audio.createBuffer(1, samples.length, audio.sampleRate);
+    buffer.getChannelData(0).set(samples);
+    fallbackBuffers.set(key, buffer);
+    return buffer;
+  } catch {
+    return undefined;
+  }
+}
+
+function flushPendingIfReady(audio: AudioContext): void {
+  const request = pendingSound;
+  if (!request) return;
+  if (
+    context !== audio ||
+    audio.state !== "running" ||
+    request.generation !== generation
+  ) {
+    return;
+  }
+  if (now() - request.requestedAt > MAX_RESUME_AGE_MS) {
+    pendingSound = undefined;
+    return;
+  }
+  const key = clipKeyFor(request.id, request.options.direction);
+  if (decodingKeys.has(key) && !decodedBuffers.has(key)) return;
+  pendingSound = undefined;
+  playReady(audio, request.id, request.options);
+}
+
+function startPredecoding(audio: AudioContext): void {
+  if (typeof audio.decodeAudioData !== "function") {
+    for (const id of PAPER_SOUND_IDS) {
+      const directions: (PaperSoundDirection | undefined)[] =
+        id === "rail-slide"
+          ? ["up", "down"]
+          : id === "page-turn"
+            ? ["forward", "back"]
+            : [undefined];
+      for (const direction of directions) {
+        fallbackBufferFor(audio, id, direction);
+      }
+    }
+    return;
+  }
+  for (const key of PAPER_CLIP_KEYS) {
+    if (decodedBuffers.has(key) || decodingKeys.has(key) || failedKeys.has(key))
+      continue;
+    decodingKeys.add(key);
+    decodeClip(
+      audio,
+      key,
+      (buffer) => {
+        if (context !== audio) return;
+        decodingKeys.delete(key);
+        decodedBuffers.set(key, buffer);
+        flushPendingIfReady(audio);
+      },
+      () => {
+        if (context !== audio) return;
+        decodingKeys.delete(key);
+        failedKeys.add(key);
+        flushPendingIfReady(audio);
+      },
+    );
+  }
 }
 
 function ensureContext(): AudioContext | undefined {
@@ -382,26 +508,7 @@ function ensureContext(): AudioContext | undefined {
     master = created.createGain();
     master.gain.value = MASTER_GAIN;
     master.connect(created.destination);
-    for (const id of PAPER_SOUND_IDS) {
-      const directions: (PaperSoundDirection | undefined)[] =
-        id === "rail-slide"
-          ? ["up", "down"]
-          : id === "page-turn"
-            ? ["forward", "back"]
-            : [undefined];
-      for (const direction of directions) {
-        const samples = synthesizePaperSound(id, created.sampleRate, {
-          direction,
-        });
-        const buffer = created.createBuffer(
-          1,
-          samples.length,
-          created.sampleRate,
-        );
-        buffer.getChannelData(0).set(samples);
-        buffers.set(bufferKey(id, direction), buffer);
-      }
-    }
+    startPredecoding(created);
     if (typeof document !== "undefined") {
       visibilityDocument = document;
       document.addEventListener("visibilitychange", visibilityChanged);
@@ -429,39 +536,54 @@ function playReady(
   const intensity = Math.max(0, Math.min(1, options.intensity ?? 1));
   if (!Number.isFinite(intensity) || intensity === 0) return;
   const timestamp = now();
-  if (timestamp - (lastPlayed.get(id) ?? -Infinity) < RECIPES[id].cooldown)
+  if (timestamp - (lastPlayed.get(id) ?? -Infinity) < RECIPES[id].cooldown) {
     return;
+  }
+  const key = clipKeyFor(id, options.direction);
+  let buffer = decodedBuffers.get(key);
+  if (!buffer) {
+    if (decodingKeys.has(key)) {
+      pendingSound = {
+        id,
+        options: { ...options },
+        requestedAt: timestamp,
+        generation,
+      };
+      return;
+    }
+    buffer = fallbackBufferFor(audio, id, options.direction);
+  }
+  if (!buffer) return;
+
   // Expiry also releases voices when a background webview delays ended events.
   for (const voice of voices) {
     if (voice.endsAt <= audio.currentTime) releaseVoice(voice, true);
   }
   if (voices.size >= MAX_VOICES) return;
-  const buffer = buffers.get(bufferKey(id, options.direction));
-  if (!buffer) return;
+
   let source: AudioBufferSourceNode | undefined;
-  let warmth: BiquadFilterNode | undefined;
+  let filter: BiquadFilterNode | undefined;
   let gain: GainNode | undefined;
   let voice: Voice | undefined;
   try {
     source = audio.createBufferSource();
-    warmth = audio.createBiquadFilter();
+    filter = audio.createBiquadFilter();
     gain = audio.createGain();
-    const rate = 1 + (Math.random() * 2 - 1) * 0.035;
+    const rate = 1 + (Math.random() * 2 - 1) * 0.025;
     source.buffer = buffer;
     source.playbackRate.value = rate;
-    warmth.type = "highshelf";
-    warmth.frequency.value = Math.min(
-      4500 * (0.95 + Math.random() * 0.1),
+    filter.type = "highpass";
+    filter.frequency.value = Math.min(
+      SAFETY_HIGHPASS_HZ * (0.95 + Math.random() * 0.1),
       audio.sampleRate * 0.45,
     );
-    warmth.gain.value = -9;
-    gain.gain.value = intensity * (0.94 + Math.random() * 0.12);
-    source.connect(warmth);
-    warmth.connect(gain);
+    gain.gain.value = intensity * (0.95 + Math.random() * 0.1);
+    source.connect(filter);
+    filter.connect(gain);
     gain.connect(master);
     const active: Voice = {
       source,
-      warmth,
+      filter,
       gain,
       endsAt: audio.currentTime + buffer.duration / rate,
     };
@@ -474,7 +596,7 @@ function playReady(
     if (voice) releaseVoice(voice, true);
     else {
       if (source) disconnect(source);
-      if (warmth) disconnect(warmth);
+      if (filter) disconnect(filter);
       if (gain) disconnect(gain);
     }
   }
@@ -492,18 +614,11 @@ function resumeContext(audio: AudioContext, retry = false): void {
           context !== audio ||
           resumePending !== audio ||
           attempt !== resumeAttempt
-        )
-          return;
-        resumePending = undefined;
-        const request = pendingSound;
-        pendingSound = undefined;
-        if (
-          request &&
-          request.generation === generation &&
-          now() - request.requestedAt <= MAX_RESUME_AGE_MS
         ) {
-          playReady(audio, request.id, request.options);
+          return;
         }
+        resumePending = undefined;
+        flushPendingIfReady(audio);
       })
       .catch(() => {
         if (resumePending === audio && attempt === resumeAttempt) {
@@ -541,8 +656,9 @@ export function playPaperSound(
   if (
     options.intensity !== undefined &&
     (!Number.isFinite(options.intensity) || options.intensity <= 0)
-  )
+  ) {
     return;
+  }
   const audio = ensureContext();
   if (!audio) return;
   if (audio.state === "running") playReady(audio, id, options);
@@ -570,8 +686,7 @@ export function isPaperSoundsEnabled(): boolean {
 /**
  * Set true synchronously BEFORE opening a microphone, including meeting and
  * setup/test capture. Keep true through loading/listening and meeting recording.
- * This cuts active voices as well as refusing new sounds. Native device latency
- * and room reverberation still belong to the capture owner's start safeguards.
+ * This cuts active voices as well as refusing new sounds.
  */
 export function setCaptureActive(value: boolean): void {
   captureActive = value;
@@ -600,7 +715,10 @@ export function disposePaperSounds(): void {
   resumePending = undefined;
   if (master) disconnect(master);
   master = undefined;
-  buffers.clear();
+  decodedBuffers.clear();
+  fallbackBuffers.clear();
+  decodingKeys.clear();
+  failedKeys.clear();
   lastPlayed.clear();
   if (previous) {
     previous.onstatechange = null;

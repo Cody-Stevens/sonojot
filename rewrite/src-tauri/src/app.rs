@@ -1665,7 +1665,7 @@ pub fn model_catalog(root: &std::path::Path) -> Vec<Model> {
                 && !crate::llama_asr::is_metal(&model.id)
                 && !crate::optional_asr::is_parakeet(&model.id)
                 && !crate::sonojot_models::is_sonojot(&model.id)
-                && !matches!(model.id.as_str(), "lfm2.5-1.2b" | "lfm2.5-2.6b" | "qwen3-4b-instruct-2507" | "local-rules" | crate::optional_llm::SMART_CLEANUP_ID) {
+                && !matches!(model.id.as_str(), "lfm2.5-1.2b" | "lfm2.5-2.6b" | "qwen3.5-4b" | "qwen3.5-2b" | "qwen3-4b-instruct-2507" | "local-rules" | crate::optional_llm::SMART_CLEANUP_ID) {
                 model.installable = false;
             }
         }

@@ -1,5 +1,5 @@
 import { onMount, onDestroy, untrack } from "svelte";
-import { presentError, type ErrorAction } from "./errors";
+import { presentError } from "./errors";
 import { app, STATUS_NOTICE_MS } from "./app.svelte";
 import { setCaptureActive } from "./paper-sounds";
 import {
@@ -13,14 +13,15 @@ import { fixSystemAudio, watchSystemAudio } from "./system-audio.svelte";
 import { call, chooseExport, chooseMedia } from "./api";
 import { ensureDownloadConsent } from "./download-consent.svelte";
 import { activePunctuation } from "./punctuation";
-import type { AiSettings, AiModel } from "./ai";
+import { ai } from "./ai.svelte";
+import type { AiModel } from "./ai";
 import {
   checking,
   formatBytes,
   installed,
   installing,
   modelUnavailableReason,
-  type ModelsTarget,
+  type ModelEntry,
 } from "./model-library";
 import { library } from "./model-library.svelte";
 import { defaultMeetingModel, meetingSpeechModels } from "./meeting-models";
@@ -110,6 +111,71 @@ export function createMeetingSession() {
   let exportOpen = $state(false);
   let defaultsOpen = $state(false);
   let meetingError = $state("");
+  let hiddenErrors = $state<string[]>([]);
+  const detailErrorKey = $derived(
+    selected?.error ? `${selected.id}\n${selected.error}` : "",
+  );
+  const visibleError = $derived(
+    meetingError ||
+      (!hiddenErrors.includes(detailErrorKey) &&
+      (!statusKey || statusKey !== hiddenStatus)
+        ? (selected?.error ?? "")
+        : ""),
+  );
+  function captureError(error: unknown): void {
+    meetingError = errorMessage(error);
+    hiddenErrors = hiddenErrors.filter(
+      (key) => key !== `${selected?.id}\n${meetingError}`,
+    );
+    if (app.error === meetingError) app.error = "";
+  }
+  function dismissError(): void {
+    if (app.error === meetingError || app.error === selected?.error)
+      app.error = "";
+    hiddenErrors = [
+      ...new Set([
+        ...hiddenErrors,
+        detailErrorKey,
+        ...(selected && meetingError
+          ? [`${selected.id}\n${meetingError}`]
+          : []),
+      ]),
+    ];
+    meetingError = "";
+    hiddenStatus = statusKey;
+  }
+  // Meeting commands retain app's busy tracking, but own their error locally.
+  async function perform<T>(
+    key: string,
+    action: () => Promise<T>,
+    success?: string,
+  ): Promise<T | undefined> {
+    const id = selected?.id;
+    if (!id) return app.perform(key, action, success);
+    if (app.busy(key)) return undefined;
+    meetingError = "";
+    hiddenErrors = [...new Set([...hiddenErrors, detailErrorKey])];
+    return app.perform(key, async () => {
+      try {
+        const result = await action();
+        if (success) app.notice = success;
+        return result;
+      } catch (failure: unknown) {
+        if (selected?.id !== id || destroyed) throw failure;
+        captureError(failure);
+        return undefined;
+      }
+    });
+  }
+  $effect(() => {
+    // Also claim errors delivered with a saved backend detail after a refresh.
+    if (
+      selected &&
+      app.error &&
+      (app.error === meetingError || app.error === selected.error)
+    )
+      app.error = "";
+  });
   let notes = $state("");
   let rawTranscript = $state<string | null>(null);
   let rawError = $state("");
@@ -119,7 +185,7 @@ export function createMeetingSession() {
   let transcriptBlocks = $state<TranscriptBlock[]>([]);
   let transcribeSetup = $state(false);
   let transcriptionOverride = $state<string | null>(null);
-  let aiSettings = $state<AiSettings | null>(null);
+  const aiSettings = $derived(ai.data);
   const transcriptionModel = $derived(
     transcriptionOverride ??
       defaultMeetingModel(app.snapshot.settings, aiSettings),
@@ -288,20 +354,58 @@ export function createMeetingSession() {
           ["loading", "busy", "unloading"].includes(model.state),
       ),
   );
-  async function installSpeakerLabels(): Promise<void> {
-    if (
-      speakerInstallDisabled ||
-      !speakerModel?.installable ||
-      installed(speakerModel)
-    )
-      return;
-    const id = speakerModel.id;
-    await app.perform("model-install", async () => {
-      if (!(await ensureDownloadConsent([id]))) return;
-      const data = await call("start_model_install", { id });
-      library.downloadId = id;
-      library.apply(data);
+  const notesModel = $derived(
+    library.data?.models.find(
+      (model) => model.id === app.snapshot.settings.notesModel,
+    ),
+  );
+  const remoteNotes = $derived(
+    aiSettings?.backend === "openrouter" ||
+      app.snapshot.settings.notesModel === "openrouter",
+  );
+  const notesReady = $derived(
+    remoteNotes
+      ? !!aiSettings?.connected && !!aiSettings.model
+      : !!notesModel && installed(notesModel),
+  );
+  let recoveryDownloadId = $state("");
+  const recoveryDownload = $derived(
+    library.data?.models.find((model) => model.id === recoveryDownloadId),
+  );
+  const downloadBlocked = $derived(
+    !app.native ||
+      app.busy("model-install") ||
+      app.busy("settings") ||
+      app.busy("setup-profile") ||
+      processing ||
+      ai.busy ||
+      dictating ||
+      recording ||
+      app.snapshot.meetingRecording ||
+      !!library.data?.models.some(
+        (model) => installing(model) || checking(model),
+      ),
+  );
+  async function downloadModel(model: ModelEntry): Promise<void> {
+    if (downloadBlocked || !model.installable || installed(model)) return;
+    await perform("model-install", async () => {
+      if (!(await ensureDownloadConsent([model.id]))) return;
+      if (destroyed || dictating || recording || app.snapshot.meetingRecording)
+        return;
+      recoveryDownloadId = model.id;
+      library.downloadId = model.id;
+      library.apply(await call("start_model_install", { id: model.id }));
+      dismissError();
     });
+  }
+  async function cancelDownload(model: ModelEntry): Promise<void> {
+    await perform("model-cancel", async () => {
+      library.apply(await call("cancel_model_install", { id: model.id }));
+    });
+  }
+  async function installSpeakerLabels(): Promise<void> {
+    if (!speakerInstallDisabled && speakerModel)
+      await downloadModel(speakerModel);
   }
   const remoteSpeechModel = $derived(
     aiSettings?.connected ? aiSettings.speechModel : "",
@@ -343,9 +447,9 @@ export function createMeetingSession() {
     if (!app.native) return;
     const request = ++aiSettingsRequest;
     try {
-      const next = await call("get_ai_settings");
-      if (destroyed || request !== aiSettingsRequest) return;
-      aiSettings = next;
+      await ai.refresh();
+      const next = ai.data;
+      if (destroyed || request !== aiSettingsRequest || !next) return;
       if (
         next.connected &&
         (next.speechModel || next.model) &&
@@ -360,7 +464,7 @@ export function createMeetingSession() {
         }
       }
     } catch {
-      if (!destroyed && request === aiSettingsRequest) aiSettings = null;
+      // Keep the last known provider on a transient refresh failure.
     }
   }
   const elapsed = $derived(
@@ -448,6 +552,9 @@ export function createMeetingSession() {
     document.getElementById(`meeting-tab-${target}`)?.focus();
   }
   function accept(detail: MeetingDetail, preserveDraft = false): void {
+    // Clearing a backend failure starts a fresh attempt, so a later repeat is visible.
+    if (selected?.id === detail.id && selected.error && !detail.error)
+      hiddenErrors = [];
     const keepDraft = preserveDraft && selected?.id === detail.id && dirty;
     const keepTitle = keepDraft && title !== selected?.title;
     if (
@@ -476,6 +583,8 @@ export function createMeetingSession() {
       notesOpen = false;
       exportOpen = false;
       meetingError = "";
+      hiddenErrors = [];
+      hiddenStatus = "";
       showCleaned = detail.cleanedTranscript !== null;
       tab = detail.notes ? "notes" : "transcript";
     } else if (
@@ -527,7 +636,10 @@ export function createMeetingSession() {
         if (!destroyed && selected?.id === selectedId) accept(detail, true);
       }
     } catch (error: unknown) {
-      if (reportError) app.error = errorMessage(error);
+      if (reportError) {
+        if (selected) captureError(error);
+        else app.error = errorMessage(error);
+      }
     } finally {
       refreshRunning = false;
       if (refreshPending && !destroyed) {
@@ -548,7 +660,7 @@ export function createMeetingSession() {
   async function select(id: string): Promise<void> {
     if (id === selected?.id || !(await canLeave())) return;
     const request = ++selectionRequest;
-    const detail = await app.perform("meeting-load", () =>
+    const detail = await perform("meeting-load", () =>
       call("get_meeting", { id }),
     );
     if (detail && request === selectionRequest) {
@@ -565,6 +677,8 @@ export function createMeetingSession() {
   async function showPage(page: "view" | "start"): Promise<void> {
     if (await canLeave()) {
       selected = null;
+      meetingError = "";
+      hiddenErrors = [];
       meetingPage = page;
       selectionRequest += 1;
     }
@@ -574,7 +688,7 @@ export function createMeetingSession() {
     startRequested = true;
     try {
       if (!(await canLeave())) return;
-      const detail = await app.perform("meeting-record", async () => {
+      const detail = await perform("meeting-record", async () => {
         const plan = await prepareMeetingStart(
           app.snapshot.settings,
           app.snapshot.capabilities.systemAudioStatus,
@@ -607,7 +721,7 @@ export function createMeetingSession() {
       if (detail) {
         accept(detail);
         newTitle = "";
-        await app.perform("snapshot", async () =>
+        await perform("snapshot", async () =>
           app.apply(await call("get_snapshot")),
         );
       }
@@ -616,9 +730,7 @@ export function createMeetingSession() {
     }
   }
   async function stop(): Promise<void> {
-    const detail = await app.perform("meeting-record", () =>
-      call("stop_meeting"),
-    );
+    const detail = await perform("meeting-record", () => call("stop_meeting"));
     if (detail) {
       if (!selected || selected.id === detail.id) accept(detail, true);
       await refresh();
@@ -626,7 +738,7 @@ export function createMeetingSession() {
   }
   async function importFile(path?: string, speaker?: string): Promise<boolean> {
     if (!(await canLeave())) return false;
-    const detail = await app.perform("meeting-import", async () => {
+    const detail = await perform("meeting-import", async () => {
       const chosen = path ?? (await chooseMedia());
       return chosen
         ? call("import_media", {
@@ -649,7 +761,7 @@ export function createMeetingSession() {
       ))
     )
       return;
-    const detail = await app.perform("meeting-load", () =>
+    const detail = await perform("meeting-load", () =>
       call("get_meeting", { id }),
     );
     if (detail && selected?.id === id) accept(detail);
@@ -658,11 +770,12 @@ export function createMeetingSession() {
     const id = selected?.id;
     if (!id || !title.trim()) return;
     if (transcriptConflict) {
-      app.error =
-        "The transcript changed elsewhere. Reload the saved meeting before saving.";
+      captureError(
+        "The transcript changed elsewhere. Reload the saved meeting before saving.",
+      );
       return;
     }
-    const detail = await app.perform(
+    const detail = await perform(
       "meeting-save",
       () =>
         call("save_meeting", {
@@ -692,7 +805,7 @@ export function createMeetingSession() {
   async function cleanTranscript(): Promise<void> {
     const id = selected?.id;
     if (!id || processingBlocked) return;
-    const detail = await app.perform("meeting-clean", () =>
+    const detail = await perform("meeting-clean", () =>
       call("clean_meeting", { id }),
     );
     if (detail && selected?.id === id) {
@@ -725,21 +838,16 @@ export function createMeetingSession() {
     if (!id || !transcriptionModelAvailable || transcribeBlocked) return;
     transcribeSetup = false;
     meetingError = "";
-    const detail = await app.perform("meeting-transcribe", async () => {
-      try {
-        return await call("transcribe_meeting", { id, model });
-      } catch (error: unknown) {
-        if (selected?.id === id) meetingError = errorMessage(error);
-        return undefined;
-      }
-    });
+    const detail = await perform("meeting-transcribe", () =>
+      call("transcribe_meeting", { id, model }),
+    );
     if (detail && selected?.id === id) accept(detail, true);
     else await refresh();
   }
   async function generateNotes(): Promise<void> {
     const id = selected?.id;
     if (!id) return;
-    const detail = await app.perform("meeting-notes", () =>
+    const detail = await perform("meeting-notes", () =>
       call("generate_notes", {
         id,
         preset: notePreset,
@@ -758,7 +866,7 @@ export function createMeetingSession() {
   async function setSpeakerLabels(enabled: boolean): Promise<void> {
     const id = selected?.id;
     if (!id) return;
-    const detail = await app.perform("meeting-speakers", async () => {
+    const detail = await perform("meeting-speakers", async () => {
       try {
         return await call("set_meeting_speaker_labels", {
           id,
@@ -787,7 +895,7 @@ export function createMeetingSession() {
   async function rediarize(): Promise<boolean> {
     const id = selected?.id;
     if (!id || processingBlocked || app.busy("meeting-speakers")) return false;
-    const detail = await app.perform(
+    const detail = await perform(
       "meeting-speakers",
       async () => {
         try {
@@ -823,7 +931,7 @@ export function createMeetingSession() {
   async function generateTitle(): Promise<boolean> {
     const id = selected?.id;
     if (!id || processingBlocked) return false;
-    const detail = await app.perform(
+    const detail = await perform(
       "meeting-notes",
       () => call("generate_meeting_title", { id }),
       "Title updated.",
@@ -838,7 +946,7 @@ export function createMeetingSession() {
   async function cancel(): Promise<void> {
     const id = selected?.id;
     if (!id) return;
-    await app.perform("meeting-cancel", () => call("cancel_meeting", { id }));
+    await perform("meeting-cancel", () => call("cancel_meeting", { id }));
     await refresh(true);
   }
   async function remove(): Promise<void> {
@@ -853,7 +961,7 @@ export function createMeetingSession() {
       ))
     )
       return;
-    await app.perform(
+    await perform(
       "meeting-delete",
       async () => {
         await call("delete_meeting", { id: detail.id });
@@ -867,7 +975,7 @@ export function createMeetingSession() {
   async function exportFile(format = exportFormat): Promise<void> {
     const detail = selected;
     if (!detail) return;
-    await app.perform("meeting-export", async () => {
+    await perform("meeting-export", async () => {
       const transcriptVersion = showCleaned ? "cleaned" : "recognized";
       const extension =
         format === "markdown" ? "md" : format === "text" ? "txt" : format;
@@ -908,7 +1016,7 @@ export function createMeetingSession() {
   async function renameSpeaker(from: string, to: string): Promise<boolean> {
     const id = selected?.id;
     if (!id || processingBlocked || app.busy("meeting-speakers")) return false;
-    const detail = await app.perform("meeting-speakers", () =>
+    const detail = await perform("meeting-speakers", () =>
       call("rename_meeting_speaker", { id, from, to }),
     );
     if (detail && selected?.id === id) accept(detail);
@@ -921,7 +1029,7 @@ export function createMeetingSession() {
   ): Promise<boolean> {
     const id = selected?.id;
     if (!id || processingBlocked || app.busy("meeting-speakers")) return false;
-    const detail = await app.perform("meeting-speakers", () =>
+    const detail = await perform("meeting-speakers", () =>
       call("reassign_meeting_passage", { id, clock, from, to }),
     );
     if (detail && selected?.id === id) accept(detail);
@@ -937,7 +1045,7 @@ export function createMeetingSession() {
       ids.length < 2
     )
       return false;
-    const detail = await app.perform("meeting-join", () =>
+    const detail = await perform("meeting-join", () =>
       call("join_meetings", { ids }),
     );
     if (detail) {
@@ -949,7 +1057,7 @@ export function createMeetingSession() {
   /** One-click export from the meeting list: rich text, like the meeting menu. */
   async function exportRichText(row: MeetingSummary): Promise<void> {
     if (dirty || app.busy("meeting-export")) return;
-    await app.perform("meeting-export", async () => {
+    await perform("meeting-export", async () => {
       const detail =
         selected?.id === row.id
           ? selected
@@ -984,7 +1092,7 @@ export function createMeetingSession() {
       ))
     )
       return;
-    await app.perform("meeting-delete", async () => {
+    await perform("meeting-delete", async () => {
       await call("discard_meeting", { id, confirmed: true });
       if (selected?.id === id) selected = null;
       meetings = meetings.filter((row) => row.id !== id);
@@ -1134,11 +1242,35 @@ export function createMeetingSession() {
     set defaultsOpen(value: typeof defaultsOpen) {
       defaultsOpen = value;
     },
+    get error() {
+      return visibleError;
+    },
+    dismissError,
+    captureError,
+    perform,
+    get notesModel() {
+      return notesModel;
+    },
+    get remoteNotes() {
+      return remoteNotes;
+    },
+    get notesReady() {
+      return notesReady;
+    },
+    get downloadBlocked() {
+      return downloadBlocked;
+    },
+    get recoveryDownload() {
+      return recoveryDownload;
+    },
+    downloadModel,
+    cancelDownload,
     get meetingError() {
       return meetingError;
     },
     set meetingError(value: typeof meetingError) {
-      meetingError = value;
+      if (value) captureError(value);
+      else meetingError = "";
     },
     get notes() {
       return notes;

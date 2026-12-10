@@ -98,11 +98,14 @@ pub fn save_ai_settings(
 }
 
 #[tauri::command]
-pub async fn connect_openrouter(state: RuntimeState<'_>) -> Result<AiSettingsStatus, String> {
+pub async fn connect_openrouter(
+    app: tauri::AppHandle,
+    state: RuntimeState<'_>,
+) -> Result<AiSettingsStatus, String> {
     let job = Job::begin(&CONNECT)?;
     let store = state.store.clone();
     let titles = state.meetings.automatic_titles.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let result = ai::connect(&store, &job.cancel);
         drop(job);
         if result.is_ok() {
@@ -111,7 +114,13 @@ pub async fn connect_openrouter(state: RuntimeState<'_>) -> Result<AiSettingsSta
         result
     })
     .await
-    .map_err(|_| "OpenRouter sign-in was interrupted.".to_string())?
+    .map_err(|_| "OpenRouter sign-in was interrupted.".to_string())??;
+    if let Some(window) = tauri::Manager::get_webview_window(&app, "main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    Ok(result)
 }
 
 #[tauri::command]

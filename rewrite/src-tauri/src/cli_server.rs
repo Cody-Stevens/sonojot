@@ -357,7 +357,7 @@ async fn dispatch(app: AppHandle, command: &str, args: Value) -> Result<Value, S
         "consent_install_text_model" => out(download_consent::consent_install_text_model(h(), s(), arg(a, "id")?).await),
         "get_ai_settings" => out(ai_commands::get_ai_settings(s())),
         "save_ai_settings" => out(ai_commands::save_ai_settings(s(), arg(a, "settings")?)),
-        "connect_openrouter" => out(ai_commands::connect_openrouter(s()).await),
+        "connect_openrouter" => out(ai_commands::connect_openrouter(h(), s()).await),
         "connect_openrouter_key" => out(ai_commands::connect_openrouter_key(s(), arg(a, "key")?).await),
         "cancel_ai_connect" => { ai_commands::cancel_ai_connect(); Ok(Value::Null) }
         "open_openrouter_privacy" => out(ai_commands::open_openrouter_privacy().await),

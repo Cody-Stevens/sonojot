@@ -185,7 +185,7 @@ impl Default for Settings {
             asr_model: "moonshine-medium".into(),
             // Rules, vocabulary and the punctuation model; generative cleanup is opt-in.
             cleanup_model: "local-rules".into(),
-            notes_model: "qwen3-4b-instruct-2507".into(),
+            notes_model: crate::optional_llm::NOTES_MODEL_ID.into(),
             text_acceleration: TextAcceleration::Auto,
             start_tab_hidden: crate::flavor::SYNC_TEST,
             cursor_indicator: true,
@@ -750,6 +750,16 @@ mod meeting_warning_tests {
 #[cfg(test)]
 mod setup_profile_tests {
     use super::{Settings, SetupProfile};
+
+    #[test]
+    fn notes_default_changes_without_replacing_saved_choices() {
+        assert_eq!(Settings::default().notes_model, "qwen3.5-4b");
+        assert_eq!(serde_json::from_str::<Settings>("{}").unwrap().notes_model, "qwen3.5-4b");
+        for id in ["qwen3-4b-instruct-2507", "qwen3.5-2b", "lfm2.5-1.2b", "openrouter"] {
+            let settings: Settings = serde_json::from_value(serde_json::json!({"notesModel":id})).unwrap();
+            assert_eq!(settings.notes_model, id);
+        }
+    }
 
     #[test]
     fn punctuation_recommendation_migrates_unacknowledged_and_round_trips() {

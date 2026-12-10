@@ -466,6 +466,7 @@ fn live_sonojot_parakeet_updates_in_place_when_staged() {
 
 #[test]
 fn nested_format_head_delta_update_reuses_unchanged_encoder() {
+    let _gate = crate::resource_manager::tests::test_gate();
     let root = temp_root("nested-format-head");
     let old_head = b"old format head v1";
     let new_head = b"new format head v2 with better punctuation";
@@ -630,6 +631,7 @@ fn stage_probe_runtimes_links_mac_shared_onnx_runtime() {
 
 #[test]
 fn remote_manifest_offers_delta_update_and_marks_installed_current() {
+    let _gate = crate::resource_manager::tests::test_gate();
     let root = temp_root("remote-delta");
     let (model, old_release) = fixture_model("fixture-remote-delta");
     // Seed the compiled-in release as installed on disk.

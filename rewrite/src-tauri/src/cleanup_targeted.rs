@@ -674,7 +674,7 @@ pub(super) fn refine_local(
             if total > context::CTX_TOKENS {
                 return Err("Targeted cleanup request exceeds context budget.".into());
             }
-            let mut body = cleanup_request_body(SYSTEM, prompt, MAX_TOKENS);
+            let mut body = cleanup_request_body(&server.model_id, SYSTEM, prompt, MAX_TOKENS);
             body["response_format"] = serde_json::json!({"type":"json_schema","json_schema":{
                 "name":"anchored_cleanup", "strict":true, "schema":schema
             }});

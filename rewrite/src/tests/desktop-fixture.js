@@ -75,18 +75,14 @@ export function macProfileFixture(ramGiB = 16) {
   const small = "whisper-small-metal";
   const q8 = "qwen3-asr-1.7b-q8-metal";
   const q4 = "qwen3-asr-1.7b-q4-metal";
-  const notesModel = "qwen3-4b-instruct-2507";
+  const notesModel = ramGiB < 16 ? "qwen3.5-2b" : "qwen3.5-4b";
   const apple =
     "Apple Silicon shares memory between speech and the rest of the app.";
   // Dictation (speech + punctuation + overhead) fits Qwen Q4 from about 7.9 GiB and Q8 from about 9.2 GiB;
-  // Notes is planned separately and only warns below about 11.2 GiB.
+  // Compact Notes fits separately within the 8 GiB unified-memory budget.
   const tight = ramGiB === 8;
-  const notesWarning = tight
-    ? [
-        "Notes may use more than 45% of unified memory while it runs; close other apps before processing notes.",
-      ]
-    : [];
-  const lightNotesReason = "Qwen3 keeps meeting notes local under Apache-2.0.";
+  const lightNotesReason =
+    "Qwen3.5-2B keeps meeting notes local with a compact 1.28 GB download under Apache-2.0.";
   const selection = (asrModel, steps) => ({
     asrModel,
     cleanupModel: "local-rules",
@@ -94,8 +90,7 @@ export function macProfileFixture(ramGiB = 16) {
     reasons: [
       apple,
       ...(tight ? steps : []),
-      ...notesWarning,
-      lightNotesReason,
+      ...(tight ? [lightNotesReason] : []),
     ],
   });
   const libraryModels = [
@@ -208,11 +203,10 @@ export function macProfileFixture(ramGiB = 16) {
         light: {
           asrModel: small,
           cleanupModel: "local-rules",
-          notesModel,
+          notesModel: "qwen3.5-2b",
           reasons: [
             apple,
             "Whisper Small starts quickly and uses the least speech memory on this Mac.",
-            ...notesWarning,
             lightNotesReason,
           ],
         },
@@ -232,6 +226,18 @@ export function macProfileFixture(ramGiB = 16) {
         compatibility: "Apple Silicon macOS",
         ramMinBytes: 1350 * MiB,
         ramMaxBytes: 2150 * MiB,
+        vramMinBytes: 0,
+        vramMaxBytes: 0,
+      },
+      "qwen3.5-4b": {
+        backend: "llama.cpp Metal",
+        compatibility: "Apple Silicon macOS",
+        vramMinBytes: 0,
+        vramMaxBytes: 0,
+      },
+      "qwen3.5-2b": {
+        backend: "llama.cpp Metal",
+        compatibility: "Apple Silicon macOS",
         vramMinBytes: 0,
         vramMaxBytes: 0,
       },
@@ -368,7 +374,7 @@ export async function installDesktopFixture(page, options = {}) {
           asrModel: "moonshine-medium",
           meetingAsrModel: "",
           cleanupModel: "lfm2.5-1.2b",
-          notesModel: "qwen3-4b-instruct-2507",
+          notesModel: "qwen3.5-4b",
           textAcceleration: "auto",
           doNotSaveDictations: false,
           keepDictationAudio: false,
@@ -538,7 +544,7 @@ export async function installDesktopFixture(page, options = {}) {
           light: {
             asrModel: "moonshine-medium",
             cleanupModel: "local-rules",
-            notesModel: "qwen3-4b-instruct-2507",
+            notesModel: "qwen3.5-2b",
             reasons: ["Fictional light profile"],
           },
         },
@@ -615,13 +621,73 @@ export async function installDesktopFixture(page, options = {}) {
             contextTokens: 4096,
           },
           {
-            id: "qwen3-4b-instruct-2507",
-            name: "Qwen 3 4B",
+            id: "qwen3.5-4b",
+            name: "Qwen3.5-4B",
             kind: "cleanup",
             roles: ["cleanup", "notes"],
-            family: "Mock text 4B",
+            family: "Qwen3.5",
             languages: ["English"],
             older: false,
+            diskBytes: 2740937888,
+            ramMinBytes: 3400 * 2 ** 20,
+            ramMaxBytes: 4600 * 2 ** 20,
+            vramMinBytes: 3200 * 2 ** 20,
+            vramMaxBytes: 4600 * 2 ** 20,
+            memoryBasis: "Mock estimate for UI tests, not a measurement.",
+            guidance: "Higher quality. Apache-2.0.",
+            evidence: "Unrated",
+            backend: "cpu",
+            compatibility:
+              "Windows CPU. AMD GPU acceleration is not supported.",
+            state: "installed",
+            downloadedBytes: 2740937888,
+            totalBytes: 2740937888,
+            error: null,
+            installable: true,
+            removable: true,
+            usedBy: ["notes"],
+            revision: "mock-r1",
+            quantization: "Q4_K_M",
+            contextTokens: 8192,
+          },
+          {
+            id: "qwen3.5-2b",
+            name: "Qwen3.5-2B",
+            kind: "cleanup",
+            roles: ["cleanup", "notes"],
+            family: "Qwen3.5",
+            languages: ["English"],
+            older: false,
+            diskBytes: 1280835840,
+            ramMinBytes: 1650 * 2 ** 20,
+            ramMaxBytes: 2500 * 2 ** 20,
+            vramMinBytes: 1500 * 2 ** 20,
+            vramMaxBytes: 2400 * 2 ** 20,
+            memoryBasis: "Mock estimate for UI tests, not a measurement.",
+            guidance: "Fast & compact. Apache-2.0.",
+            evidence: "Unrated",
+            backend: "cpu",
+            compatibility:
+              "Windows CPU. AMD GPU acceleration is not supported.",
+            state: "installed",
+            downloadedBytes: 1280835840,
+            totalBytes: 1280835840,
+            error: null,
+            installable: true,
+            removable: true,
+            usedBy: ["notes"],
+            revision: "mock-r1",
+            quantization: "Q4_K_M",
+            contextTokens: 8192,
+          },
+          {
+            id: "qwen3-4b-instruct-2507",
+            name: "Qwen3-4B-Instruct-2507",
+            kind: "cleanup",
+            roles: ["cleanup", "notes"],
+            family: "Qwen3",
+            languages: ["English"],
+            older: true,
             diskBytes: 3 * GB,
             ramMinBytes: 4 * GB,
             ramMaxBytes: 5 * GB,

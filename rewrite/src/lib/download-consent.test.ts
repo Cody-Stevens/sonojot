@@ -5,6 +5,15 @@ import {
   pendingDownloadConsents,
 } from "./download-consent";
 
+test("Apache Qwen3.5 Notes models need no custom license acknowledgment", () => {
+  for (const platform of ["windows", "macos", "linux"]) {
+    assert.deepEqual(
+      pendingDownloadConsents(["qwen3.5-4b", "qwen3.5-2b"], platform, {}),
+      [],
+    );
+  }
+});
+
 test("old settings and changed pins need acknowledgment; retries with the same pin do not", () => {
   const ids = ["granite-speech-4.1-2b-nar-q8"];
   const [group] = pendingDownloadConsents(ids, "windows", {});

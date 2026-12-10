@@ -32,7 +32,7 @@ pub(crate) const COMPLETIONS_URL: &str = "https://openrouter.ai/api/v1/chat/comp
 // web/connect-openrouter.md and must change on both sides together.
 const CALLBACK_PAGE_URL: &str = "https://sonojot.com/connect/openrouter";
 const RECOMMENDATIONS_URL: &str = "https://sonojot.com/recommendations.json";
-const AUTH_TIMEOUT: Duration = Duration::from_secs(180);
+const AUTH_TIMEOUT: Duration = Duration::from_secs(600);
 const RECOMMENDATIONS_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_CALLBACK_BYTES: usize = 8192;
 const MAX_KEY_BYTES: usize = 4096;
@@ -1112,27 +1112,24 @@ fn open_browser(url: &reqwest::Url) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        let opened = std::process::Command::new("/usr/bin/open")
-            .arg(url.as_str())
-            .status()
-            .map_err(|_| "Cannot open your browser for OpenRouter sign-in.".to_string())?;
-        if !opened.success() {
-            return Err("Cannot open your browser for OpenRouter sign-in.".into());
-        }
-        Ok(())
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let opened = std::process::Command::new("xdg-open")
+        std::process::Command::new("/usr/bin/open")
             .arg(url.as_str())
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .status()
+            .spawn()
             .map_err(|_| "Cannot open your browser for OpenRouter sign-in.".to_string())?;
-        if !opened.success() {
-            return Err("Cannot open your browser for OpenRouter sign-in.".into());
-        }
+        Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(url.as_str())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|_| "Cannot open your browser for OpenRouter sign-in.".to_string())?;
         Ok(())
     }
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
@@ -1141,15 +1138,57 @@ fn open_browser(url: &reqwest::Url) -> Result<(), String> {
     }
 }
 
+fn ipv6_unavailable(error: &std::io::Error) -> bool {
+    if matches!(
+        error.kind(),
+        std::io::ErrorKind::AddrNotAvailable | std::io::ErrorKind::Unsupported
+    ) {
+        return true;
+    }
+    #[cfg(unix)]
+    if matches!(
+        error.raw_os_error(),
+        Some(libc::EAFNOSUPPORT | libc::EPROTONOSUPPORT | libc::ENODEV)
+    ) {
+        return true;
+    }
+    #[cfg(windows)]
+    if matches!(error.raw_os_error(), Some(10047 | 10043 | 10049)) {
+        // WSAEAFNOSUPPORT, WSAEPROTONOSUPPORT and WSAEADDRNOTAVAIL.
+        return true;
+    }
+    false
+}
+
+fn callback_listeners() -> Result<Vec<TcpListener>, String> {
+    // The public relay uses localhost, which browsers can resolve to either
+    // loopback family. Reserve one port on both before opening the browser.
+    for _ in 0..8 {
+        let ipv4 = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .map_err(|_| "Cannot open the local OpenRouter sign-in callback.")?;
+        let port = ipv4
+            .local_addr()
+            .map_err(|_| "Cannot inspect the sign-in callback.")?
+            .port();
+        match TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, port)) {
+            Ok(ipv6) => return Ok(vec![ipv4, ipv6]),
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => continue,
+            Err(error) if ipv6_unavailable(&error) => return Ok(vec![ipv4]),
+            Err(_) => return Err("Cannot open the local OpenRouter sign-in callback.".into()),
+        }
+    }
+    Err("Cannot reserve a local OpenRouter sign-in port. Try connecting again.".into())
+}
+
 fn callback_code(request: &[u8], expected_path: &str, port: u16) -> Result<String, String> {
     if request.len() > MAX_CALLBACK_BYTES {
         return Err("Invalid sign-in callback.".into());
     }
     let text = std::str::from_utf8(request).map_err(|_| "Invalid sign-in callback.")?;
-    if !text.ends_with("\r\n\r\n") {
-        return Err("Incomplete sign-in callback.".into());
-    }
-    let mut lines = text.split("\r\n");
+    let (headers, _) = text
+        .split_once("\r\n\r\n")
+        .ok_or("Incomplete sign-in callback.")?;
+    let mut lines = headers.split("\r\n");
     let first = lines.next().ok_or("Invalid sign-in callback.")?;
     let parts: Vec<_> = first.split(' ').collect();
     if parts.len() != 3
@@ -1170,7 +1209,15 @@ fn callback_code(request: &[u8], expected_path: &str, port: u16) -> Result<Strin
         .filter(|(name, _)| name.eq_ignore_ascii_case("host"))
         .map(|(_, value)| value.trim())
         .collect();
-    if hosts != [format!("localhost:{port}")] {
+    if hosts.len() != 1
+        || ![
+            format!("localhost:{port}"),
+            format!("127.0.0.1:{port}"),
+            format!("[::1]:{port}"),
+        ]
+        .iter()
+        .any(|host| hosts[0].eq_ignore_ascii_case(host))
+    {
         return Err("Invalid sign-in callback host.".into());
     }
     let codes: Vec<_> = target
@@ -1185,79 +1232,101 @@ fn callback_code(request: &[u8], expected_path: &str, port: u16) -> Result<Strin
 }
 
 fn callback_reply(stream: &mut TcpStream, success: bool) {
-    let (status, body) = if success {
-        ("200 OK", "<!doctype html><title>SonoJot</title><p>Sign-in received. Return to SonoJot to finish connecting.</p>")
+    let (status, heading, message) = if success {
+        ("200 OK", "Sign-in successful", "You can close this tab and return to SonoJot. SonoJot will finish connecting your OpenRouter account.")
     } else {
-        ("400 Bad Request", "<!doctype html><title>SonoJot</title><p>This sign-in callback is invalid. Return to SonoJot and try again.</p>")
+        ("400 Bad Request", "Sign-in return not recognized", "Return to the OpenRouter sign-in tab to finish connecting, or return to SonoJot to try again.")
     };
+    let body = format!("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{heading} | SonoJot</title></head><body><main><h1>{heading}</h1><p>{message}</p></main></body></html>");
     let response = format!("HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; frame-ancestors 'none'\r\nConnection: close\r\n\r\n{body}", body.len());
     let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
     let _ = stream.write_all(response.as_bytes());
+    let _ = stream.flush();
+    let _ = stream.shutdown(std::net::Shutdown::Write);
 }
 
 fn receive_callback(
-    listener: &TcpListener,
+    listeners: &[TcpListener],
     pkce: &Pkce,
     cancel: &AtomicBool,
     deadline: Instant,
 ) -> Result<String, String> {
-    let port = listener
+    let port = listeners
+        .first()
+        .ok_or("Cannot inspect the sign-in listener.")?
         .local_addr()
         .map_err(|_| "Cannot inspect the sign-in listener.")?
         .port();
-    listener
-        .set_nonblocking(true)
-        .map_err(|_| "Cannot prepare the sign-in listener.")?;
+    for listener in listeners {
+        listener
+            .set_nonblocking(true)
+            .map_err(|_| "Cannot prepare the sign-in listener.")?;
+    }
     while Instant::now() < deadline {
         check_cancel(cancel)?;
-        match listener.accept() {
-            Ok((mut stream, address)) => {
-                if !address.ip().is_loopback() {
-                    continue;
-                }
-                stream
-                    .set_nonblocking(false)
-                    .map_err(|_| "Cannot read the sign-in callback.")?;
-                stream
-                    .set_read_timeout(Some(Duration::from_millis(100)))
-                    .map_err(|_| "Cannot read the sign-in callback.")?;
-                let request_deadline = deadline.min(Instant::now() + Duration::from_secs(2));
-                let mut request = Vec::new();
-                while request.len() <= MAX_CALLBACK_BYTES && Instant::now() < request_deadline {
-                    check_cancel(cancel)?;
-                    let mut buffer = [0u8; 1024];
-                    match stream.read(&mut buffer) {
-                        Ok(0) => break,
-                        Ok(size) => {
-                            request.extend_from_slice(&buffer[..size]);
-                            if request.windows(4).any(|w| w == b"\r\n\r\n") {
-                                break;
+        for listener in listeners {
+            if Instant::now() >= deadline {
+                break;
+            }
+            match listener.accept() {
+                Ok((mut stream, address)) => {
+                    if !address.ip().is_loopback() {
+                        continue;
+                    }
+                    if stream.set_nonblocking(false).is_err()
+                        || stream
+                            .set_read_timeout(Some(Duration::from_millis(100)))
+                            .is_err()
+                    {
+                        continue;
+                    }
+                    let request_deadline = deadline.min(Instant::now() + Duration::from_secs(2));
+                    let mut request = Vec::new();
+                    while request.len() <= MAX_CALLBACK_BYTES && Instant::now() < request_deadline {
+                        check_cancel(cancel)?;
+                        let mut buffer = [0u8; 1024];
+                        let available = buffer.len().min(MAX_CALLBACK_BYTES + 1 - request.len());
+                        match stream.read(&mut buffer[..available]) {
+                            Ok(0) => break,
+                            Ok(size) => {
+                                request.extend_from_slice(&buffer[..size]);
+                                if request.windows(4).any(|w| w == b"\r\n\r\n") {
+                                    break;
+                                }
                             }
+                            Err(error)
+                                if matches!(
+                                    error.kind(),
+                                    std::io::ErrorKind::WouldBlock
+                                        | std::io::ErrorKind::TimedOut
+                                        | std::io::ErrorKind::Interrupted
+                                ) =>
+                            {
+                                continue
+                            }
+                            Err(_) => break,
                         }
-                        Err(error)
-                            if matches!(
-                                error.kind(),
-                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                            ) =>
-                        {
-                            continue
-                        }
-                        Err(_) => break,
+                    }
+                    let code = callback_code(&request, &pkce.listener_path(), port);
+                    callback_reply(&mut stream, code.is_ok());
+                    // Stray browser favicon requests or unrelated loopback traffic
+                    // cannot consume the pending callback or end the login attempt.
+                    if let Ok(code) = code {
+                        return Ok(code);
                     }
                 }
-                let code = callback_code(&request, &pkce.listener_path(), port);
-                callback_reply(&mut stream, code.is_ok());
-                // Stray browser favicon requests or unrelated loopback traffic
-                // cannot consume the pending callback or end the login attempt.
-                if let Ok(code) = code {
-                    return Ok(code);
-                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock
+                            | std::io::ErrorKind::Interrupted
+                            | std::io::ErrorKind::ConnectionAborted
+                            | std::io::ErrorKind::ConnectionReset
+                    ) => {}
+                Err(_) => return Err("The OpenRouter sign-in listener stopped.".into()),
             }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(50))
-            }
-            Err(_) => return Err("The OpenRouter sign-in listener stopped.".into()),
         }
+        std::thread::sleep(Duration::from_millis(50));
     }
     Err("OpenRouter sign-in timed out. Connect again when you are ready.".into())
 }
@@ -1298,16 +1367,15 @@ pub fn connect(store: &Store, cancel: &AtomicBool) -> Result<AiSettingsStatus, S
     supported()?;
     check_cancel(cancel)?;
     let deadline = Instant::now() + AUTH_TIMEOUT;
-    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-        .map_err(|_| "Cannot open the local OpenRouter sign-in callback.")?;
-    let port = listener
+    let listeners = callback_listeners()?;
+    let port = listeners[0]
         .local_addr()
         .map_err(|_| "Cannot inspect the sign-in callback.")?
         .port();
     let pkce = Pkce::new(port);
     open_browser(&pkce.url(port)?)?;
-    let code = receive_callback(&listener, &pkce, cancel, deadline)?;
-    drop(listener);
+    let code = receive_callback(&listeners, &pkce, cancel, deadline)?;
+    drop(listeners);
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return Err("OpenRouter sign-in timed out. Connect again.".into());
@@ -2347,6 +2415,13 @@ mod tests {
         for (target, host) in [
             ("/openrouter/wrong?code=valid", "localhost:50123"),
             ("/openrouter/state?code=valid", "example.com"),
+            ("/openrouter/state?code=valid", "localhost:50124"),
+            ("/openrouter/state?code=valid", "127.0.0.2:50123"),
+            ("/openrouter/state?code=valid", "[::2]:50123"),
+            (
+                "/openrouter/state?code=valid",
+                "localhost:50123\r\nHost: localhost:50123",
+            ),
             ("/openrouter/state?code=one&code=two", "localhost:50123"),
             ("/openrouter/state?code=%0a", "localhost:50123"),
             ("/openrouter/state?error=denied", "localhost:50123"),
@@ -2363,6 +2438,158 @@ mod tests {
             50123
         )
         .is_err());
+    }
+
+    #[test]
+    fn callback_accepts_loopback_hosts_and_trailing_bytes() {
+        for host in [
+            "localhost:50123",
+            "LOCALHOST:50123",
+            "127.0.0.1:50123",
+            "[::1]:50123",
+        ] {
+            for tail in ["", "trailing bytes\r\nHost: unrelated.example\r\n\r\n"] {
+                let request = format!(
+                    "GET /openrouter/state?code=valid-code HTTP/1.1\r\nhOsT: {host}\r\n\r\n{tail}"
+                );
+                assert_eq!(
+                    callback_code(request.as_bytes(), "/openrouter/state", 50123).unwrap(),
+                    "valid-code"
+                );
+            }
+        }
+        assert!(callback_code(
+            b"GET /openrouter/state?code=valid-code HTTP/1.1\r\nHost: localhost:50123\r\n",
+            "/openrouter/state",
+            50123
+        )
+        .is_err());
+    }
+
+    fn callback_exchange(address: std::net::SocketAddr, request: &[u8]) -> String {
+        let mut socket = TcpStream::connect_timeout(&address, Duration::from_secs(3)).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(8)))
+            .unwrap();
+        socket
+            .set_write_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        socket.write_all(request).unwrap();
+        socket.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut reply = String::new();
+        socket.read_to_string(&mut reply).unwrap();
+        reply
+    }
+
+    fn assert_callback_over_loopback(ipv6: bool) {
+        let listeners = callback_listeners().unwrap();
+        let port = listeners[0].local_addr().unwrap().port();
+        for listener in &listeners {
+            let address = listener.local_addr().unwrap();
+            assert!(address.ip().is_loopback());
+            assert_eq!(address.port(), port);
+        }
+        let Some(address) = listeners
+            .iter()
+            .map(|listener| listener.local_addr().unwrap())
+            .find(|address| address.is_ipv6() == ipv6)
+        else {
+            assert!(ipv6, "IPv4 loopback must always be bound");
+            // Verify that this is an unavailable IPv6 host, not a missing listener.
+            let error = TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)).unwrap_err();
+            assert!(ipv6_unavailable(&error));
+            return;
+        };
+        let pkce = Pkce::new(port);
+        let request = format!(
+            "GET {}?code=local-test-code HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n",
+            pkce.listener_path()
+        );
+        std::thread::scope(|scope| {
+            let receiver = scope.spawn(|| {
+                receive_callback(
+                    &listeners,
+                    &pkce,
+                    &AtomicBool::new(false),
+                    Instant::now() + Duration::from_secs(8),
+                )
+            });
+            let reply = callback_exchange(address, request.as_bytes());
+            assert_eq!(receiver.join().unwrap().unwrap(), "local-test-code");
+            assert!(reply.starts_with("HTTP/1.1 200 OK\r\n"));
+            assert!(reply.contains("Cache-Control: no-store\r\n"));
+            assert!(reply.contains(
+                "Content-Security-Policy: default-src 'none'; frame-ancestors 'none'\r\n"
+            ));
+            assert!(reply.contains("You can close this tab and return to SonoJot."));
+            assert!(reply.ends_with("</html>"));
+            assert!(!reply.contains("local-test-code"));
+        });
+    }
+
+    #[test]
+    fn dual_stack_callback_accepts_ipv4() {
+        assert_callback_over_loopback(false);
+    }
+
+    #[test]
+    fn dual_stack_callback_accepts_ipv6_when_available() {
+        assert_callback_over_loopback(true);
+    }
+
+    #[test]
+    fn callback_survives_preconnect_favicon_and_invalid_requests() {
+        let listeners = callback_listeners().unwrap();
+        let address = listeners[0].local_addr().unwrap();
+        let port = address.port();
+        let pkce = Pkce::new(port);
+        let expected_path = pkce.listener_path();
+        std::thread::scope(|scope| {
+            // Leave an idle preconnect open while sending the real requests.
+            let preconnect = TcpStream::connect(address).unwrap();
+            let receiver = scope.spawn(|| {
+                receive_callback(
+                    &listeners,
+                    &pkce,
+                    &AtomicBool::new(false),
+                    Instant::now() + Duration::from_secs(8),
+                )
+            });
+            for target in [
+                "/favicon.ico",
+                "/openrouter/wrong?code=stray",
+                &format!("{expected_path}?code=one&code=two"),
+            ] {
+                let request = format!("GET {target} HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n");
+                assert!(callback_exchange(address, request.as_bytes())
+                    .starts_with("HTTP/1.1 400 Bad Request\r\n"));
+            }
+            let request = format!("GET {expected_path}?code=valid-after-strays HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\ntrailing bytes");
+            let reply = callback_exchange(address, request.as_bytes());
+            assert_eq!(receiver.join().unwrap().unwrap(), "valid-after-strays");
+            assert!(reply.starts_with("HTTP/1.1 200 OK\r\n"));
+            drop(preconnect);
+        });
+    }
+
+    #[test]
+    fn callback_wait_honors_cancellation_and_deadline() {
+        let listeners = callback_listeners().unwrap();
+        let pkce = Pkce::new(listeners[0].local_addr().unwrap().port());
+        assert_eq!(
+            receive_callback(
+                &listeners,
+                &pkce,
+                &AtomicBool::new(true),
+                Instant::now() + Duration::from_secs(1)
+            ),
+            Err(CANCELLED.into())
+        );
+        assert!(
+            receive_callback(&listeners, &pkce, &AtomicBool::new(false), Instant::now())
+                .unwrap_err()
+                .contains("timed out")
+        );
     }
 
     #[test]

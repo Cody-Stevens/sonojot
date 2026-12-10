@@ -37,7 +37,7 @@ export function pc(gpu = true) {
   const recommendation = {
     asrModel: gpu ? qwen : parakeet,
     cleanupModel: "local-rules",
-    notesModel: "qwen3-4b-instruct-2507",
+    notesModel: "qwen3.5-4b",
     reasons: [],
   };
   return {
@@ -64,7 +64,7 @@ export function pc(gpu = true) {
       recommendations: {
         accurate: recommendation,
         balanced: recommendation,
-        light: recommendation,
+        light: { ...recommendation, notesModel: "qwen3.5-2b" },
       },
       frontier: {
         dictation: gpu ? [parakeet, qwen] : ["moonshine-medium", parakeet, cpu],
@@ -97,6 +97,8 @@ export function pc(gpu = true) {
           ? null
           : "Needs a compatible NVIDIA GPU; not measured on this computer",
       },
+      "qwen3.5-4b": { state: "installed" },
+      "qwen3.5-2b": { state: "installed" },
       "qwen3-4b-instruct-2507": { state: "installed" },
     },
   };

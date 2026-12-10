@@ -189,6 +189,18 @@ pub async fn consent_install_text_model(
 mod tests {
     use super::*;
     #[test]
+    fn apache_qwen35_models_need_no_custom_license_acknowledgment() {
+        let settings = Settings::default();
+        let ids = [crate::optional_llm::NOTES_MODEL_ID, crate::optional_llm::LIGHT_NOTES_MODEL_ID];
+        for platform in ["windows", "macos", "other"] {
+            assert!(pending(&settings, &ids, platform, &catalog().unwrap().groups).is_empty());
+        }
+        for id in ids {
+            require_sherpa_runtime(Path::new("missing-qwen35-models"), id).unwrap();
+        }
+    }
+
+    #[test]
     fn old_settings_require_terms_and_changed_component_pins_reprompt() {
         let mut settings: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(settings.terms_accepted_version, 0);

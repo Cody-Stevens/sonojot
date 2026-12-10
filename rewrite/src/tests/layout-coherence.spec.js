@@ -541,6 +541,124 @@ test("Notebook day cards on Meetings, concentric row pockets, and preserved Lear
     .click();
 });
 
+for (const theme of ["fog", "slate"]) {
+  test(`${theme}: Notes Style Picker escapes the row card and selects an option`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openApp(page, seedOptions(), `/?theme=${theme}`);
+    await mainNavigation(page).locator('[data-nav="meetings"]').click();
+    await page.getByRole("button", { name: "Notes", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "Notes", exact: true }),
+    ).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+
+    const trigger = page.getByRole("button", { name: "Style", exact: true });
+    const card = page.locator(".row-card").filter({ has: trigger });
+    expect(await card.evaluate((el) => getComputedStyle(el).overflow)).toBe(
+      "hidden",
+    );
+    const cardBox = await card.boundingBox();
+    await trigger.click();
+    const menu = page.locator(".picker-menu");
+    await expect(menu).toBeVisible();
+    await expect(menu).toHaveAttribute("role", "listbox");
+    await expect(menu).toHaveAttribute("popover", "manual");
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(await menu.evaluate((el) => el.matches(":popover-open"))).toBe(true);
+    expect(await menu.evaluate((el) => !!el.closest(".studio"))).toBe(true);
+    const menuBox = await menu.boundingBox();
+    const triggerBox = await trigger.boundingBox();
+    expect(
+      menuBox.y + menuBox.height,
+      "menu extends beyond the card",
+    ).toBeGreaterThan(cardBox.y + cardBox.height);
+    expect(menuBox.width).toBeGreaterThanOrEqual(
+      Math.max(triggerBox.width, 200) - 1,
+    );
+    expect(
+      Math.abs(menuBox.x + menuBox.width - triggerBox.x - triggerBox.width),
+    ).toBeLessThanOrEqual(1);
+
+    const labels = [
+      "No notes",
+      "Summary",
+      "Tasks by person",
+      "By speaker",
+      "Executive brief",
+      "Corrected transcript",
+      "Custom",
+    ];
+    await expect(menu.getByRole("option")).toHaveText(labels);
+    for (const name of labels) {
+      const option = menu.getByRole("option", { name, exact: true });
+      await option.scrollIntoViewIfNeeded();
+      await expect(option).toBeVisible();
+      const box = await option.boundingBox();
+      expect(box.width, `${name} width`).toBeGreaterThan(0);
+      expect(box.height, `${name} height`).toBeGreaterThan(0);
+      if (name === "Custom")
+        expect(
+          box.y + box.height,
+          "last option extends beyond the card",
+        ).toBeGreaterThan(cardBox.y + cardBox.height);
+      await expect(option).toBeInViewport({ ratio: 1 });
+      // Layout boxes exist even when an ancestor clips paint. Hit-test every
+      // option inside its rounded corners and at its center for pointer input.
+      expect(
+        await option.evaluate((el) => {
+          const rect = el.getBoundingClientRect();
+          return [
+            rect.left + 8,
+            rect.left + rect.width / 2,
+            rect.right - 8,
+          ].every((x) =>
+            [rect.top + 8, rect.top + rect.height / 2, rect.bottom - 8].every(
+              (y) => el.contains(document.elementFromPoint(x, y)),
+            ),
+          );
+        }),
+        `${name} is not clipped or covered`,
+      ).toBe(true);
+    }
+
+    await menu.getByRole("option", { name: "Custom", exact: true }).click();
+    await expect(menu).toHaveCount(0);
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(trigger).toHaveText("Custom");
+    await expect(trigger).toBeFocused();
+    await expect(page.locator("#notes-default-instructions")).toBeVisible();
+
+    await trigger.press("ArrowDown");
+    await expect(
+      menu.getByRole("option", { name: "Custom", exact: true }),
+    ).toBeFocused();
+    await expect(
+      menu.getByRole("option", { name: "Custom", exact: true }),
+    ).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Home");
+    await expect(
+      menu.getByRole("option", { name: "No notes", exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(
+      menu.getByRole("option", { name: "Summary", exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    await expect(menu).toHaveCount(0);
+    await expect(trigger).toHaveText("No notes");
+    await trigger.press("End");
+    await expect(
+      menu.getByRole("option", { name: "Custom", exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  });
+}
+
 test("SettingRow 200px grid, full-width 860px choice cards, InfoTip binding, Sync now width, and Help layout", async ({
   page,
 }) => {

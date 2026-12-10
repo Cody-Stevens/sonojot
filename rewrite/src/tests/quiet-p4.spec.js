@@ -296,6 +296,50 @@ test("the single menu joins without deleting parts and deletion requires confirm
   await expect(page.getByRole("button", { name: /Client call/ })).toBeVisible();
 });
 
+test("Notes features both Qwen3.5 sizes and keeps older local models selectable", async ({
+  page,
+}) => {
+  await open(page, {
+    settings: { notesModel: "qwen3.5-4b", meetingNotesPreset: "summary" },
+    aiSettings: { backend: "local" },
+    modelPatches: { "qwen3.5-2b": { state: "available", downloadedBytes: 0 } },
+  });
+  await expect(
+    page.getByRole("button", { name: "Notes", exact: true }),
+  ).toContainText("Qwen3.5-4B");
+  await page.getByRole("button", { name: "Notes", exact: true }).click();
+  await page.getByRole("button", { name: /Qwen3\.5-4B Installed/ }).click();
+  const sheet = page.getByRole("dialog", { name: "Local notes model" });
+  await expect(
+    sheet.getByRole("button", { name: /Qwen3\.5-4B Higher quality/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    sheet.getByRole("button", { name: /Qwen3\.5-2B Fast & compact/ }),
+  ).toContainText("download");
+  await capture(page, "qwen35-notes-models.png");
+  await sheet
+    .getByRole("button", { name: /Qwen3\.5-2B Fast & compact/ })
+    .click();
+  await expect
+    .poll(async () => (await calls(page, "start_model_install")).length)
+    .toBe(1);
+  await expect(
+    page.getByRole("dialog", { name: /License|terms/i }),
+  ).toHaveCount(0);
+  await sheet.getByRole("button", { name: /Qwen3-4B-Instruct-2507/ }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.__testSnapshot().settings.notesModel),
+    )
+    .toBe("qwen3-4b-instruct-2507");
+  await page
+    .getByRole("button", { name: "Back to Meetings", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Notes", exact: true }),
+  ).toContainText("Qwen3-4B-Instruct-2507");
+});
+
 test("Notes stage shares OpenRouter, keeps manual generation, and is reachable from Settings", async ({
   page,
 }) => {

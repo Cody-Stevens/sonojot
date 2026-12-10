@@ -24,6 +24,8 @@
   let error = $state("");
   const approvedIds = new Set([
     SMART_CLEANUP_MODEL,
+    "qwen3.5-4b",
+    "qwen3.5-2b",
     "qwen3-4b-instruct-2507",
     "lfm2.5-1.2b",
     "lfm2.5-2.6b",
@@ -39,7 +41,7 @@
         discoverable(model),
     ),
   );
-  const firstIds = [SMART_CLEANUP_MODEL, "qwen3-4b-instruct-2507"];
+  const firstIds = [SMART_CLEANUP_MODEL, "qwen3.5-4b", "qwen3.5-2b"];
   const leading = $derived(
     firstIds
       .map((id) => models.find((model) => model.id === id))
@@ -154,7 +156,7 @@
           ><small
             >{model.id === SMART_CLEANUP_MODEL
               ? "Specialized cleanup · Clean only"
-              : model.id === "qwen3-4b-instruct-2507"
+              : model.family.startsWith("Qwen")
                 ? "Not tested as a cleanup model"
                 : model.guidance}</small
           ><small

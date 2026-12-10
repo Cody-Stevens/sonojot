@@ -9,53 +9,128 @@
     value,
     options,
     disabled = false,
+    align = "end",
     onchange,
   }: {
     label: string;
     value: string;
     options: readonly { value: string; label: string }[];
     disabled?: boolean;
+    align?: "start" | "end";
     onchange: (value: string) => void;
   } = $props();
   const id = $props.id();
   let open = $state(false);
   let openUp = $state(false);
-  let maxHeight = $state(300);
   let root: HTMLDivElement;
   let trigger: HTMLButtonElement;
-  async function show() {
-    if (disabled) return;
+  let menu: HTMLDivElement | undefined;
+
+  function place(): void {
+    if (!open || !menu) return;
     const rect = trigger.getBoundingClientRect();
-    const scrollport = trigger.closest<HTMLElement>(".page-content");
-    const bounds = scrollport
-      ? scrollport.getBoundingClientRect()
-      : { top: 0, bottom: window.innerHeight };
-    const topLimit = Math.max(8, bounds.top + 8);
-    const bottomLimit = Math.min(window.innerHeight - 8, bounds.bottom - 8);
-    const spaceBelow = Math.max(0, bottomLimit - rect.bottom - 10);
-    const spaceAbove = Math.max(0, rect.top - topLimit - 10);
-    openUp = spaceBelow < 180 && spaceAbove > spaceBelow;
+    if (
+      !trigger.isConnected ||
+      rect.width === 0 ||
+      rect.height === 0 ||
+      rect.bottom <= 0 ||
+      rect.top >= window.innerHeight ||
+      rect.right <= 0 ||
+      rect.left >= window.innerWidth
+    ) {
+      close();
+      return;
+    }
+    const widthLimit = Math.max(0, window.innerWidth - 24);
+    menu.style.minWidth = `${Math.min(Math.max(rect.width, 200), widthLimit)}px`;
+    menu.style.maxWidth = `${widthLimit}px`;
+    const spaceBelow = Math.max(0, window.innerHeight - 12 - rect.bottom - 7);
+    const spaceAbove = Math.max(0, rect.top - 12 - 7);
+    const fullHeight =
+      menu.scrollHeight + menu.offsetHeight - menu.clientHeight;
+    openUp = spaceBelow < Math.min(300, fullHeight) && spaceAbove > spaceBelow;
     const available = openUp ? spaceAbove : spaceBelow;
-    maxHeight = Math.max(110, Math.min(300, Math.floor(available)));
+    menu.style.maxHeight = `${Math.min(300, available)}px`;
+    const width = menu.offsetWidth;
+    const end = rect.right - width;
+    const start = rect.left;
+    const preferStart =
+      align === "start" ||
+      (end < 12 && start + width <= window.innerWidth - 12);
+    menu.style.left = `${Math.max(12, Math.min(preferStart ? start : end, window.innerWidth - width - 12))}px`;
+    menu.style.top = `${Math.max(12, Math.min(openUp ? rect.top - menu.offsetHeight - 7 : rect.bottom + 7, window.innerHeight - menu.offsetHeight - 12))}px`;
+  }
+
+  function positionMenu(node: HTMLDivElement): { destroy(): void } {
+    menu = node;
+    // Stay in the theme's DOM tree while escaping every ancestor's clipping.
+    if (typeof node.showPopover === "function") node.showPopover();
+    else node.removeAttribute("popover");
+    place();
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    // Ancestor scrollports can hide the trigger while it is still on screen.
+    const visibility = new IntersectionObserver(([entry]) => {
+      if (!trigger.isConnected || !entry?.isIntersecting) close();
+    });
+    visibility.observe(trigger);
+    return {
+      destroy() {
+        visibility.disconnect();
+        window.removeEventListener("scroll", place, true);
+        window.removeEventListener("resize", place);
+        if (
+          typeof node.hidePopover === "function" &&
+          node.matches(":popover-open")
+        )
+          node.hidePopover();
+        menu = undefined;
+      },
+    };
+  }
+
+  function focusOption(button: HTMLButtonElement | undefined): void {
+    if (!button || !menu) return;
+    // Scroll only the menu, never the page or the clipped card behind it.
+    const bounds = menu.getBoundingClientRect();
+    const rect = button.getBoundingClientRect();
+    const top = bounds.top + menu.clientTop + 7;
+    const bottom = bounds.top + menu.clientTop + menu.clientHeight - 7;
+    if (rect.top < top) menu.scrollTop += rect.top - top;
+    else if (rect.bottom > bottom) menu.scrollTop += rect.bottom - bottom;
+    button.focus({ preventScroll: true });
+  }
+
+  async function show(edge?: "first" | "last"): Promise<void> {
+    if (disabled || open) return;
     open = true;
     playPaperSound("sheet-open", { intensity: 0.8 });
     await tick();
+    if (!open || !menu) return;
     const buttons = [
       ...root.querySelectorAll<HTMLButtonElement>('[role="option"]'),
     ];
     const target =
-      buttons.find(
-        (button) => button.getAttribute("aria-selected") === "true",
-      ) ?? buttons[0];
-    if (target) {
-      target.scrollIntoView({ block: "nearest" });
-      target.focus({ preventScroll: true });
-    }
+      edge === "first"
+        ? buttons[0]
+        : edge === "last"
+          ? buttons.at(-1)
+          : (buttons.find(
+              (button) => button.getAttribute("aria-selected") === "true",
+            ) ?? buttons[0]);
+    focusOption(target);
   }
   function close(returnFocus = false, silent = false) {
     if (open && !silent) playPaperSound("sheet-close", { intensity: 0.72 });
+    if (
+      menu &&
+      typeof menu.hidePopover === "function" &&
+      menu.matches(":popover-open")
+    )
+      menu.hidePopover();
     open = false;
-    if (returnFocus) trigger.focus({ preventScroll: true });
+    if (returnFocus && trigger.isConnected)
+      trigger.focus({ preventScroll: true });
   }
   function keyboard(event: KeyboardEvent) {
     if (event.key === "Escape" && open) {
@@ -71,7 +146,13 @@
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
     if (!open) {
-      void show();
+      void show(
+        event.key === "Home"
+          ? "first"
+          : event.key === "End"
+            ? "last"
+            : undefined,
+      );
       return;
     }
     const buttons = [
@@ -85,10 +166,10 @@
           ? buttons.length - 1
           : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) %
             buttons.length;
-    buttons[next]?.focus();
+    focusOption(buttons[next]);
   }
   $effect(() => {
-    if (disabled) open = false;
+    if (disabled) close();
   });
 </script>
 
@@ -119,12 +200,13 @@
     </span>
   </button>
   {#if open}<div
-      class="stock paper-popover picker-options"
+      class="stock paper-popover picker-options picker-menu"
       class:open-up={openUp}
-      style:max-height={`${maxHeight}px`}
+      popover="manual"
       {id}
       role="listbox"
       aria-label={label}
+      use:positionMenu
       use:scrollEdges
     >
       {#each options as option, index (`${index}:${option.value}`)}<button
@@ -183,13 +265,12 @@
     transform: rotate(180deg);
   }
   .picker-options {
-    position: absolute;
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    box-sizing: border-box;
     z-index: 20;
-    top: calc(100% + 7px);
-    left: 0;
-    min-width: 100%;
     width: max-content;
-    max-width: min(420px, 70vw);
     max-height: 300px;
     overflow: auto;
     padding: 7px;
@@ -199,8 +280,6 @@
     animation: picker-unfold 175ms cubic-bezier(0.22, 1.04, 0.34, 1);
   }
   .picker-options.open-up {
-    top: auto;
-    bottom: calc(100% + 7px);
     transform-origin: bottom center;
     animation: picker-unfold-up 175ms cubic-bezier(0.22, 1.04, 0.34, 1);
   }

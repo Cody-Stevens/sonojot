@@ -78,6 +78,32 @@ const LFM_26: OptionalTextModel = OptionalTextModel {
     },
 };
 
+const QWEN35_4B: OptionalTextModel = OptionalTextModel {
+    id: "qwen3.5-4b",
+    name: "Qwen3.5-4B",
+    description: "Meeting notes, vocabulary review, and live cleanup · Q4_K_M",
+    repo: "unsloth/Qwen3.5-4B-GGUF",
+    revision: "e87f176479d0855a907a41277aca2f8ee7a09523",
+    file: PinnedFile {
+        relative: "Qwen3.5-4B-Q4_K_M.gguf",
+        bytes: 2_740_937_888,
+        sha256: "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+    },
+};
+
+const QWEN35_2B: OptionalTextModel = OptionalTextModel {
+    id: "qwen3.5-2b",
+    name: "Qwen3.5-2B",
+    description: "Compact meeting notes and live cleanup · Q4_K_M",
+    repo: "unsloth/Qwen3.5-2B-GGUF",
+    revision: "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+    file: PinnedFile {
+        relative: "Qwen3.5-2B-Q4_K_M.gguf",
+        bytes: 1_280_835_840,
+        sha256: "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+    },
+};
+
 const QWEN: OptionalTextModel = OptionalTextModel {
     id: "qwen3-4b-instruct-2507",
     name: "Qwen3-4B-Instruct-2507",
@@ -113,8 +139,13 @@ const BONSAI: OptionalTextModel = OptionalTextModel {
     },
 };
 
-pub const MODELS: &[OptionalTextModel] = &[LFM_12, LFM_26, QWEN, BONSAI, SPEAKOFLOW];
-pub const NOTES_MODEL_ID: &str = QWEN.id;
+pub const MODELS: &[OptionalTextModel] = &[QWEN35_4B, QWEN35_2B, LFM_12, LFM_26, QWEN, BONSAI, SPEAKOFLOW];
+pub const NOTES_MODEL_ID: &str = QWEN35_4B.id;
+pub const LIGHT_NOTES_MODEL_ID: &str = QWEN35_2B.id;
+
+pub fn disables_thinking(id: &str) -> bool {
+    id == SMART_CLEANUP_ID || id == QWEN35_4B.id || id == QWEN35_2B.id
+}
 
 /// Honest static metadata for the Round 6 model library. No measured
 /// rankings live here; memory stays unmeasured until native observation.
@@ -125,7 +156,9 @@ pub fn family_of(id: &str) -> &'static str {
         "SpeakoFlow"
     } else if id.starts_with("lfm") {
         "LFM"
-    } else if id.starts_with("qwen") {
+    } else if id.starts_with("qwen3.5") {
+        "Qwen3.5"
+    } else if id.starts_with("qwen3") {
         "Qwen3"
     } else if is_bonsai(id) {
         "Bonsai"
@@ -392,12 +425,15 @@ mod tests {
 
     #[test]
     fn catalog_covers_requested_text_models_without_loading_them() {
-        assert_eq!(MODELS.len(), 5);
+        assert_eq!(MODELS.len(), 7);
         assert_eq!(LFM_12.id, "lfm2.5-1.2b");
         assert_eq!(LFM_26.id, "lfm2.5-2.6b");
         assert_eq!(QWEN.id, "qwen3-4b-instruct-2507");
         assert_eq!(BONSAI.id, BONSAI_ID);
-        assert_eq!(NOTES_MODEL_ID, QWEN.id);
+        assert_eq!(NOTES_MODEL_ID, "qwen3.5-4b");
+        assert_eq!(LIGHT_NOTES_MODEL_ID, "qwen3.5-2b");
+        assert_eq!(QWEN35_4B.file.bytes, 2_740_937_888);
+        assert_eq!(QWEN35_2B.file.bytes, 1_280_835_840);
         assert!(BONSAI.file.bytes > 7_000_000_000);
         assert!(installable(Path::new("missing-optional-models"), BONSAI_ID));
         for model in MODELS {
@@ -432,6 +468,8 @@ mod tests {
         }
         assert_eq!(family_of("lfm2.5-1.2b"), "LFM");
         assert_eq!(family_of("qwen3-4b-instruct-2507"), "Qwen3");
+        assert_eq!(family_of(NOTES_MODEL_ID), "Qwen3.5");
+        assert_eq!(family_of(LIGHT_NOTES_MODEL_ID), "Qwen3.5");
         assert_eq!(family_of(SMART_CLEANUP_ID), "SpeakoFlow");
         assert_eq!(SPEAKOFLOW.file.bytes, 541_903_616);
         assert_eq!(roles_of(SMART_CLEANUP_ID), &["cleanup"]);
@@ -439,6 +477,16 @@ mod tests {
         assert!(compatibility_desc().contains("NVIDIA CUDA"));
         assert!(compatibility_desc().contains("AMD"));
         assert!(!backend_desc().contains("amd"));
+    }
+
+    #[test]
+    fn thinking_is_disabled_only_for_models_that_need_it() {
+        for model in MODELS {
+            assert_eq!(disables_thinking(model.id), matches!(model.id,
+                SMART_CLEANUP_ID | NOTES_MODEL_ID | LIGHT_NOTES_MODEL_ID));
+        }
+        assert!(!disables_thinking(PROOFREADER_ID));
+        assert!(!disables_thinking("unknown"));
     }
 }
 

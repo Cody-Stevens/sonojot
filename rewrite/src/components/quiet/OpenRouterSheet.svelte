@@ -147,8 +147,6 @@
   }
   async function close() {
     if (pending || !(await discardKey())) return;
-    if (app.busy("ai-connect"))
-      await app.perform("ai-cancel", () => call("cancel_ai_connect"));
     key = "";
     openRouter.close();
   }

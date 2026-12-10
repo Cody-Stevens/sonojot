@@ -472,9 +472,7 @@ test("online Notes leave the saved local notes package independently removable",
     aiSettings: { backend: "openrouter", connected: true, model: "mock/text" },
   });
   await setting(page, "On disk");
-  const row = page.locator(
-    '.disk-entry[data-model-id="qwen3-4b-instruct-2507"]',
-  );
+  const row = page.locator('.disk-entry[data-model-id="qwen3.5-4b"]');
   await row.locator(".disk-row").click();
   await row.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(page.getByRole("dialog")).not.toContainText("will switch");

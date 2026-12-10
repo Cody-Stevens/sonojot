@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, mock, test } from "node:test";
 import {
+  PAPER_CLIP_KEYS,
   PAPER_SOUND_IDS,
+  clipKeyFor,
+  decodeClipBytes,
   disposePaperSounds,
   isPaperSoundsEnabled,
   playPaperSound,
@@ -15,17 +18,17 @@ import {
 } from "./paper-sounds";
 
 const durations: Record<PaperSoundId, number> = {
-  "rail-slide": 75,
-  "page-turn": 135,
-  "segment-slide": 55,
-  "paper-tap": 32,
-  "switch-on": 42,
-  "switch-off": 42,
-  "sheet-open": 85,
-  "sheet-close": 60,
-  "disclosure-open": 62,
-  "disclosure-close": 50,
-  "ink-press": 48,
+  "rail-slide": 110,
+  "page-turn": 220,
+  "segment-slide": 85,
+  "paper-tap": 45,
+  "switch-on": 52,
+  "switch-off": 48,
+  "sheet-open": 145,
+  "sheet-close": 110,
+  "disclosure-open": 90,
+  "disclosure-close": 78,
+  "ink-press": 90,
 };
 
 function peak(samples: Float32Array): number {
@@ -119,10 +122,32 @@ describe("paper synthesis", () => {
     );
   });
 
+  test("bundled CC0 MP3 paper clips cover every interaction and stay compact", () => {
+    let totalBytes = 0;
+    for (const key of PAPER_CLIP_KEYS) {
+      const bytes = new Uint8Array(decodeClipBytes(key));
+      assert.ok(bytes.byteLength >= 500, `${key} should contain MP3 audio`);
+      // Standard MP3 files start with ID3 tag ("ID3") or MPEG frame sync (0xFF 0xE0+).
+      const hasId3 =
+        bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33;
+      const hasSync = bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0;
+      assert.ok(hasId3 || hasSync, `${key} should have valid MP3 header`);
+      totalBytes += bytes.byteLength;
+    }
+    assert.ok(
+      totalBytes < 45_000,
+      `all 13 bundled clips should stay compact (${totalBytes} bytes)`,
+    );
+    assert.equal(clipKeyFor("page-turn", "forward"), "page-turn-forward");
+    assert.equal(clipKeyFor("page-turn", "back"), "page-turn-back");
+    assert.equal(clipKeyFor("rail-slide", "up"), "rail-slide-up");
+    assert.equal(clipKeyFor("rail-slide", "down"), "rail-slide-down");
+  });
+
   test("ink settling and switch release stay softer than a normal press", () => {
     assert.ok(
       peak(synthesizePaperSound("ink-press", 48000)) <
-        peak(synthesizePaperSound("paper-tap", 48000)) / 2,
+        peak(synthesizePaperSound("paper-tap", 48000)),
     );
     assert.ok(
       peak(synthesizePaperSound("switch-off", 48000)) <
@@ -336,7 +361,7 @@ describe("paper playback", () => {
     assert.equal(context.buffers.length, 13);
     assert.ok(context.buffers.every((buffer) => buffer.channels === 1));
     assert.equal(context.sources.length, 0);
-    assert.equal(context.gains[0].gain.value, 0.2);
+    assert.equal(context.gains[0].gain.value, 0.34);
     preparePaperSounds();
     playPaperSound("paper-tap");
     clock = 40;
@@ -408,7 +433,7 @@ describe("paper playback", () => {
     playPaperSound("page-turn");
     playPaperSound("sheet-open");
     playPaperSound("rail-slide");
-    clock = 200;
+    clock = 300;
     playPaperSound("paper-tap");
     const context = currentContext();
     assert.equal(context.sources.length, 4);
@@ -522,7 +547,7 @@ describe("paper playback", () => {
     const context = currentContext();
     document.changeVisibility(true);
     assert.ok(context.sources[0].stopped);
-    clock = 200;
+    clock = 300;
     playPaperSound("paper-tap");
     assert.equal(context.sources.length, 1);
     document.changeVisibility(false);
@@ -571,7 +596,7 @@ describe("paper playback", () => {
     context.completeResume?.();
     await flushResume();
     assert.equal(context.sources.length, 1);
-    assert.equal(context.sources[0].buffer?.duration, 0.032);
+    assert.equal(context.sources[0].buffer?.duration, 0.045);
   });
 
   test("a delayed autoplay resume never plays stale interactions", async () => {
@@ -579,7 +604,7 @@ describe("paper playback", () => {
     FakeContext.resumeMode = "pending";
     playPaperSound("paper-tap");
     const context = currentContext();
-    clock = 121;
+    clock = 161;
     context.completeResume?.();
     await flushResume();
     assert.equal(context.sources.length, 0);
@@ -603,7 +628,7 @@ describe("paper playback", () => {
     context.completeResume?.();
     await flushResume();
     assert.equal(context.sources.length, 1);
-    assert.equal(context.sources[0].buffer?.duration, 0.032);
+    assert.equal(context.sources[0].buffer?.duration, 0.045);
   });
 
   for (const block of ["capture", "disabled", "hidden", "predicate"] as const) {
@@ -660,23 +685,22 @@ describe("paper playback", () => {
     assert.equal(context.sources.length, 2);
   });
 
-  test("variation stays within physical tolerances and a warm, quiet signal path", () => {
+  test("variation stays within physical tolerances and a clean high-passed signal path", () => {
     mock.method(Math, "random", () => 0);
     playPaperSound("paper-tap");
     clock = 40;
     mock.method(Math, "random", () => 1);
     playPaperSound("paper-tap");
     const context = currentContext();
-    assert.equal(context.sources[0].playbackRate.value, 0.965);
-    assert.equal(context.sources[1].playbackRate.value, 1.035);
-    assert.equal(context.filters[0].frequency.value, 4275);
-    assert.equal(context.filters[1].frequency.value, 4725);
+    assert.equal(context.sources[0].playbackRate.value, 0.975);
+    assert.equal(context.sources[1].playbackRate.value, 1.025);
+    assert.equal(context.filters[0].frequency.value, 323);
+    assert.equal(context.filters[1].frequency.value, 357);
     for (let index = 0; index < 2; index += 1) {
-      assert.equal(context.filters[index].type, "highshelf");
-      assert.equal(context.filters[index].gain.value, -9);
+      assert.equal(context.filters[index].type, "highpass");
       assert.equal(
         context.gains[index + 1].gain.value,
-        index === 0 ? 0.94 : 1.06,
+        index === 0 ? 0.95 : 1.05,
       );
       const buffer = context.sources[index].buffer;
       assert.ok(buffer);
@@ -685,9 +709,53 @@ describe("paper playback", () => {
           context.gains[index + 1].gain.value *
           context.gains[0].gain.value *
           3 <
-          0.31,
+          0.35,
       );
     }
+  });
+
+  test("decoded real MP3 clips take precedence when decodeAudioData is available", async () => {
+    const decoded = new FakeBuffer(1, 4410, 44100);
+    class DecodingContext extends FakeContext {
+      decodeCalls = 0;
+      decodeAudioData(
+        _bytes: ArrayBuffer,
+        onSuccess?: (buf: FakeBuffer) => void,
+      ): Promise<FakeBuffer> {
+        this.decodeCalls += 1;
+        onSuccess?.(decoded);
+        return Promise.resolve(decoded);
+      }
+    }
+    replaceGlobal("AudioContext", DecodingContext);
+    preparePaperSounds();
+    await flushResume();
+    playPaperSound("page-turn", { direction: "forward" });
+    const ctx = FakeContext.instances.at(-1) as DecodingContext;
+    assert.equal(ctx.decodeCalls, PAPER_CLIP_KEYS.length);
+    assert.equal(ctx.sources.length, 1);
+    assert.equal(ctx.sources[0].buffer, decoded);
+  });
+
+  test("failed MP3 decode falls back cleanly to synthesized fiber buffer", async () => {
+    class FailingDecodeContext extends FakeContext {
+      decodeAudioData(
+        _bytes: ArrayBuffer,
+        _onSuccess?: (buf: FakeBuffer) => void,
+        onError?: (err: Error) => void,
+      ): Promise<FakeBuffer> {
+        const err = new Error("codec unavailable");
+        onError?.(err);
+        return Promise.reject(err);
+      }
+    }
+    replaceGlobal("AudioContext", FailingDecodeContext);
+    preparePaperSounds();
+    await flushResume();
+    playPaperSound("paper-tap");
+    const ctx = currentContext();
+    assert.equal(ctx.sources.length, 1);
+    assert.ok(ctx.sources[0].buffer);
   });
 
   test("intensity is bounded and silent or invalid requests create no audio", () => {

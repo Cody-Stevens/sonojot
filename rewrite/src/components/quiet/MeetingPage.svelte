@@ -7,6 +7,8 @@
   import { serializeTranscript } from "../../lib/meeting-transcript";
   import type { ErrorAction } from "../../lib/errors";
   import ErrorBanner from "../ErrorBanner.svelte";
+  import ModelDownload from "../ModelDownload.svelte";
+  import { openRouter } from "../../lib/openrouter.svelte";
   import PageHeader from "./PageHeader.svelte";
   import SegmentedControl from "./SegmentedControl.svelte";
   import ProcessingBand from "./ProcessingBand.svelte";
@@ -23,7 +25,12 @@
     parseNotesMarkdown,
     type InlineSpan,
   } from "../../lib/notes-markdown";
-  import { installed } from "../../lib/model-library";
+  import {
+    installed,
+    installing,
+    checking,
+    formatBytes,
+  } from "../../lib/model-library";
   import { scrollEdges } from "../../lib/scroll-edges";
   let {
     session,
@@ -98,6 +105,18 @@
       naming = null;
     }
   });
+  $effect(() => {
+    if (session.notesOpen && menu) menu = "notes";
+  });
+  function useOpenRouter() {
+    menu = null;
+    session.notesOpen = false;
+    openRouter.open("notes");
+  }
+  function closeNotesSetup() {
+    menu = null;
+    session.notesOpen = false;
+  }
   async function openPassage(id: string) {
     passage = id;
     await tick();
@@ -127,7 +146,7 @@
   async function save() {
     const wasRenaming = session.renameOpen;
     await session.saveChanges();
-    if (!app.error) {
+    if (!session.error) {
       editingNotes = false;
       passage = null;
       if (wasRenaming && !session.renameOpen) {
@@ -161,6 +180,73 @@
     }
   }
 </script>
+
+{#snippet notesRecovery()}
+  <div class="notes-recovery">
+    {#if session.remoteNotes}
+      <p class="field-help">
+        {session.aiSettings?.connected
+          ? "Choose an OpenRouter model to write these notes."
+          : "OpenRouter is not connected. Connect your account to write these notes."}
+      </p>
+      <button class="button primary" onclick={useOpenRouter}
+        >{session.aiSettings?.connected
+          ? "Choose OpenRouter model"
+          : "Connect OpenRouter"}</button
+      >
+      <button class="text-action" onclick={() => onerroraction?.("open-notes")}
+        >Use a local model</button
+      >
+    {:else if session.notesModel}
+      <p class="field-help">
+        {session.notesModel.name}
+        <span class="quiet-tag amber">Not downloaded</span>
+      </p>
+      <p class="field-help">
+        Download it to write notes on this computer. Your transcript stays
+        saved.
+      </p>
+      {#if installing(session.notesModel) || checking(session.notesModel) || session.notesModel.error || session.recoveryDownload?.id === session.notesModel.id}
+        <ModelDownload
+          model={session.notesModel}
+          pending={app.busy("model-install") || app.busy("model-cancel")}
+          retryDisabled={session.downloadBlocked}
+          onretry={session.downloadModel}
+          oncancel={session.cancelDownload}
+        />
+      {:else if session.notesModel.installable}
+        <button
+          class="button primary"
+          disabled={session.downloadBlocked}
+          onclick={() =>
+            session.notesModel && session.downloadModel(session.notesModel)}
+          >Download {session.notesModel.name} · {formatBytes(
+            session.notesModel.diskBytes,
+          )}</button
+        >
+      {:else}
+        <button
+          class="button primary"
+          onclick={() => onerroraction?.("open-notes")}
+          >Choose notes model</button
+        >
+      {/if}
+      <button class="text-action" onclick={useOpenRouter}>Use OpenRouter</button
+      >
+    {:else}
+      <p class="field-help">
+        Choose a notes model to write notes from this transcript.
+      </p>
+      <button
+        class="button primary"
+        onclick={() => onerroraction?.("open-notes")}
+        >Open Notes settings</button
+      >
+      <button class="text-action" onclick={useOpenRouter}>Use OpenRouter</button
+      >
+    {/if}
+  </div>
+{/snippet}
 
 {#if detail}
   <PageHeader
@@ -265,12 +351,18 @@
     </div>
   {/if}
   {#if session.processing}<ProcessingBand {session} />{/if}
-  {#if (detail.error || session.meetingError) && (!session.statusKey || session.statusKey !== session.hiddenStatus)}<ErrorBanner
-      error={session.meetingError || detail.error}
+  {#if session.error}<ErrorBanner
+      error={session.error}
       onaction={onerroraction}
-      ondismiss={session.statusKey
-        ? () => (session.hiddenStatus = session.statusKey)
-        : undefined}
+      ondismiss={session.dismissError}
+      savedMeetingAudio={detail.hasAudio}
+    />{/if}
+  {#if session.recoveryDownload && (session.tab !== "notes" || session.notes || session.notesReady) && !(menu && session.notesOpen && !session.notesReady)}<ModelDownload
+      model={session.recoveryDownload}
+      pending={app.busy("model-install") || app.busy("model-cancel")}
+      retryDisabled={session.downloadBlocked}
+      onretry={session.downloadModel}
+      oncancel={session.cancelDownload}
     />{/if}
   {#if session.audioNotice && !session.structured}<p
       class="field-help"
@@ -343,15 +435,15 @@
             <p class="field-help">
               Write a summary, tasks or your own format from this transcript.
             </p>
-            <button
-              class="button"
-              disabled={session.processingBlocked}
-              onclick={() => {
-                session.notesOpen = true;
-                void session.loadAiSettings();
-                menu = "notes";
-              }}>Write notes</button
-            >
+            {#if !session.notesReady}{@render notesRecovery()}{:else}<button
+                class="button"
+                disabled={session.processingBlocked}
+                onclick={() => {
+                  session.notesOpen = true;
+                  void session.loadAiSettings();
+                  menu = "notes";
+                }}>Write notes</button
+              >{/if}
           </div>
         {:else if editingNotes}<div class="scroll-edges-frame">
             <textarea
@@ -378,7 +470,10 @@
               await tick();
               document.getElementById("meeting-notes")?.focus();
             }}
-            >{#snippet inline(spans: InlineSpan[])}{#each spans as span}{#if span.kind === "strong"}<strong>{span.text}</strong
+            >{#snippet inline(
+              spans: InlineSpan[],
+            )}{#each spans as span}{#if span.kind === "strong"}<strong
+                    >{span.text}</strong
                   >{:else if span.kind === "em"}<em>{span.text}</em
                   >{:else if span.kind === "code"}<code class="notes-code"
                     >{span.text}</code
@@ -527,15 +622,23 @@
       {/if}
     </section>
   </div>
-  {#if menu}<MeetingMenu
+  {#if menu && session.notesOpen && !session.notesReady}<Sheet
+      title="Write notes"
+      anchor={menuAnchor}
+      onclose={closeNotesSetup}
+    >
+      {@render notesRecovery()}
+    </Sheet>
+  {:else if menu}<MeetingMenu
       {session}
       {meetingSync}
       anchor={menuAnchor}
       initial={menu}
-      onclose={() => (menu = null)}
+      onclose={closeNotesSetup}
     />{/if}
   {#if naming}{@const from = naming.from}{@const count =
-      speakerPassages.get(from) ?? 1}{@const name = speakerName.trim()}{@const unseparatedOther =
+      speakerPassages.get(from) ?? 1}{@const name =
+      speakerName.trim()}{@const unseparatedOther =
       from === "Other speakers" && detail.speakerCount < 2}<Sheet
       title={`Rename “${from}”`}
       anchor={naming.anchor}
@@ -602,7 +705,7 @@
       {#if session.dirty}<p class="field-help">
           Save your text edits before changing a speaker.
         </p>{/if}
-      {#if app.error}<p role="alert">{app.error}</p>{/if}
+
       <div class="sheet-actions">
         {#if count > 1 && naming.clock}<button
             class="button"
@@ -628,6 +731,21 @@
 {/if}
 
 <style>
+  .notes-recovery {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+    max-width: 100%;
+  }
+  .notes-recovery p {
+    margin: 0;
+  }
+  .notes-recovery .button {
+    white-space: normal;
+    text-align: left;
+  }
+
   .speaker-picker-name {
     display: grid;
     gap: 9px;

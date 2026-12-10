@@ -275,7 +275,7 @@ test("error recovery and Escape keep their native command paths", async ({
     ["hotkey could not be registered", "Open shortcuts", "Shortcut and mic"],
     [
       "SETUP_INCOMPLETE: Finish setup to start dictating.",
-      "Open Models",
+      "Open Speech settings",
       "Speech",
     ],
     ["Vocabulary entry invalid", "Review vocabulary", "Words"],

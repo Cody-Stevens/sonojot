@@ -25,12 +25,17 @@
   import Icon from "./components/Icon.svelte";
   import Confirmation from "./components/Confirmation.svelte";
   import DownloadConsent from "./components/DownloadConsent.svelte";
-  import { downloadConsent } from "./lib/download-consent.svelte";
+  import {
+    downloadConsent,
+    ensureDownloadConsent,
+  } from "./lib/download-consent.svelte";
+  import ModelDownload from "./components/ModelDownload.svelte";
   import BrandMark from "./brand/BrandMark.svelte";
   import { paperScroll } from "./lib/paper-scroll";
   import ErrorBanner from "./components/ErrorBanner.svelte";
   import ModelUpdateNotice from "./components/ModelUpdateNotice.svelte";
   import Rail from "./components/Rail.svelte";
+  import PageTurnOverlay from "./components/quiet/PageTurnOverlay.svelte";
   import Sheet from "./components/quiet/Sheet.svelte";
   import PageHeader from "./components/quiet/PageHeader.svelte";
   import UpdateSheet from "./components/quiet/UpdateSheet.svelte";
@@ -71,7 +76,16 @@
     watchWindowMaximized,
     type WindowAction,
   } from "./lib/window";
-  import type { ModelsTarget } from "./lib/model-library";
+  import {
+    checking,
+    installed,
+    installing,
+    type ModelEntry,
+    type ModelsTarget,
+  } from "./lib/model-library";
+  import { library } from "./lib/model-library.svelte";
+  import { defaultMeetingModel } from "./lib/meeting-models";
+  import { ai } from "./lib/ai.svelte";
   let dictationReviewSession = $state<number | null>(null);
   // Status notices clear themselves; errors stay until acted on.
   $effect(() => {
@@ -101,7 +115,8 @@
   let shownCrashId = $state<string | null>(null);
   type TurnDirection = "none" | "forward" | "back" | "down" | "up";
   let turnDirection = $state<TurnDirection>("none");
-  let turnSeq = $state(0);
+  let pageFrame = $state<HTMLDivElement>();
+  let pageTurn = $state<ReturnType<typeof PageTurnOverlay>>();
 
   function routeDepth(target: Route): number {
     if (target.stage) return target.from ? 2 : 1;
@@ -131,7 +146,9 @@
       app.busy("meeting-record"),
   );
   $effect(() => {
-    setPaperSoundsEnabled(!overlay && !cursor && !helper && app.snapshot.settings.uiSounds);
+    setPaperSoundsEnabled(
+      !overlay && !cursor && !helper && app.snapshot.settings.uiSounds,
+    );
   });
   $effect(() => {
     setCaptureActive(captureSuppressing);
@@ -174,10 +191,10 @@
   }
 
   function revealWindowAfterPaint(): void {
-    if (!app.native || overlay || cursor || helper || mainWindowRevealed) return;
+    if (!app.native || overlay || cursor || helper || mainWindowRevealed)
+      return;
     mainWindowRevealed = true;
-    const fontsReady =
-      document.fonts?.ready ?? Promise.resolve();
+    const fontsReady = document.fonts?.ready ?? Promise.resolve();
     const fontCap = new Promise<void>((resolve) => setTimeout(resolve, 120));
     void Promise.race([fontsReady, fontCap]).then(() => {
       requestAnimationFrame(() => {
@@ -401,6 +418,8 @@
     return () => {
       disposed = true;
       stopScrollRestore();
+      releaseGlobalLibrary?.();
+      releaseGlobalLibrary = null;
       cleanup?.();
       cleanupWindow?.();
       cleanupNavigation?.();
@@ -449,10 +468,15 @@
       !sameUnderlyingPage && nextUnderlying
         ? computeTurnDirection(previousPage, nextUnderlying)
         : "none";
-    if (!(await router.go(next))) return false;
+    if (!sameUnderlyingPage && nextDirection !== "none" && pageFrame) {
+      pageTurn?.captureBeforeNavigate(pageFrame);
+    }
+    if (!(await router.go(next))) {
+      pageTurn?.cancelTurn();
+      return false;
+    }
     if (!sameUnderlyingPage && nextDirection !== "none") {
       turnDirection = nextDirection;
-      turnSeq += 1;
       if (nextDirection === "forward" || nextDirection === "back") {
         playPaperSound("page-turn", { direction: nextDirection });
       }
@@ -480,6 +504,16 @@
         if (!route.sheet && !deepLinkedInput) {
           content.focus({ preventScroll: true });
         }
+      }
+      if (nextDirection !== "none" && pageFrame) {
+        await pageTurn?.playTurn(
+          pageFrame,
+          nextDirection === "down"
+            ? "tab-down"
+            : nextDirection === "up"
+              ? "tab-up"
+              : nextDirection,
+        );
       }
     }
     return true;
@@ -513,6 +547,76 @@
   async function reviewMicrophoneTest(resultSessionId: number): Promise<void> {
     if (await navigate("dictation")) dictationReviewSession = resultSessionId;
   }
+  let globalDownloadId = $state<string | null>(null);
+  let releaseGlobalLibrary: (() => void) | null = null;
+  const globalDownloadModel = $derived.by((): ModelEntry | undefined => {
+    if (!globalDownloadId) return undefined;
+    const entry = library.data?.models.find((m) => m.id === globalDownloadId);
+    if (!entry) return undefined;
+    return installing(entry) ||
+      checking(entry) ||
+      !!entry.error ||
+      ["cancelled", "canceled", "failed"].includes(entry.state)
+      ? entry
+      : undefined;
+  });
+  $effect(() => {
+    if (!globalDownloadId) return;
+    const entry = library.data?.models.find((m) => m.id === globalDownloadId);
+    if (entry && installed(entry) && !installing(entry) && !checking(entry)) {
+      const doneName = entry.name;
+      globalDownloadId = null;
+      releaseGlobalLibrary?.();
+      releaseGlobalLibrary = null;
+      app.error = "";
+      dismissedError = app.snapshot.error || "";
+      app.notice = `${doneName} downloaded and ready.`;
+    }
+  });
+  async function startGlobalModelDownload(
+    id: string,
+    fallbackRoute: RouteTarget,
+  ): Promise<void> {
+    if (!app.native) {
+      await navigate(fallbackRoute);
+      return;
+    }
+    if (
+      app.busy("model-install") ||
+      app.snapshot.meetingRecording ||
+      !["idle", "error"].includes(app.snapshot.state)
+    ) {
+      await navigate(fallbackRoute);
+      return;
+    }
+    if (!releaseGlobalLibrary) releaseGlobalLibrary = library.acquire();
+    if (!library.data) await library.refresh();
+    const entry = library.data?.models.find((model) => model.id === id);
+    if (!entry || installed(entry) || !entry.installable) {
+      releaseGlobalLibrary?.();
+      releaseGlobalLibrary = null;
+      await navigate(fallbackRoute);
+      return;
+    }
+    if (library.data?.models.some((m) => installing(m) || checking(m))) {
+      globalDownloadId =
+        library.data.models.find((m) => installing(m) || checking(m))?.id ??
+        null;
+      return;
+    }
+    if (!(await ensureDownloadConsent([entry.id]))) {
+      releaseGlobalLibrary?.();
+      releaseGlobalLibrary = null;
+      return;
+    }
+    globalDownloadId = entry.id;
+    app.error = "";
+    dismissedError = app.snapshot.error || "";
+    await app.perform("model-install", async () => {
+      library.downloadId = entry.id;
+      library.apply(await call("start_model_install", { id: entry.id }));
+    });
+  }
   async function errorAction(action: ErrorAction): Promise<void> {
     if (action === "copy-text") {
       await app.copy(!app.snapshot.interimText && !app.snapshot.outputText);
@@ -529,8 +633,75 @@
           : "Quit SonoJot from its tray menu, then open it again.";
       return;
     }
-    if (action === "converter" || action === "install-media") {
+    if (action === "connect-openrouter") {
+      openRouter.open("notes");
+      return;
+    }
+    if (action === "download-notes-model") {
+      const targetId = app.snapshot.settings.notesModel;
+      if (targetId === "openrouter") {
+        openRouter.open("notes");
+        return;
+      }
+      await startGlobalModelDownload(targetId, {
+        tab: "meetings",
+        stage: "notes",
+      });
+      return;
+    }
+    if (action === "download-speech-model") {
+      const inMeetings = pageRoute.tab === "meetings";
+      const targetId = inMeetings
+        ? defaultMeetingModel(app.snapshot.settings, ai.data)
+        : app.snapshot.settings.asrModel;
+      if (targetId === "openrouter") {
+        openRouter.open("meeting");
+        return;
+      }
+      await startGlobalModelDownload(targetId, {
+        tab: inMeetings ? "meetings" : "dictation",
+        stage: "speech",
+      });
+      return;
+    }
+    if (action === "download-diarization-model") {
+      await startGlobalModelDownload("nemotron-3-diarization", {
+        tab: "meetings",
+        stage: "speech",
+      });
+      return;
+    }
+    if (action === "install-media") {
+      if (!app.native) {
+        await navigate({ tab: "settings", stage: "disk" });
+        return;
+      }
+      await app.perform("install-media", async () => {
+        if (!(await ensureDownloadConsent(["ffmpeg"]))) return;
+        await call("install_media_support");
+        app.error = "";
+        dismissedError = app.snapshot.error || "";
+        app.notice = "Media converter installed. Import the recording again.";
+      });
+      return;
+    }
+    if (action === "converter" || action === "open-disk") {
       await navigate({ tab: "settings", stage: "disk" });
+      return;
+    }
+    if (action === "open-notes") {
+      await navigate({ tab: "meetings", stage: "notes" });
+      return;
+    }
+    if (action === "open-speech") {
+      await navigate({
+        tab: pageRoute.tab === "meetings" ? "meetings" : "dictation",
+        stage: "speech",
+      });
+      return;
+    }
+    if (action === "open-cleanup") {
+      await navigate({ tab: "dictation", stage: "cleanup" });
       return;
     }
     await navigate(action);
@@ -658,16 +829,7 @@
           <Terms onclose={() => windowAction("close")} />
         {:else}<div class="sheet-body">
             <Rail {route} onnavigate={navigate} />
-            <div class="stock mounted page-frame">
-              {#if turnSeq > 0 && turnDirection !== "none"}
-                {#key turnSeq}
-                  <div
-                    class="page-turn-veil"
-                    data-turn={turnDirection}
-                    aria-hidden="true"
-                  ></div>
-                {/key}
-              {/if}
+            <div class="stock mounted page-frame" bind:this={pageFrame}>
               <main
                 id="page-content"
                 class="page-content"
@@ -688,6 +850,29 @@
                         ondismiss={() => {
                           dismissedError = app.snapshot.error || "";
                           app.error = "";
+                        }}
+                      />{/if}
+                    {#if globalDownloadModel}<ModelDownload
+                        model={globalDownloadModel}
+                        pending={app.busy("model-install") ||
+                          app.busy("model-cancel")}
+                        retryDisabled={app.busy("model-install") ||
+                          app.snapshot.meetingRecording ||
+                          !["idle", "error"].includes(app.snapshot.state)}
+                        onretry={async (model) => {
+                          await startGlobalModelDownload(model.id, {
+                            tab: "settings",
+                            stage: "disk",
+                          });
+                        }}
+                        oncancel={async (model) => {
+                          await app.perform("model-cancel", async () =>
+                            library.apply(
+                              await call("cancel_model_install", {
+                                id: model.id,
+                              }),
+                            ),
+                          );
                         }}
                       />{/if}
                     {#if app.notice}<div class="notice" role="status">
@@ -719,7 +904,8 @@
                             title={routeTitle(pageRoute)}
                             back={{
                               label: parentTitle,
-                              onclick: () => void navigate(backRoute(pageRoute)),
+                              onclick: () =>
+                                void navigate(backRoute(pageRoute)),
                             }}
                           />
                         {/if}
@@ -765,6 +951,7 @@
                   {/if}
                 </div>
               </main>
+              <PageTurnOverlay bind:this={pageTurn} />
             </div>
           </div>{/if}
       </div>

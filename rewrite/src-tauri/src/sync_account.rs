@@ -1764,7 +1764,6 @@ fn export_file(store: &Store, path: &str, bytes: &[u8]) -> Result<(), String> {
 
 #[cfg(any(target_os = "linux", feature = "synctest"))]
 async fn loopback(app: &tauri::AppHandle) -> Result<String, String> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .map_err(|_| "Cannot open the local sign-in return.")?;
@@ -1774,34 +1773,125 @@ async fn loopback(app: &tauri::AppHandle) -> Result<String, String> {
         .port();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Ok(Ok((mut socket, _))) =
-            tokio::time::timeout(std::time::Duration::from_secs(600), listener.accept()).await
-        {
-            let mut buffer = [0u8; 4096];
-            if let Ok(Ok(n)) =
-                tokio::time::timeout(std::time::Duration::from_secs(10), socket.read(&mut buffer))
-                    .await
-            {
-                let first = std::str::from_utf8(&buffer[..n])
-                    .unwrap_or("")
-                    .lines()
-                    .next()
-                    .unwrap_or("");
-                if let Some(target) = first
-                    .strip_prefix("GET ")
-                    .and_then(|s| s.strip_suffix(" HTTP/1.1"))
-                    .filter(|s| s.starts_with("/sync?"))
-                {
-                    callback(
-                        &app,
-                        format!("sonojot://sync?{}", target.trim_start_matches("/sync?")),
-                    );
-                    let _=socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nReturn to SonoJot to finish signing in.").await;
-                }
-            }
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(600);
+        if let Some(url) = receive_sync_callback(&listener, deadline).await {
+            callback(&app, url);
         }
     });
     Ok(format!("http://127.0.0.1:{port}/sync"))
+}
+
+#[cfg(any(target_os = "linux", feature = "synctest", test))]
+fn sync_callback_url(request: &[u8], port: u16) -> Option<String> {
+    if request.len() > 8192 {
+        return None;
+    }
+    let (headers, _) = std::str::from_utf8(request).ok()?.split_once("\r\n\r\n")?;
+    let mut lines = headers.split("\r\n");
+    let mut first = lines.next()?.split(' ');
+    if first.next()? != "GET" {
+        return None;
+    }
+    let target = first.next()?.strip_prefix("/sync?")?;
+    if !matches!(first.next()?, "HTTP/1.1" | "HTTP/1.0") || first.next().is_some() {
+        return None;
+    }
+    let hosts: Vec<_> = lines
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(name, _)| name.eq_ignore_ascii_case("host"))
+        .map(|(_, value)| value.trim())
+        .collect();
+    if hosts != [format!("127.0.0.1:{port}")] {
+        return None;
+    }
+    let value = format!("sonojot://sync?{target}");
+    let url = reqwest::Url::parse(&value).ok()?;
+    let params: Vec<_> = url.query_pairs().collect();
+    if url.fragment().is_some()
+        || params.len() != 2
+        || !["request", "code"].iter().all(|name| {
+            params.iter().any(|(key, value)| {
+                key == name && !value.is_empty() && !value.chars().any(char::is_control)
+            })
+        })
+    {
+        return None;
+    }
+    Some(value)
+}
+
+#[cfg(any(target_os = "linux", feature = "synctest", test))]
+async fn receive_sync_callback(
+    listener: &tokio::net::TcpListener,
+    deadline: tokio::time::Instant,
+) -> Option<String> {
+    use std::{io::ErrorKind, time::Duration};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        time::{timeout_at, Instant},
+    };
+    let port = listener.local_addr().ok()?.port();
+    while Instant::now() < deadline {
+        let (mut socket, peer) = match timeout_at(deadline, listener.accept()).await {
+            Ok(Ok(connection)) => connection,
+            Ok(Err(error))
+                if matches!(error.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock
+                    | ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset) =>
+            {
+                continue
+            }
+            _ => return None,
+        };
+        if !peer.ip().is_loopback() {
+            continue;
+        }
+        // A speculative browser connection gets only a short read window;
+        // it must not consume the listener or the full sign-in timeout.
+        let read_deadline = deadline.min(Instant::now() + Duration::from_secs(2));
+        let mut request = Vec::new();
+        while request.len() <= 8192 && Instant::now() < read_deadline {
+            let mut buffer = [0u8; 1024];
+            let available = buffer.len().min(8193 - request.len());
+            match timeout_at(read_deadline, socket.read(&mut buffer[..available])).await {
+                Ok(Ok(0)) => break,
+                Ok(Ok(n)) => {
+                    request.extend_from_slice(&buffer[..n]);
+                    if request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                Ok(Err(error))
+                    if matches!(error.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock) =>
+                {
+                    continue
+                }
+                _ => break,
+            }
+        }
+        let url = sync_callback_url(&request, port);
+        let (status, body) = if url.is_some() {
+            (
+                "200 OK",
+                "You can close this tab and return to SonoJot to finish signing in.",
+            )
+        } else {
+            ("400 Bad Request", "This sign-in return was not recognized. Finish signing in in your browser, or return to SonoJot to try again.")
+        };
+        let response = format!("HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; frame-ancestors 'none'\r\nConnection: close\r\n\r\n{body}", body.len());
+        let _ = timeout_at(
+            deadline.min(Instant::now() + Duration::from_millis(200)),
+            async {
+                socket.write_all(response.as_bytes()).await?;
+                socket.flush().await?;
+                socket.shutdown().await
+            },
+        )
+        .await;
+        if url.is_some() {
+            return url;
+        }
+    }
+    None
 }
 
 static WAKE: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
@@ -1916,6 +2006,109 @@ fn notify_joins(app: &tauri::AppHandle, joined: &Value) {
             .title(format!("{name} joined sync"))
             .body("If this wasn't you, open Account and sync and choose Not me.")
             .show();
+    }
+}
+
+#[cfg(test)]
+mod loopback_tests {
+    use super::*;
+
+    #[test]
+    fn requires_complete_matching_request() {
+        for target in [
+            "/favicon.ico",
+            "/sync?",
+            "/sync?request=one",
+            "/sync?code=one&code=two",
+            "/sync?request=one&code=",
+            "/sync?request=one&code=two#fragment",
+            "/sync?request=one&code=%0a",
+            "/sync?request=one&code=two&extra=three",
+        ] {
+            let request = format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1:50123\r\n\r\n");
+            assert!(
+                sync_callback_url(request.as_bytes(), 50123).is_none(),
+                "{target}"
+            );
+        }
+        let request = b"GET /sync?request=one&code=two HTTP/1.1\r\nHost: 127.0.0.1:50123\r\n\r\ntrailing bytes";
+        assert_eq!(
+            sync_callback_url(request, 50123).as_deref(),
+            Some("sonojot://sync?request=one&code=two")
+        );
+        assert!(sync_callback_url(request, 50124).is_none());
+        assert!(sync_callback_url(b"GET /sync?request=one&code=two HTTP/1.1\r\n", 50123).is_none());
+        assert!(sync_callback_url(&vec![b'a'; 8193], 50123).is_none());
+    }
+
+    #[test]
+    fn survives_preconnect_and_strays_then_reads_split_headers() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                    .await
+                    .unwrap();
+                let address = listener.local_addr().unwrap();
+                let preconnect = tokio::net::TcpStream::connect(address).await.unwrap();
+                let receiver = tokio::spawn(async move {
+                    receive_sync_callback(
+                        &listener,
+                        tokio::time::Instant::now() + std::time::Duration::from_secs(8),
+                    )
+                    .await
+                });
+                for target in [
+                    "/favicon.ico",
+                    "/wrong?request=one&code=two",
+                    "/sync?invalid=true",
+                    "/sync?request=one&code=two",
+                ] {
+                    let mut socket = tokio::net::TcpStream::connect(address).await.unwrap();
+                    socket
+                        .write_all(format!("GET {target} HTTP/1.1\r\n").as_bytes())
+                        .await
+                        .unwrap();
+                    tokio::task::yield_now().await;
+                    socket
+                        .write_all(format!("Host: {address}\r\n\r\n").as_bytes())
+                        .await
+                        .unwrap();
+                    let mut response = String::new();
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(8),
+                        socket.read_to_string(&mut response),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                    let expected = if target == "/sync?request=one&code=two" {
+                        "200 OK"
+                    } else {
+                        "400 Bad Request"
+                    };
+                    assert!(response.starts_with(&format!("HTTP/1.1 {expected}\r\n")));
+                    let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+                    assert!(headers.contains(&format!("Content-Length: {}", body.len())));
+                    assert!(headers.contains("Cache-Control: no-store"));
+                }
+                assert_eq!(
+                    receiver.await.unwrap().as_deref(),
+                    Some("sonojot://sync?request=one&code=two")
+                );
+                drop(preconnect);
+                let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                    .await
+                    .unwrap();
+                assert!(
+                    receive_sync_callback(&listener, tokio::time::Instant::now())
+                        .await
+                        .is_none()
+                );
+            });
     }
 }
 

@@ -527,7 +527,7 @@ test("Downloads never offers the retired live preview helper beside any profile"
         light: {
           asrModel: "moonshine-medium",
           cleanupModel: "local-rules",
-          notesModel: "qwen3-4b-instruct-2507",
+          notesModel: "qwen3.5-2b",
           reasons: ["Fictional light profile"],
         },
       },

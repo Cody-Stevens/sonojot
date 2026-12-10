@@ -8,7 +8,13 @@
   import { isGpuAsrModel, isMetalAsrModel } from "../lib/acceleration";
   import { defaultMeetingModel } from "../lib/meeting-models";
   import { meetingDays } from "../lib/meeting-display";
-  import type { ModelsTarget } from "../lib/model-library";
+  import { installed, type ModelsTarget } from "../lib/model-library";
+  import { library } from "../lib/model-library.svelte";
+  import { openRouter } from "../lib/openrouter.svelte";
+  import { ensureDownloadConsent } from "../lib/download-consent.svelte";
+  import { call } from "../lib/api";
+  import ErrorBanner from "../components/ErrorBanner.svelte";
+  import ModelDownload from "../components/ModelDownload.svelte";
   import type { ErrorAction } from "../lib/errors";
   import type { RouteTarget } from "../lib/route.svelte";
   import Icon from "../components/Icon.svelte";
@@ -82,6 +88,76 @@
       ? ai.data.model
       : session.modelName(app.snapshot.settings.notesModel),
   );
+  const notesNeedAttention = $derived(
+    app.snapshot.settings.meetingNotesPreset !== null && !session.notesReady,
+  );
+  async function errorAction(action: ErrorAction): Promise<void> {
+    if (action === "connect-openrouter") {
+      openRouter.open("notes");
+      return;
+    }
+    if (
+      action === "download-notes-model" ||
+      action === "download-speech-model" ||
+      action === "download-diarization-model"
+    ) {
+      if (!library.data) await library.refresh();
+      const model =
+        action === "download-notes-model"
+          ? session.notesModel
+          : action === "download-speech-model"
+            ? session.transcriptionEntry
+            : session.speakerModel;
+      if (model && !installed(model) && model.installable)
+        await session.downloadModel(model);
+      else if (action === "download-notes-model" && session.remoteNotes)
+        openRouter.open("notes");
+      else
+        await onnavigate({
+          tab: "meetings",
+          stage: action === "download-notes-model" ? "notes" : "speech",
+        });
+      return;
+    }
+    if (action === "install-media" || action === "converter") {
+      await session.perform("install-media", async () => {
+        if (!(await ensureDownloadConsent(["ffmpeg"]))) return;
+        await call("install_media_support");
+        session.dismissError();
+        app.notice = "Media converter installed. Import the recording again.";
+      });
+      return;
+    }
+    if (
+      action === "open-notes" ||
+      action === "open-speech" ||
+      action === "setup"
+    ) {
+      await onnavigate({
+        tab: "meetings",
+        stage: action === "open-notes" ? "notes" : "speech",
+      });
+      return;
+    }
+    if (action === "open-disk") {
+      await onnavigate({ tab: "settings", stage: "disk" });
+      return;
+    }
+    if (action === "open-cleanup") {
+      await onnavigate({ tab: "dictation", stage: "cleanup" });
+      return;
+    }
+    if (action === "meetings" && session.selected) {
+      session.dismissError();
+      return;
+    }
+    if (action === "retry") {
+      session.dismissError();
+      await session.refresh(true);
+      return;
+    }
+    onerroraction?.(action);
+  }
   // Reset scroll position and focus Back when entering a meeting detail or switching IDs,
   // and restore the parent list scroll + meeting row focus when returning Back.
   $effect(() => {
@@ -181,7 +257,7 @@
   <RecordingBand {session} onsources={() => (sources = true)} />
 {/if}
 {#if detailOpen}
-  <MeetingPage {session} {onerroraction} />
+  <MeetingPage {session} onerroraction={(action) => void errorAction(action)} />
 {:else}
   {#if !recording}
     <PipelineBand label="Meetings status" {status}>
@@ -266,7 +342,10 @@
               {:else}
                 <span>Notes</span><span class="stage-dot">·</span><span
                   class="chip-name">{notes}</span
-                >
+                >{#if notesNeedAttention}<span
+                    class="health-dot"
+                    aria-label="Notes model needs attention"
+                  ></span>{/if}
               {/if}</Chip
             >
           </span>
@@ -277,6 +356,18 @@
         </p>{/if}
     </PipelineBand>
   {/if}
+  {#if session.error}<ErrorBanner
+      error={session.error}
+      onaction={(action) => void errorAction(action)}
+      ondismiss={session.dismissError}
+    />{/if}
+  {#if session.recoveryDownload}<ModelDownload
+      model={session.recoveryDownload}
+      pending={app.busy("model-install") || app.busy("model-cancel")}
+      retryDisabled={session.downloadBlocked}
+      onretry={session.downloadModel}
+      oncancel={session.cancelDownload}
+    />{/if}
   <div class="list-toolbar">
     <SearchBar
       label="Search meetings"

@@ -34,9 +34,17 @@
   {#if onaction}<div class="error-actions">
       {#if message.action.id !== "copy-text" || canCopyText}
         <button
-          class="button small"
+          class="button primary small"
           onclick={() => onaction?.(message.action.id)}
           >{message.action.label}</button
+        >
+      {/if}
+      {#if message.secondaryAction}
+        <button
+          class="button small"
+          onclick={() =>
+            message.secondaryAction && onaction?.(message.secondaryAction.id)}
+          >{message.secondaryAction.label}</button
         >
       {/if}
       {#if canCopyText && message.action.id !== "copy-text"}
@@ -53,7 +61,7 @@
 
 <style>
   .error-banner {
-    border: 1px solid var(--danger, #963e35);
+    border: 1px solid var(--danger);
     border-radius: 12px;
     padding: 16px;
     margin-block: 12px;

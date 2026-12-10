@@ -50,7 +50,7 @@
       (model) =>
         model.id ===
         (choice.kind === "local" ? choice.model : SMART_CLEANUP_MODEL),
-    ) ?? models.find((model) => model.id === "qwen3-4b-instruct-2507"),
+    ) ?? models.find((model) => model.id === "qwen3.5-4b"),
   );
   const onlineId = $derived(
     choice.kind === "online" ? choice.model : settings.proofreaderModel,

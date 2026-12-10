@@ -375,7 +375,7 @@ test("new retention settings default without resetting existing profiles", () =>
   assert.equal(snapshot.settings.learnFromCorrections, false);
   assert.equal(snapshot.settings.memoryMode, "overlap");
   assert.equal(snapshot.settings.modelRetention, "10m");
-  assert.equal(snapshot.settings.notesModel, "qwen3-4b-instruct-2507");
+  assert.equal(snapshot.settings.notesModel, "qwen3.5-4b");
   assert.equal(snapshot.settings.textAcceleration, "auto");
   assert.throws(() =>
     parseResponse("get_snapshot", {

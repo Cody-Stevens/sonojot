@@ -85,13 +85,16 @@ const families: [string, string][] = [
     "system-audio",
     "The default output device uses an unsupported audio format.",
   ],
-  ["model-setup", "Local cleanup model or llama.cpp server is not installed."],
+  [
+    "cleanup-model-missing",
+    "Local cleanup model or llama.cpp server is not installed.",
+  ],
   [
     "model-install",
     "The speech model download could not start: connection reset",
   ],
   [
-    "model-install",
+    "notes-model-install",
     "The text model download could not start: connection reset",
   ],
   [
@@ -175,7 +178,7 @@ test("unfinished setup errors keep a usable Setup action for app and screen tab"
   ]) {
     const message = presentError(raw);
     assert.equal(message.action.id, "setup");
-    assert.equal(message.action.label, "Open Models");
+    assert.equal(message.action.label, "Open Speech settings");
     assert.doesNotMatch(`${message.title} ${message.body}`, /SETUP_INCOMPLETE/);
   }
 });
@@ -204,7 +207,7 @@ test("reload recovery labels describe the app-state refresh they trigger", () =>
   }
   assert.deepEqual(
     presentError("Media support could not be installed.").action,
-    { id: "install-media", label: "Open Models" },
+    { id: "install-media", label: "Install media converter" },
   );
 });
 
@@ -225,7 +228,7 @@ test("saved meeting audio gets transcription guidance for legacy capture failure
     presentError("The selected speech model is not installed.", {
       savedMeetingAudio: true,
     }).family,
-    "model-setup",
+    "speech-model-missing",
   );
 });
 
@@ -237,4 +240,129 @@ test("unknown structured and circular errors have a safe primary presentation", 
   const circular: { loop?: unknown } = {};
   circular.loop = circular;
   assert.equal(presentError(circular).family, "unknown");
+});
+
+test("missing model errors offer the matching download and settings actions", () => {
+  const examples = [
+    [
+      "The selected notes model is not installed. Choose an installed model in Setup before generating notes.",
+      "notes-model-missing",
+      "download-notes-model",
+    ],
+    [
+      "Local notes model is unavailable.",
+      "notes-model-missing",
+      "download-notes-model",
+    ],
+    [
+      "Notes model not downloaded",
+      "notes-model-missing",
+      "download-notes-model",
+    ],
+    [
+      "The selected speech model is not installed.",
+      "speech-model-missing",
+      "download-speech-model",
+    ],
+    [
+      "Parakeet model files are missing.",
+      "speech-model-missing",
+      "download-speech-model",
+    ],
+    [
+      "whisper-small is not installed",
+      "speech-model-missing",
+      "download-speech-model",
+    ],
+    [
+      "sonojot-desktop-en-v1 is not installed",
+      "speech-model-missing",
+      "download-speech-model",
+    ],
+    [
+      "Speaker labeling requires the installed ONNX Runtime.",
+      "diarization-model-missing",
+      "download-diarization-model",
+    ],
+    [
+      "Whisper model is not found.",
+      "speech-model-missing",
+      "download-speech-model",
+    ],
+    [
+      "The GPU speech runtime is not installed.",
+      "speech-model-missing",
+      "download-speech-model",
+    ],
+    [
+      "Diarization model is not installed.",
+      "diarization-model-missing",
+      "download-diarization-model",
+    ],
+    [
+      "Speaker model files are missing.",
+      "diarization-model-missing",
+      "download-diarization-model",
+    ],
+    [
+      "Install Speaker labels before detecting speakers.",
+      "diarization-model-missing",
+      "download-diarization-model",
+    ],
+  ];
+  for (const [raw, family, action] of examples) {
+    const message = presentError(raw, { savedMeetingAudio: true });
+    assert.equal(message.family, family, raw);
+    assert.equal(message.action.id, action, raw);
+    assert.equal(message.details, raw);
+  }
+  assert.deepEqual(presentError("Notes model missing").secondaryAction, {
+    id: "connect-openrouter",
+    label: "Use OpenRouter",
+  });
+  assert.deepEqual(
+    presentError("Speech model not downloaded").secondaryAction,
+    {
+      id: "open-speech",
+      label: "Open Speech settings",
+    },
+  );
+});
+
+test("online, media and cleanup recovery lead to the matching fix", () => {
+  for (const raw of [
+    "OpenRouter is not connected.",
+    "The OpenRouter connection is missing from the keyring. Disconnect and connect again.",
+    "OpenRouter did not accept the connection. Connect again or check your account permissions.",
+  ])
+    assert.equal(presentError(raw).action.id, "connect-openrouter");
+  const privacy = presentError(
+    "OpenRouter account privacy settings block this training-tier model. Choose another model or review https://openrouter.ai/settings/privacy.",
+  );
+  assert.equal(privacy.family, "cloud-ai-privacy");
+  assert.equal(privacy.action.label, "Open OpenRouter");
+  assert.equal(
+    presentError(
+      "OpenRouter needs more account credit before this model can run.",
+    ).family,
+    "cloud-ai-credit",
+  );
+  assert.equal(
+    presentError("FFmpeg is required for media import.").action.id,
+    "install-media",
+  );
+  assert.equal(
+    presentError("Local cleanup model is unavailable.").action.id,
+    "open-cleanup",
+  );
+});
+
+test("recovery copy uses the current screen names", () => {
+  for (const [, raw] of families) {
+    const { title, body, action, secondaryAction } = presentError(raw);
+    assert.doesNotMatch(
+      `${title} ${body} ${action.label} ${secondaryAction?.label ?? ""}`,
+      /Open Models|in Models|choose the local folder/i,
+    );
+  }
 });

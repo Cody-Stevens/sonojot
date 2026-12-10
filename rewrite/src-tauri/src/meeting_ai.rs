@@ -49,7 +49,8 @@ fn select_title_model(preferred: &str, ready: impl Fn(&str) -> bool) -> Option<S
     if crate::optional_llm::roles_of(preferred).contains(&"notes") && ready(preferred) {
         return Some(preferred.into());
     }
-    [crate::optional_llm::NOTES_MODEL_ID, crate::optional_llm::BONSAI_ID]
+    [crate::optional_llm::NOTES_MODEL_ID, crate::optional_llm::LIGHT_NOTES_MODEL_ID,
+        "qwen3-4b-instruct-2507", crate::optional_llm::BONSAI_ID]
         .into_iter().find(|id| ready(id)).map(String::from)
 }
 
@@ -965,6 +966,17 @@ mod tests {
         assert_eq!(super::select_title_model("lfm2.5-1.2b", ready), Some("lfm2.5-1.2b".into()));
         assert_eq!(super::select_title_model("missing", ready), None);
         assert_eq!(super::select_title_model("missing", |id| ready(id) || id == crate::optional_llm::NOTES_MODEL_ID), Some(crate::optional_llm::NOTES_MODEL_ID.into()));
+    }
+    #[test]
+    fn automatic_titles_prefer_current_qwen_then_compact_then_legacy() {
+        let fallbacks = [crate::optional_llm::NOTES_MODEL_ID,
+            crate::optional_llm::LIGHT_NOTES_MODEL_ID, "qwen3-4b-instruct-2507",
+            crate::optional_llm::BONSAI_ID];
+        for index in 0..fallbacks.len() {
+            let ready = |id: &str| fallbacks[index..].contains(&id);
+            assert_eq!(super::select_title_model("missing", ready), Some(fallbacks[index].into()));
+            assert_eq!(super::select_title_model("qwen3-4b-instruct-2507", |id| fallbacks.contains(&id)), Some("qwen3-4b-instruct-2507".into()));
+        }
     }
     use super::*;
 

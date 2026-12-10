@@ -907,7 +907,7 @@ fn optional_llm_entries(models_root: &Path, settings: &Settings) -> Vec<ModelEnt
             roles: crate::optional_llm::roles_of(model.id).iter().map(|role| (*role).into()).collect(),
             family: family.into(),
             languages: vec![if smart { "en" } else { "multilingual" }.into()],
-            older: false,
+            older: model.id == "qwen3-4b-instruct-2507",
             deprecated: false,
             disk_bytes: disk,
             ram_min_bytes: ram_min,
@@ -927,8 +927,12 @@ fn optional_llm_entries(models_root: &Path, settings: &Settings) -> Vec<ModelEnt
                 "Installs the pinned PrismML CUDA server plus CUDA DLL bundle (~535 MB) and PQ2_0 weights (~7.2 GB) together. The bundled stock llama-server cannot load this model.".into()
             } else if model.id == "lfm2.5-1.2b" {
                 "Provisional estimate in SonoJot. Smallest local text option; try it first on low-RAM machines.".into()
+            } else if model.id == "qwen3.5-4b" {
+                "Recommended default for meeting notes. Higher quality, 2.74 GB download, Apache-2.0.".into()
+            } else if model.id == "qwen3.5-2b" {
+                "Fast, compact meeting notes for laptops and low-RAM computers. 1.28 GB download, Apache-2.0.".into()
             } else if model.id == "qwen3-4b-instruct-2507" {
-                "Provisional estimate in SonoJot. Larger notes-capable option; needs more RAM than the 1.2B choice. Same download runs on CPU or NVIDIA CUDA.".into()
+                "Previous-generation Qwen3 notes model. Existing installs remain supported; Qwen3.5-4B is now recommended.".into()
             } else {
                 "Provisional estimate in SonoJot. Mid-size option; pick only if the 1.2B choice misses useful edits.".into()
             },
@@ -1162,7 +1166,7 @@ fn mac_supported(id: &str) -> bool {
         || crate::sonojot_models::is_sonojot(id)
         || matches!(
             id,
-            "lfm2.5-1.2b" | "lfm2.5-2.6b" | "qwen3-4b-instruct-2507" | "local-rules"
+            "lfm2.5-1.2b" | "lfm2.5-2.6b" | "qwen3.5-4b" | "qwen3.5-2b" | "qwen3-4b-instruct-2507" | "local-rules"
                 | crate::optional_llm::SMART_CLEANUP_ID
                 | diarization_model::ID
                 | granite_model::GRANITE_ID
@@ -4053,6 +4057,32 @@ mod tests {
             assert!(first.get(key).is_some(), "missing {key}");
         }
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn qwen35_catalog_keeps_legacy_notes_available() {
+        let _gate = test_gate();
+        let root = isolated_root("qwen35-catalog");
+        let settings = Settings { notes_model: "qwen3-4b-instruct-2507".into(), ..Settings::default() };
+        let entries = optional_llm_entries(&root, &settings);
+        for id in [crate::optional_llm::NOTES_MODEL_ID, crate::optional_llm::LIGHT_NOTES_MODEL_ID,
+            "qwen3-4b-instruct-2507"] {
+            let entry = entries.iter().find(|entry| entry.id == id).unwrap();
+            assert!(mac_supported(id));
+            assert!(entry.installable);
+            assert!(entry.supported);
+            assert!(!entry.deprecated);
+            assert_eq!(entry.roles, ["cleanup", "notes"]);
+            assert_eq!(entry.older, id == "qwen3-4b-instruct-2507");
+            if entry.older {
+                assert_eq!(entry.used_by, ["notes"]);
+                assert!(entry.guidance.contains("Previous-generation"));
+            } else {
+                assert!(entry.guidance.contains("Apache-2.0"));
+            }
+        }
+        assert_eq!(settings.notes_model, "qwen3-4b-instruct-2507");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

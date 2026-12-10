@@ -1,4 +1,12 @@
 export type ErrorAction =
+  | "download-notes-model"
+  | "download-speech-model"
+  | "download-diarization-model"
+  | "connect-openrouter"
+  | "open-notes"
+  | "open-speech"
+  | "open-cleanup"
+  | "open-disk"
   | "microphone"
   | "shortcuts"
   | "setup"
@@ -15,6 +23,7 @@ export interface ErrorPresentation {
   title: string;
   body: string;
   action: { id: ErrorAction; label: string };
+  secondaryAction?: { id: ErrorAction; label: string };
   details: string;
 }
 interface ErrorRule {
@@ -23,6 +32,7 @@ interface ErrorRule {
   title: string;
   body: string;
   action: ErrorPresentation["action"];
+  secondaryAction?: ErrorPresentation["secondaryAction"];
 }
 
 // Specific recovery cases precede broader subsystem matches. Native details never
@@ -40,8 +50,8 @@ const rules: readonly ErrorRule[] = [
     family: "license-acknowledgment",
     match: /^LICENSE_ACKNOWLEDGMENT_REQUIRED:/,
     title: "Review the download's license terms",
-    body: "Open Models and choose the download again to review its license terms.",
-    action: { id: "setup", label: "Open Models" },
+    body: "Open On disk and choose the download again to review its license terms.",
+    action: { id: "open-disk", label: "Open On disk" },
   },
   {
     family: "meeting-consent",
@@ -54,22 +64,22 @@ const rules: readonly ErrorRule[] = [
     family: "setup-notes-download",
     match: /^SETUP_NOTES_DOWNLOAD:/,
     title: "Profile saved; notes download needs attention",
-    body: "Your profile and speech model are ready. Open Models to retry the notes download.",
-    action: { id: "setup", label: "Open Models" },
+    body: "Your profile and speech model are ready. Retry the notes model download to finish setup.",
+    action: { id: "download-notes-model", label: "Download notes model" },
   },
   {
     family: "setup-incomplete",
     match: /^SETUP_INCOMPLETE:.*meetings/,
     title: "Finish setup to record meetings.",
-    body: "Choose a profile in Models.",
-    action: { id: "setup", label: "Open Models" },
+    body: "Choose a speech model in Speech settings.",
+    action: { id: "setup", label: "Open Speech settings" },
   },
   {
     family: "setup-incomplete",
     match: /^SETUP_INCOMPLETE:/,
     title: "Finish setup to start dictating.",
-    body: "Choose a profile in Models.",
-    action: { id: "setup", label: "Open Models" },
+    body: "Choose a speech model in Speech settings.",
+    action: { id: "setup", label: "Open Speech settings" },
   },
   {
     // Installers check free space first; say so instead of a generic failure.
@@ -77,7 +87,7 @@ const rules: readonly ErrorRule[] = [
     match: /not enough disk space/i,
     title: "Not enough disk space",
     body: "Free space on this disk, then try the download again. Installed models stay in place.",
-    action: { id: "setup", label: "Open Models" },
+    action: { id: "open-disk", label: "Open On disk" },
   },
   {
     // The transcript is saved; only the automatic name is missing. This
@@ -85,22 +95,76 @@ const rules: readonly ErrorRule[] = [
     family: "meeting-title",
     match: /automatic title unavailable/i,
     title: "Transcript saved without a title",
-    body: "Type a title for this meeting, or choose an installed notes model in Models to name meetings automatically.",
-    action: { id: "setup", label: "Open Models" },
+    body: "Type a title for this meeting, or check the notes provider in Notes settings to name meetings automatically.",
+    action: { id: "open-notes", label: "Open Notes settings" },
+  },
+  {
+    family: "notes-model-missing",
+    match:
+      /notes model.*(?:not installed|not downloaded|not found|missing|unavailable)|selected notes model/i,
+    title: "Notes model not downloaded",
+    body: "Download the selected local notes model to write notes on this computer, or use OpenRouter. Your saved transcript is kept.",
+    action: { id: "download-notes-model", label: "Download notes model" },
+    secondaryAction: { id: "connect-openrouter", label: "Use OpenRouter" },
+  },
+  {
+    family: "diarization-model-missing",
+    match:
+      /(?:speaker|diarization|nemotron).*(?:model|files|package).*(?:not installed|not downloaded|not found|missing|unavailable)|(?:install|download).*(?:speaker labels|diarization)|(?:missing|not found).*(?:diarization|speaker model)|speaker labeling requires the installed/i,
+    title: "Speaker model not downloaded",
+    body: "Download the speaker model to identify individual voices in this recording. Your saved audio and transcript are kept.",
+    action: {
+      id: "download-diarization-model",
+      label: "Download speaker model",
+    },
+  },
+  {
+    family: "speech-model-missing",
+    match:
+      /^(?!.*(?:notes|diarization|speaker model|OpenRouter))(?:(?:.*(?:speech|transcription|asr).*(?:model|runtime|files)|.*(?:whisper|parakeet|moonshine|sherpa|granite|qwen3-asr|sonojot-(?:micro|mobile|desktop))).*(?:not installed|not downloaded|not found|missing|unavailable)|.*(?:missing|not found).*(?:speech|transcription|whisper|parakeet|asr).*model)/i,
+    title: "Speech model not downloaded",
+    body: "Download the selected speech model to transcribe on this computer. Saved recordings are kept.",
+    action: { id: "download-speech-model", label: "Download speech model" },
+    secondaryAction: { id: "open-speech", label: "Open Speech settings" },
+  },
+  {
+    family: "cleanup-model-missing",
+    match:
+      /cleanup.*(?:model|server).*(?:not installed|not downloaded|missing|unavailable)/i,
+    title: "Cleanup model needs attention",
+    body: "Open Cleanup to download or choose a text cleanup model. Your original recognition is kept.",
+    action: { id: "open-cleanup", label: "Open Cleanup settings" },
+  },
+  {
+    family: "cloud-ai-privacy",
+    match:
+      /OpenRouter.*(?:privacy|provider preferences)|provider route|model.*providers.*unavailable/i,
+    title: "The online model is unavailable",
+    body: "Choose another model in OpenRouter, or review the account's provider and privacy settings. Your saved text is kept.",
+    action: { id: "connect-openrouter", label: "Open OpenRouter" },
+  },
+  {
+    family: "cloud-ai-credit",
+    match: /OpenRouter.*(?:credit|rate limit)/i,
+    title: "OpenRouter account needs attention",
+    body: "Check your OpenRouter credit or wait for its request limit to reset. You can also choose a local model in Notes settings.",
+    action: { id: "connect-openrouter", label: "Open OpenRouter" },
+    secondaryAction: { id: "open-notes", label: "Open Notes settings" },
   },
   {
     family: "cloud-ai",
     match: /openrouter|cloud model|AI settings|sign-in|connection key/i,
-    title: "The AI connection needs attention",
-    body: "Check your connection and selected model in Models. You can also use the included local model.",
-    action: { id: "setup", label: "Open Models" },
+    title: "OpenRouter needs attention",
+    body: "Connect OpenRouter or check the selected online model, then try again. Your saved text is kept.",
+    action: { id: "connect-openrouter", label: "Connect OpenRouter" },
+    secondaryAction: { id: "open-notes", label: "Open Notes settings" },
   },
   {
     family: "vocabulary-review",
     match:
       /vocabulary (?:review|suggestion)|review part|AI operation cancelled|local generation cancelled/i,
     title: "Vocabulary review did not finish",
-    body: "Your saved vocabulary is unchanged. Try the review again or choose another model in Models.",
+    body: "Your saved vocabulary is unchanged. Try the review again or choose another model in Notes settings.",
     action: { id: "vocabulary", label: "Open vocabulary" },
   },
   {
@@ -124,8 +188,8 @@ const rules: readonly ErrorRule[] = [
     match:
       /unknown app folder|app folder does not exist|cannot open (?:the )?folder/i,
     title: "That folder is unavailable",
-    body: "Check the saved-data location in Models, or reopen the app and try again.",
-    action: { id: "setup", label: "Open Models" },
+    body: "Check the saved-data location in On disk, or reopen the app and try again.",
+    action: { id: "open-disk", label: "Open On disk" },
   },
   {
     family: "preview",
@@ -156,16 +220,16 @@ const rules: readonly ErrorRule[] = [
     match:
       /media support|media package|media install|downloaded (?:converter|file|media)/i,
     title: "Media support could not be installed",
-    body: "Check the connection and try again. Nothing was changed. You can still locate an existing converter in Models.",
-    action: { id: "install-media", label: "Open Models" },
+    body: "Check the connection and try again. You can also locate an existing converter in On disk.",
+    action: { id: "install-media", label: "Install media converter" },
   },
   {
     family: "converter",
     match:
       /ffmpeg|media converter|could not decode|media import.*(?:timed out|limit)/i,
     title: "This file could not be imported",
-    body: "Check the media converter in Models, then choose a file with a supported audio track.",
-    action: { id: "converter", label: "Check media converter" },
+    body: "Install the media converter, then import the recording again.",
+    action: { id: "install-media", label: "Install media converter" },
   },
   {
     family: "shortcut",
@@ -195,39 +259,47 @@ const rules: readonly ErrorRule[] = [
     match:
       /system audio|system capture|output device|WASAPI|loopback|audio COM|Windows.*audio clock/i,
     title: "System audio is unavailable",
-    body: "Check the Windows output device. You can choose Microphone in Meetings if you only need your own voice.",
+    body: "Check the system output device and recording permission. You can choose Microphone in Meetings if you only need your own voice.",
     action: { id: "meetings", label: "Open meetings" },
+  },
+  {
+    family: "notes-model-install",
+    match: /text model download|downloadable text|optional text model/i,
+    title: "The notes model could not be installed",
+    body: "Check the connection and retry the download. Installed models stay in place.",
+    action: { id: "download-notes-model", label: "Download notes model" },
+    secondaryAction: { id: "open-notes", label: "Open Notes settings" },
   },
   {
     family: "model-install",
     match:
-      /speech model download|text model download|downloadable (?:speech|text)|optional (?:speech|text) model|speech runtime|a (?:speech |text )?model is already being installed/i,
-    title: "The speech model could not be installed",
+      /speech model download|downloadable speech|optional speech model|speech runtime|a (?:speech |text )?model is already being installed/i,
+    title: "The model could not be installed",
     body: "Check the connection and try again. Nothing was changed. Installed models stay in place.",
-    action: { id: "setup", label: "Open Models" },
+    action: { id: "open-speech", label: "Open Speech settings" },
   },
   {
     family: "model-memory",
     match: /^Memory unavailable:/i,
     title: "Not enough memory to load this model",
-    body: "Free some memory or choose a smaller model in Models. Saved dictations are unchanged.",
-    action: { id: "setup", label: "Open Models" },
+    body: "Free some memory or choose a smaller model in On disk. Saved dictations are unchanged.",
+    action: { id: "open-disk", label: "Open On disk" },
   },
   {
     family: "model-setup",
     match:
       /model.*(?:not installed|not found|missing|identifier|catalogue|folder|path)|choose.*model|moonshine.*(?:requires|ABI|load)|cannot load (?:.*[.]dll|moonshine)|recognizer:|native runtime|cleanup.*server.*not installed/i,
     title: "Speech files need attention",
-    body: "Open Models and choose the local folder containing the required speech files. Models will check the folder before it is used.",
-    action: { id: "setup", label: "Open Models" },
+    body: "Check the selected model and its installation in Speech settings, then try again.",
+    action: { id: "open-speech", label: "Open Speech settings" },
   },
   {
     family: "local-model",
     match:
       /local (?:cleanup|model|notes)|cleanup (?:process|worker|edit|executable)|cleanup.*(?:lifetime|deadline)|notes (?:plan|evidence)|model (?:response|output|returned|selected)|invalid notes evidence|unsupported or duplicate notes/i,
     title: "Text processing could not finish",
-    body: "Try again. If this keeps happening, check the local speech files in Models. The original transcript remains separate from generated notes.",
-    action: { id: "setup", label: "Check speech files" },
+    body: "Try again. If this keeps happening, check the selected model in Notes settings. The original transcript remains separate from generated notes.",
+    action: { id: "open-notes", label: "Open Notes settings" },
   },
   {
     family: "notes-input",
@@ -288,8 +360,8 @@ const rules: readonly ErrorRule[] = [
     family: "recognition",
     match: /moonshine|recognition|recognizer|transcription/i,
     title: "Speech recognition could not finish",
-    body: "Try recording again. If it fails again, check the local speech files in Models.",
-    action: { id: "setup", label: "Check speech files" },
+    body: "Try recording again. If it fails again, check the selected model in Speech settings.",
+    action: { id: "open-speech", label: "Open Speech settings" },
   },
   {
     family: "startup",
@@ -320,7 +392,7 @@ const rules: readonly ErrorRule[] = [
       /data (?:file|directory|path|store)|saved (?:file|directory)|schema version|serialize|record identifier|mismatched identifier|creation date|dictation history|legacy|linked files|cannot (?:read|save|replace|flush|create|inspect)|directory does not exist|writable/i,
     title: "Saved data could not be accessed",
     body: "Check that the app’s data folder is available and writable, then try again. Details identify the file or limit involved.",
-    action: { id: "setup", label: "Open Models" },
+    action: { id: "open-disk", label: "Open On disk" },
   },
   {
     family: "desktop",
@@ -371,6 +443,9 @@ export function presentError(
       title: rule.title,
       body: rule.body,
       action: rule.action,
+      ...(rule.secondaryAction
+        ? { secondaryAction: rule.secondaryAction }
+        : {}),
       details,
     };
   return {

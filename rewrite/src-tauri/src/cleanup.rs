@@ -2482,7 +2482,65 @@ pub fn resolve_generation_model(root: &Path, preferred: &str) -> Result<String, 
     {
         return Ok(model.id.to_owned());
     }
-    Err("Install a local text model in Setup. Vocabulary review and meeting notes use Qwen3-4B-Instruct-2507 when it is installed.".into())
+    Err("Install Qwen3.5-4B or the compact Qwen3.5-2B in Setup for local vocabulary review and meeting notes.".into())
+}
+
+fn configure_model_generation(command: &mut Command, model: &str) {
+    if crate::optional_llm::disables_thinking(model) {
+        command.args([
+            "--jinja",
+            "--chat-template-kwargs",
+            "{\"enable_thinking\":false}",
+            "--reasoning-budget",
+            "0",
+        ]);
+    }
+    if model == smart::MODEL_ID {
+        command.args(["--temp", "0"]);
+    }
+}
+
+fn local_completion_body(model: &str, messages: serde_json::Value, max_tokens: u32) -> serde_json::Value {
+    let mut body = serde_json::json!({"messages":messages,"temperature":0,"max_tokens":max_tokens,"stream":false,"cache_prompt":model != crate::optional_llm::PROOFREADER_ID});
+    if crate::optional_llm::disables_thinking(model) {
+        body["chat_template_kwargs"] = serde_json::json!({"enable_thinking":false});
+    }
+    body
+}
+
+#[cfg(test)]
+mod non_thinking_tests {
+    use super::*;
+
+    #[test]
+    fn server_flags_and_completion_requests_disable_thinking_together() {
+        for id in [crate::optional_llm::NOTES_MODEL_ID,
+            crate::optional_llm::LIGHT_NOTES_MODEL_ID, smart::MODEL_ID] {
+            let mut command = Command::new("unused-llama-server");
+            configure_model_generation(&mut command, id);
+            let args: Vec<_> = command.get_args().map(|arg| arg.to_str().unwrap()).collect();
+            assert_eq!(&args[..5], &["--jinja", "--chat-template-kwargs",
+                "{\"enable_thinking\":false}", "--reasoning-budget", "0"]);
+            assert_eq!(args.contains(&"--temp"), id == smart::MODEL_ID);
+            let messages = serde_json::json!([{"role":"user","content":"Write notes."}]);
+            let body = local_completion_body(id, messages.clone(), 128);
+            assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false);
+            assert_eq!(body["messages"], messages);
+            assert_eq!(body["max_tokens"], 128);
+            assert_eq!(body["temperature"], 0);
+            assert_eq!(body["cache_prompt"], true);
+        }
+        assert_eq!(cleanup_request_body(smart::MODEL_ID, "Clean.", "Hello.", 128)
+            ["chat_template_kwargs"]["enable_thinking"], false);
+        for id in ["qwen3-4b-instruct-2507", "lfm2.5-1.2b", crate::optional_llm::PROOFREADER_ID] {
+            let mut command = Command::new("unused-llama-server");
+            configure_model_generation(&mut command, id);
+            assert_eq!(command.get_args().count(), 0);
+            let body = local_completion_body(id, serde_json::json!([]), 128);
+            assert!(body.get("chat_template_kwargs").is_none());
+            assert_eq!(body["cache_prompt"], id != crate::optional_llm::PROOFREADER_ID);
+        }
+    }
 }
 
 struct Server {
@@ -2776,15 +2834,7 @@ impl Server {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if model == smart::MODEL_ID {
-            command.args([
-                "--jinja",
-                "--chat-template-kwargs",
-                "{\"enable_thinking\":false}",
-                "--temp",
-                "0",
-            ]);
-        }
+        configure_model_generation(&mut command, model);
         #[cfg(target_os = "windows")]
         {
             use std::os::windows::process::CommandExt;
@@ -2896,7 +2946,8 @@ impl Server {
         schema: Option<serde_json::Value>,
     ) -> Result<String, String> {
         budget.check()?;
-        let mut body = serde_json::json!({"messages":[{"role":"system","content":system},{"role":"user","content":user}],"temperature":0,"max_tokens":max_tokens,"stream":false,"cache_prompt":true});
+        let mut body = local_completion_body(&self.model_id,
+            serde_json::json!([{"role":"system","content":system},{"role":"user","content":user}]), max_tokens);
         if let Some(schema) = schema {
             body["response_format"] = serde_json::json!({"type":"json_schema","json_schema":{"name":"cleanup_plan","strict":true,"schema":schema}});
         }
@@ -3437,7 +3488,7 @@ pub fn generate_local(
         None => return Err("Local generation model is unavailable.".into()),
     };
     let messages = if system.is_empty() { serde_json::json!([{"role":"user","content":prompt}]) } else { serde_json::json!([{"role":"system","content":system},{"role":"user","content":prompt}]) };
-    let body = serde_json::json!({"messages":messages,"temperature":0,"max_tokens":max_tokens,"stream":false,"cache_prompt":model != crate::optional_llm::PROOFREADER_ID});
+    let body = local_completion_body(model, messages, max_tokens);
     let text = optional_completion(&base, &key, &body, &budget, cancel);
     // Genuine per-job erasure under the owning guard, including request
     // errors: a sent prompt may already sit in slot KV. Fail-closed to
@@ -4111,7 +4162,7 @@ fn refine_local_interruptible(
             let (Some(base), Some(key)) = (base.as_ref(), key.as_ref()) else {
                 return Err("Local cleanup model is unavailable.".into());
             };
-            let body = cleanup_request_body(system, prompt, max_tokens);
+            let body = cleanup_request_body(model, system, prompt, max_tokens);
             controlled_completion_traced(base, key, &body, request_control, completion)
         },
     );
@@ -4214,7 +4265,7 @@ fn refine_local_daily_interruptible(
                         .tokenize_count_with_timeout(text, Duration::from_millis(750)).ok())
                 },
             )?;
-            let body = cleanup_request_body(system, prompt, max_tokens);
+            let body = cleanup_request_body(model, system, prompt, max_tokens);
             #[cfg(feature = "fidelity-eval")]
             if let Some(trace) = completion.as_deref_mut() {
                 trace.attempted = true;
@@ -4228,8 +4279,9 @@ fn refine_local_daily_interruptible(
     result
 }
 
-fn cleanup_request_body(system: &str, prompt: &str, max_tokens: u32) -> serde_json::Value {
-    serde_json::json!({"messages":[{"role":"system","content":system},{"role":"user","content":prompt}],"temperature":0,"max_tokens":max_tokens,"stream":false,"cache_prompt":true})
+fn cleanup_request_body(model: &str, system: &str, prompt: &str, max_tokens: u32) -> serde_json::Value {
+    local_completion_body(model,
+        serde_json::json!([{"role":"system","content":system},{"role":"user","content":prompt}]), max_tokens)
 }
 
 fn cleanup_error_status(error: &str) -> &'static str {
@@ -6219,7 +6271,7 @@ mod tests {
                     control,
                     trace,
                     |prompt, max, trace| {
-                        complete(cleanup_request_body(system, prompt, max), control, trace)
+                        complete(cleanup_request_body(request.model, system, prompt, max), control, trace)
                     },
                 )
             });

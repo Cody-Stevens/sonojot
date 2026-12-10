@@ -262,7 +262,7 @@ for (const state of ["installed", "failed", "rejected"]) {
   test(`cleanup download row clears when the install is ${state}`, async ({
     page,
   }) => {
-    const id = "qwen3-4b-instruct-2507";
+    const id = "qwen3.5-4b";
     await cleanup(page, {
       modelPatches: {
         [id]: { state: "available", downloadedBytes: 0, installable: true },
@@ -277,7 +277,7 @@ for (const state of ["installed", "failed", "rejected"]) {
         (id) => window.__testFailModelInstall(id, "No space for this model."),
         id,
       );
-    await sheet.getByRole("button", { name: /Qwen.*4B/ }).click();
+    await sheet.getByRole("button", { name: /Qwen3\.5-4B/ }).click();
     await sheet
       .getByRole("button", { name: "Download anyway", exact: true })
       .click();

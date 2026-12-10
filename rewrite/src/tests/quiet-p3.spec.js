@@ -133,14 +133,14 @@ test("Cleanup levels, local warning and More keep their settings and capture loc
     .getByRole("button", { name: "Choose a proofreader on this computer" })
     .click();
   const local = page.getByRole("dialog", { name: "Local cleanup model" });
-  await local.getByRole("button", { name: /Qwen 3 4B/ }).click();
+  await local.getByRole("button", { name: /Qwen3\.5-4B/ }).click();
   await expect(local).toContainText("protected numbers");
   await capture(page, "02-local-warning.png");
   await local.getByRole("button", { name: "Cancel", exact: true }).click();
   expect((await settings(page)).cleanupModel).toBe("local-rules");
-  await local.getByRole("button", { name: /Qwen 3 4B/ }).click();
+  await local.getByRole("button", { name: /Qwen3\.5-4B/ }).click();
   await local.getByRole("button", { name: "Use anyway" }).click();
-  expect((await settings(page)).cleanupModel).toBe("qwen3-4b-instruct-2507");
+  expect((await settings(page)).cleanupModel).toBe("qwen3.5-4b");
   expect((await settings(page)).setupProfile).toBe("custom");
   await page.getByRole("button", { name: /^Advanced Written form/ }).click();
   const more = page.getByRole("dialog", { name: "Advanced", exact: true });

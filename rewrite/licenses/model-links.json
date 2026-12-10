@@ -130,6 +130,22 @@
     },
     {
       "catalogIds": [
+        "qwen3.5-4b"
+      ],
+      "kind": "model",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/blob/e87f176479d0855a907a41277aca2f8ee7a09523/README.md"
+    },
+    {
+      "catalogIds": [
+        "qwen3.5-2b"
+      ],
+      "kind": "model",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/blob/f6d5376be1edb4d416d56da11e5397a961aca8ae/README.md"
+    },
+    {
+      "catalogIds": [
         "qwen3-asr-0.6b-q8-cpu"
       ],
       "kind": "model",
