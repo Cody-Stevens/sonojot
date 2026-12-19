@@ -40,6 +40,8 @@ const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelFamily {
+    #[cfg(feature = "compact-global")]
+    CompactGlobal,
     /// Whisper encoder/decoder (`.en` checkpoints or multilingual).
     Whisper,
     /// SenseVoice CTC (zh, en, ja, ko, yue).
@@ -53,6 +55,8 @@ pub enum ModelFamily {
 impl ModelFamily {
     fn required_roles(self, roles: &HashSet<&str>) -> Vec<&'static str> {
         match self {
+            #[cfg(feature = "compact-global")]
+            Self::CompactGlobal => self.known_roles().to_vec(),
             Self::Whisper => vec!["encoder", "decoder", "tokens"],
             Self::SenseVoice => vec!["model", "tokens"],
             Self::Transducer => vec!["encoder", "decoder", "joiner", "tokens"],
@@ -63,6 +67,8 @@ impl ModelFamily {
 
     fn known_roles(self) -> &'static [&'static str] {
         match self {
+            #[cfg(feature = "compact-global")]
+            Self::CompactGlobal => &["encoder", "decoder", "tokens", "adapter", "preprocessor", "tr_encoder", "tr_decoder", "tr_joiner", "tr_tokens"],
             Self::Whisper => &["encoder", "decoder", "tokens"],
             Self::SenseVoice => &["model", "tokens"],
             Self::Transducer => &["encoder", "decoder", "joiner", "tokens"],
@@ -254,6 +260,14 @@ impl ModelPackManifest {
             if language != "*" && language_of(language) != *language {
                 return invalid(format!("language {language:?} must be a lower-case ISO 639 code or '*'"));
             }
+        }
+        #[cfg(feature = "compact-global")]
+        if self.family == ModelFamily::CompactGlobal || self.id == crate::compact::PACK.id {
+            // External initializers and tensor layouts belong to one exact export.
+            if self != &crate::compact::PACK.manifest() {
+                return invalid("Compact Global manifest differs from the built-in release".into());
+            }
+            return self.validate_files();
         }
         if self.runtime.kind != "sherpa-onnx" {
             return invalid(format!("runtime {:?} is not supported", self.runtime.kind));

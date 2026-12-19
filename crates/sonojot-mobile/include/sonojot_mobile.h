@@ -49,7 +49,9 @@ const char *sonojot_mobile_abi_info(void);
  *   verify           "full" (default and only accepted value: every file's SHA-256 is checked
  *                    before native code reads it; "sizes" fails with invalid_argument)
  *   gate             {"mode": "rnnoise"|"off", "max_segment_ms": 28000, ...}
- *   written_form     true (default): English numbers, dates and money in written form
+ *   written_form     true (default): English numbers, dates and money, Compact Global Turkish numbers
+ * For compact_global, bundle ONNX Runtime alongside sherpa, or link it statically on iOS.
+ * Use the same pack_dir and reopen with a different locale to switch languages.
  */
 SonojotEngineHandle *sonojot_engine_open(const char *config_json, char **out_error);
 /* runtime_library may also be "self": the sherpa-onnx C API is then resolved from the running

@@ -1,6 +1,8 @@
 {
   "schema": 1,
-  "next": [],
+  "next": [
+    "Mobile apps can opt into Compact Global for offline transcription in 15 languages, including Arabic and Turkish."
+  ],
   "releases": [
     {
       "version": "0.28.16",

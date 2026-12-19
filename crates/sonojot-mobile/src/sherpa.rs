@@ -419,6 +419,8 @@ impl SherpaRecognizer {
                 model.transducer.joiner = strings.file(manifest, dir, "joiner")?;
                 model.model_type = strings.text(options.model_type.as_deref().unwrap_or("transducer"))?;
             }
+            #[cfg(feature = "compact-global")]
+            ModelFamily::CompactGlobal => return Err(EngineError::Init("Compact Global requires ONNX Runtime".into())),
             ModelFamily::Moonshine => {
                 model.moonshine.encoder = strings.file(manifest, dir, "encoder")?;
                 if manifest.file("merged_decoder").is_some() {

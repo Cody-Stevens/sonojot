@@ -24,7 +24,7 @@ pub struct SonojotConfig {
     /// stays so configs that spell out `"verify": "full"` keep working.
     pub verify: VerifyMode,
     pub gate: GateConfig,
-    /// Apply SonoJot's spoken-to-written rules to English transcripts.
+    /// Apply English written form and Compact Global Turkish number formatting.
     pub written_form: bool,
 }
 
@@ -117,6 +117,12 @@ impl SonojotEngine {
         Self::check_config(&config)?;
         let manifest = ModelPackManifest::load(&config.pack_dir)?;
         let language = Self::language_for(&config, &manifest)?;
+        #[cfg(feature = "compact-global")]
+        if manifest.family == crate::ModelFamily::CompactGlobal {
+            manifest.verify(&config.pack_dir, VerifyMode::Full)?;
+            let recognizer = crate::compact::Engine::load(&config, &language)?;
+            return Self::with_recognizer(&config, manifest, Box::new(recognizer));
+        }
         let runtime = SherpaRuntime::open(&config.runtime_library)?;
         manifest.verify(&config.pack_dir, VerifyMode::Full)?;
         let recognizer = SherpaRecognizer::new(runtime, &manifest, &config.pack_dir, &language, config.num_threads)?;
@@ -203,8 +209,15 @@ impl SonojotEngine {
         }
         let raw_text = postprocess::join(raw_parts.iter().map(String::as_str));
         let joined = postprocess::join(segments.iter().map(|s| s.text.as_str()));
+        let text = postprocess::finish(&joined, &self.language, self.written_form);
+        #[cfg(feature = "compact-global")]
+        let text = if self.manifest.family == crate::ModelFamily::CompactGlobal && self.language == "tr" && self.written_form {
+            crate::compact::numbers::format(&text)
+        } else {
+            text
+        };
         Ok(TranscriptResult {
-            text: postprocess::finish(&joined, &self.language, self.written_form),
+            text,
             raw_text,
             language: self.language.clone(),
             model_id: self.recognizer.model_id().to_owned(),

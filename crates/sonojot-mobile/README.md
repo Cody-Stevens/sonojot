@@ -79,11 +79,26 @@ A pack is a directory with a `manifest.json` that pins each file's size and SHA-
 | Language | Pack | Download |
 |---|---|---|
 | `en` | SonoJot Parakeet v1 (NeMo transducer), int8 | 662 MB |
-| `ar`, `tr`, any other | Whisper Small multilingual, int8 | 375 MB |
+| `ar`, `tr` and 12 more with `compact-global` | SonoJot Compact Global v1 | 196 MB |
+| Remaining languages | Whisper Small multilingual, int8 | 375 MB |
 
 SonoJot Parakeet is the same sherpa-onnx int8 export, at the same revision, as the desktop's.
-Whisper Base is too weak for Arabic, so Small is the smallest checkpoint for the multilingual
-pack. For packs outside the catalog, generate a manifest with:
+Build with Rust 1.88 or newer and `cargo build --release --locked --features compact-global`
+to include the Compact Global decoder in ABI 2. Bundle a full ONNX Runtime with Q4 support
+(API 18 or newer) alongside sherpa-onnx. On iOS the application links ONNX Runtime statically.
+The other platforms load the sibling library from the directory of an absolute
+`runtime_library`, or by its platform name when the host uses the system loader.
+
+Select `sonojot-global-mobile-v1` by ID to use Compact Global for any of its 15 languages,
+including English. Match exact languages before the Whisper wildcard. Download the nine
+compressed files verbatim and call `sonojot_pack_finalize`. Open the verified pack with an
+explicit locale such as `tr-TR` or `ar-JO`. Reopen to change languages. Only the graphs
+needed for the selected language enter memory. Turkish `written_form` formats complete
+multiword numbers while `raw_text` keeps the spoken words. Preserve the release's
+`LICENSE`, `NOTICE` and `MIT-onnx-asr.txt` when redistributing the files.
+[Model and notices](https://huggingface.co/SonoJot/sonojot-global-mobile-v1/tree/ab6a38f9dd2cee46fb2990f20fa5ea73f7b5ffdd)
+
+For packs outside the catalog, generate a manifest with:
 
 ```sh
 cargo run --release --example make_pack -- <pack-dir> \

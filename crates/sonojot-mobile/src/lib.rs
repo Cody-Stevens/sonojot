@@ -28,6 +28,8 @@ mod asr_filter;
 pub mod written_form;
 
 pub mod catalog;
+#[cfg(feature = "compact-global")]
+mod compact;
 mod engine;
 mod error;
 pub mod ffi;

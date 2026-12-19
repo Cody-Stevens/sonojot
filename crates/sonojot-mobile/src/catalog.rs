@@ -1,6 +1,6 @@
 //! The model packs phones download: one per language group, every file pinned by Hugging Face
-//! revision, size and SHA-256. English uses SonoJot Parakeet, as the SonoJot apps do; every other
-//! language uses Whisper Small, because Parakeet is English only.
+//! revision, size and SHA-256. English uses SonoJot Parakeet. Builds with Compact Global prefer it
+//! for its other languages. Whisper Small covers the remaining locales.
 //!
 //! The pins are the desktop's own (`rewrite/src-tauri/src/optional_asr.rs` for SonoJot Parakeet,
 //! `rewrite/src-tauri/src/whisper_catalog.rs` for Whisper); a test fails if they disagree, so
@@ -80,7 +80,7 @@ pub const CATALOG: &[CatalogPack] = &[
         license: "CC BY 4.0 (SonoJot Parakeet v1, a fine-tune of NVIDIA Parakeet TDT 0.6B v2)",
         model_type: Some("nemo_transducer"),
     },
-    // Whisper Base is too weak for Arabic; Small is the smallest checkpoint usable there.
+    // Fallback for languages without a specialist.
     CatalogPack {
         id: "whisper-small-int8",
         display_name: "Whisper Small (multilingual)",
@@ -96,6 +96,8 @@ pub const CATALOG: &[CatalogPack] = &[
         license: WHISPER_LICENSE,
         model_type: None,
     },
+    #[cfg(feature = "compact-global")]
+    crate::compact::PACK,
 ];
 
 impl CatalogFile {
@@ -112,13 +114,18 @@ impl CatalogPack {
 
     /// The manifest an installed copy of this pack carries.
     pub fn manifest(&self) -> ModelPackManifest {
+        let runtime = match self.family {
+            #[cfg(feature = "compact-global")]
+            ModelFamily::CompactGlobal => RuntimeRequirement { kind: "onnxruntime".into(), min_version: "1.18.0".into() },
+            _ => RuntimeRequirement { kind: "sherpa-onnx".into(), min_version: SHERPA_ONNX_ABI.into() },
+        };
         ModelPackManifest {
             schema: MANIFEST_SCHEMA,
             id: self.id.into(),
             version: self.revision.into(),
             family: self.family,
             languages: self.languages.iter().map(|l| l.to_string()).collect(),
-            runtime: RuntimeRequirement { kind: "sherpa-onnx".into(), min_version: SHERPA_ONNX_ABI.into() },
+            runtime,
             options: ModelOptions { model_type: self.model_type.map(Into::into), ..ModelOptions::default() },
             files: self
                 .files
@@ -353,6 +360,15 @@ mod tests {
         // One set of pins: the desktop's whisper catalog is the source. Each file is compared by
         // its url_name, so two files with swapped hashes or sizes fail.
         for pack in CATALOG {
+            #[cfg(feature = "compact-global")]
+            if pack.family == ModelFamily::CompactGlobal {
+                // The browser package checks this release against its own pins.
+                assert_eq!(pack.bytes(), 196_056_086);
+                let mut modified = pack.manifest();
+                modified.files[0].sha256 = "0".repeat(64);
+                assert!(modified.validate().is_err());
+                continue;
+            }
             assert_eq!(pin_mismatches(pack), Vec::<String>::new());
         }
     }
@@ -399,8 +415,7 @@ mod tests {
         assert_eq!(manifest.options.model_type.as_deref(), Some("nemo_transducer"));
         assert_eq!(manifest.languages, ["en"]);
         assert_eq!(pack.bytes(), 661_814_767);
-        // Whisper Small stays for every other language.
-        for language in ["ar", "tr", "de", "nb-NO"] {
+        for language in ["nb-NO", "hi"] {
             let other = pack_for(language).unwrap();
             assert_eq!((other.id, other.manifest().options.model_type), ("whisper-small-int8", None), "{language}");
         }
@@ -409,9 +424,10 @@ mod tests {
     #[test]
     fn languages_map_to_packs() {
         assert_eq!(pack_for("en").unwrap().id, "sonojot-parakeet-v1-int8");
-        assert_eq!(pack_for("ar").unwrap().id, "whisper-small-int8");
-        assert_eq!(pack_for("tr").unwrap().id, "whisper-small-int8");
-        assert_eq!(pack_for("de").unwrap().id, "whisper-small-int8");
+        let multilingual = if cfg!(feature = "compact-global") { "sonojot-global-mobile-v1" } else { "whisper-small-int8" };
+        for language in ["ar", "tr-TR", "de"] {
+            assert_eq!(pack_for(language).unwrap().id, multilingual);
+        }
         assert_eq!(pack_for("en-US").unwrap().id, "sonojot-parakeet-v1-int8");
         assert_eq!(pack_for("nb-NO").unwrap().id, "whisper-small-int8");
         assert!(pack_for("").is_none());

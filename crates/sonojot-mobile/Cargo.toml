@@ -11,6 +11,10 @@ publish = false
 # Standalone: neither part of the desktop app's build nor of a parent workspace.
 [workspace]
 
+[features]
+# Hosts opt in when they bundle the full ONNX Runtime with the Q4 operators.
+compact-global = ["dep:ort", "dep:flate2", "dep:rustfft", "dep:ort-sys"]
+
 [lib]
 name = "sonojot_mobile"
 # rlib for Rust callers and tests, cdylib for Android (libsonojot_mobile.so), staticlib for iOS.
@@ -24,6 +28,16 @@ regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10.9"
+flate2 = { version = "1", optional = true }
+rustfft = { version = "6", optional = true }
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["load-dynamic", "api-18"], optional = true }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# The host links the static ORT framework at the final application link.
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "api-18"], optional = true }
+ort-sys = { version = "=2.0.0-rc.13", default-features = false, features = ["disable-linking"], optional = true }
 
 [dev-dependencies]
 hound = "3.5"
